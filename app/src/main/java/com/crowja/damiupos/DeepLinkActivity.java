@@ -22,6 +22,9 @@ import java.util.List;
  *   <li>{@code damiupos://pesanan?trx=<uuid>} — link pesanan (server {@code /pesanan/{uuid}}, dipakai
  *       operator/agen untuk menyebut pesanan di grup eskalasi): buka pesanan itu di Antrian Delivery,
  *       berjalan maupun tertunda.</li>
+ *   <li>{@code damiupos://pelanggan?customer=<uuid>} — link Detail Pelanggan (server
+ *       {@code /buka-pelanggan/{uuid}}, dikirim di WA "pelanggan baru ke marketing"): buka Detail
+ *       Pelanggan itu.</li>
  *   <li>{@code https://order.airfrez.com/tracking/<token>} — link lacak publik yang sama yang dikirim
  *       ke pelanggan (lihat DeliveryQueueActivity#trackLinkOrToast): saat staff menekannya balik, mis.
  *       dari komplain/chat WA yang menempel link ini, buka pesanan terkait di Antrian Delivery sama
@@ -48,6 +51,8 @@ public class DeepLinkActivity extends Activity {
         if (trackingToken != null) {
             long trxId = new TransactionDao(DatabaseHelper.getInstance(this)).getIdByDeliveryToken(trackingToken);
             openOrder(trxId);
+        } else if (data != null && "pelanggan".equalsIgnoreCase(data.getHost())) {
+            openCustomerDetail(data.getQueryParameter("customer"));
         } else if (data != null && "pesanan".equalsIgnoreCase(data.getHost())) {
             long trxId = -1;
             String uuid = data.getQueryParameter("trx");
@@ -59,6 +64,24 @@ public class DeepLinkActivity extends Activity {
             openNewTransaction(data != null ? data.getQueryParameter("customer") : null);
         }
         finish();
+    }
+
+    private void openCustomerDetail(String uuid) {
+        long customerId = -1;
+        if (uuid != null && !uuid.isEmpty()) {
+            customerId = new CustomerDao(DatabaseHelper.getInstance(this)).getIdBySyncUuid(uuid);
+        }
+        if (customerId > 0) {
+            // Detail Pelanggan dgn MainActivity sebagai induk (tombol Back → beranda).
+            Intent home = new Intent(this, MainActivity.class);
+            Intent detail = new Intent(this, CustomerDetailActivity.class).putExtra("customer_id", customerId);
+            TaskStackBuilder.create(this).addNextIntent(home).addNextIntent(detail).startActivities();
+        } else {
+            Toast.makeText(this,
+                    "Pelanggan tidak ditemukan di perangkat ini. Pastikan aplikasi sudah tersinkron.",
+                    Toast.LENGTH_LONG).show();
+            openHome();
+        }
     }
 
     private void openNewTransaction(String uuid) {
