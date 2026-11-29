@@ -854,6 +854,8 @@ public class AdminHomeActivity extends AppCompatActivity {
                 m -> m.admin, () -> open(ExportActivity.class));
         add("growth", "Pertumbuhan Galon Beredar", "Pertumbuhan", "📉", R.color.gj_green_tint, G_REPORT,
                 m -> m.admin && m.enrolled, () -> open(GalonGrowthActivity.class));
+        add("monsetoran", "Monitor Setoran", null, "🧮", R.color.gj_orange_tint, G_REPORT,
+                m -> m.admin && m.enrolled, () -> open(DepositMonitorActivity.class));
         add("stok", "Stok Galon", null, "💧", R.color.gj_blue_tint, G_REPORT,
                 m -> m.admin, () -> open(GalonStockActivity.class)).stockTag();
         add("transaksi", "Transaksi", null, "🧾", R.color.gj_blue_tint, G_REPORT,
