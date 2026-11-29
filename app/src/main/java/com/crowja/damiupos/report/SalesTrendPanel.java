@@ -1,6 +1,7 @@
 package com.crowja.damiupos.report;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.util.Log;
@@ -15,12 +16,16 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
+import com.crowja.damiupos.DepositMonitorActivity;
 import com.crowja.damiupos.R;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.db.UserDao;
 import com.crowja.damiupos.sync.LocationReporter;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncSettings;
+import com.crowja.damiupos.util.DepositMonitorRules;
+import com.crowja.damiupos.util.DeviceAdminRules;
 import com.crowja.damiupos.util.SalesTrendMath;
 import com.crowja.damiupos.view.TrendLineChart;
 import com.google.android.material.card.MaterialCardView;
@@ -40,6 +45,11 @@ import java.util.Locale;
  * Bagian "📈 Tren Penjualan" di Laporan: angka se-cabang dari server ({@link SyncApi#salesTrend}),
  * periode N hari lengkap (s/d kemarin) vs N hari sebelumnya, grafik garis, analisis otomatis, dan
  * pergerakan per jenis galon / karyawan. Hasil terakhir disimpan untuk dilihat saat offline.
+ *
+ * <p>Khusus Admin: kartu "🧮 Setoran" untuk periode yang sama (seharusnya disetor vs disetor, selisih,
+ * per perangkat) dari {@link SyncApi#adminDeposits} — angka server yang sama dengan Monitor Setoran;
+ * panel ini tidak berhitung. Endpoint itu terpisah (403 untuk SPV/Marketing); galat apa pun = kartu
+ * disembunyikan, tanpa cadangan offline.
  */
 public final class SalesTrendPanel {
 
@@ -70,6 +80,20 @@ public final class SalesTrendPanel {
     @Nullable
     private String notice;
 
+    /** Admin + perangkat terhubung + staf tersinkron saat panel dibuka. */
+    private final boolean depositsAllowed;
+    @Nullable
+    private final String depositStaff;
+    private int depositSeq;
+    /** Balasan {@code /api/admin/deposits} untuk rentang {@link #depositsKey}; null = kartu disembunyikan. */
+    @Nullable
+    private JSONObject deposits;
+    @Nullable
+    private String depositsKey;
+    /** Wadah kartu Setoran di tampilan yang sedang tampil (dibuat ulang tiap render). */
+    @Nullable
+    private LinearLayout depositBox;
+
     public SalesTrendPanel(Activity act, SwipeRefreshLayout swipe, LinearLayout root) {
         this.act = act;
         this.swipe = swipe;
@@ -77,6 +101,10 @@ public final class SalesTrendPanel {
         this.settings = new SettingsDao(DatabaseHelper.getInstance(act));
         this.scope = scope(act, settings);
         this.dp = act.getResources().getDisplayMetrics().density;
+        String staff = LocationReporter.currentStaffUuid(act);
+        this.depositStaff = staff;
+        this.depositsAllowed = DepositMonitorRules.canShowReportCard(UserDao.isCurrentUserAdmin(act),
+                new SyncSettings(settings).isEnrolled(), staff);
         swipe.setOnRefreshListener(this::load);
         swipe.setColorSchemeColors(col(R.color.gj_primary));
     }
@@ -129,7 +157,11 @@ public final class SalesTrendPanel {
                     if (d == 7) writeTile(act, settings, r);
                 } else {
                     // Ditolak (peran dicabut / staf nonaktif): jangan tampilkan angka tersimpan.
-                    if (deny) clearAll(settings);
+                    if (deny) {
+                        clearAll(settings);
+                        deposits = null;
+                        depositsKey = null;
+                    }
                     JSONObject cached = deny ? null : readCache(d);
                     if (cached != null) {
                         data = cached;
@@ -140,6 +172,45 @@ public final class SalesTrendPanel {
                     }
                 }
                 render();
+                if (r != null) loadDeposits(r);
+            });
+        }).start();
+    }
+
+    /** Rentang periode Tren ("yyyy-MM-dd|yyyy-MM-dd") dari {@code current.start/end}; null bila tak ada. */
+    @Nullable
+    private static String trendKey(@Nullable JSONObject trend) {
+        JSONObject cur = trend != null ? trend.optJSONObject("current") : null;
+        if (cur == null) return null;
+        return DepositMonitorRules.rangeKey(cur.optString("start", null), cur.optString("end", null));
+    }
+
+    /**
+     * Setoran periode Tren yang sama (Admin saja), dipanggil setelah Tren berhasil dimuat. Urutannya
+     * dijaga {@link #depositSeq} sendiri; balasan gagal / ditolak menyembunyikan kartu.
+     */
+    private void loadDeposits(JSONObject trend) {
+        final String key = trendKey(trend);
+        if (!depositsAllowed || key == null) return;
+        final String start = key.substring(0, 10), end = key.substring(11);
+        final int s = ++depositSeq;
+        final SyncSettings cfg = new SyncSettings(settings);
+        new Thread(() -> {
+            JSONObject res = null;
+            try {
+                JSONObject j = new SyncApi(cfg).adminDeposits(null, start, end, null, null,
+                        DepositMonitorRules.DEFAULT_STATUS, 1, depositStaff);
+                if (j.optBoolean("ok", false) && j.optJSONObject("totals") != null) res = j;
+            } catch (Exception e) {
+                // 403 (bukan Admin / staf tak terdaftar), 404 (server lama), 429, jaringan → kartu disembunyikan.
+                Log.i(TAG, "deposits: " + e.getMessage());
+            }
+            final JSONObject r = res;
+            act.runOnUiThread(() -> {
+                if (act.isFinishing() || act.isDestroyed() || s != depositSeq) return;
+                deposits = r;
+                depositsKey = r != null ? key : null;
+                fillDeposits();
             });
         }).start();
     }
@@ -253,6 +324,7 @@ public final class SalesTrendPanel {
 
     private void render() {
         root.removeAllViews();
+        depositBox = null;
         addPeriodChips();
         if (notice != null) root.addView(noticeView(notice));
         if (data == null) {
@@ -388,9 +460,230 @@ public final class SalesTrendPanel {
         for (String s : SalesTrendMath.analyze(in)) ab.addView(bullet(s));
         root.addView((View) ab.getParent());
 
+        // Setoran tunai periode yang sama (Admin) — diisi saat balasannya tiba.
+        depositBox = new LinearLayout(act);
+        depositBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(depositBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        fillDeposits();
+
         // Pergerakan
         renderMovement("💧 Pergerakan per jenis galon", cur.optJSONArray("products"), prev.optJSONArray("products"));
         renderMovement("🧑‍💼 Pergerakan per karyawan", cur.optJSONArray("staff"), prev.optJSONArray("staff"));
+    }
+
+    // ------------------------------------------------------------------ kartu Setoran (Admin)
+
+    /** Isi ulang wadah kartu Setoran: tampil hanya bila balasannya untuk periode Tren yang sedang tampil. */
+    private void fillDeposits() {
+        LinearLayout box = depositBox;
+        if (box == null) return;
+        box.removeAllViews();
+        JSONObject r = deposits;
+        String key = depositsKey;
+        if (r == null || key == null || !key.equals(trendKey(data))) return;
+        try {
+            box.addView(depositCard(r, key.substring(0, 10), key.substring(11)));
+        } catch (Throwable t) {
+            Log.w(TAG, "deposits render", t);
+            box.removeAllViews();
+        }
+    }
+
+    private View depositCard(JSONObject r, String start, String end) {
+        JSONObject t = r.optJSONObject("totals");
+        if (t == null) t = new JSONObject();
+        long tol = r.optLong("tolerance", 1000);
+        int count = t.optInt("count");
+        int textColor = col(R.color.gj_text_primary);
+        LinearLayout b = cardBody(DepositMonitorRules.reportCardTitle(start, end));
+        // Dihitung menurut tanggal setoran, bukan dari penjualan periode ini (sama dengan web).
+        TextView sub = text(DepositMonitorRules.REPORT_CARD_SUBTITLE, 12, R.color.gj_text_tertiary, false);
+        sub.setPadding(0, 0, 0, px(6));
+        b.addView(sub);
+
+        LinearLayout row1 = hRow();
+        row1.addView(depTile("Seharusnya disetor", DepositMonitorRules.rp(t.optLong("expected")), textColor, null));
+        row1.addView(depTile("Disetor", DepositMonitorRules.rp(t.optLong("amount")), textColor, count + " setoran"));
+        b.addView(row1);
+
+        long diff = t.optLong("diff");
+        int problems = t.optInt("problem_count");
+        int drift = t.optInt("drift_count"), dup = t.optInt("duplicate_count");
+        LinearLayout row2 = hRow();
+        row2.addView(depTile("Selisih", DepositMonitorRules.signedRp(diff),
+                DepositMonitorRules.statusFg(DepositMonitorRules.statusForDiff(diff, tol)),
+                "Pas " + t.optInt("pas_count") + " · Kurang " + t.optInt("kurang_count")
+                        + " · Lebih " + t.optInt("lebih_count")));
+        row2.addView(depTile("Bermasalah", DepositMonitorRules.problemOf(problems, count),
+                problems > 0 ? DepositMonitorRules.statusFg(DepositMonitorRules.KURANG) : textColor,
+                drift > 0 || dup > 0 ? drift + " berubah sesudah dicatat · " + dup + " kemungkinan dobel" : null));
+        b.addView(row2);
+
+        LinearLayout pending = hRow();
+        pending.setGravity(Gravity.CENTER_VERTICAL);
+        pending.setPadding(0, px(6), 0, px(2));
+        pending.addView(text("Belum disetor sekarang", 13, R.color.gj_text_secondary, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pending.addView(text(DepositMonitorRules.rp(t.optLong("pending")), 13, R.color.gj_text_primary, true));
+        b.addView(pending);
+
+        JSONArray byDev = r.optJSONArray("by_device");
+        boolean truncated = r.optBoolean("truncated");
+        if (byDev != null && byDev.length() > 0) {
+            // Terpotong: by_device dari 500 setoran terbaru se-cabang, jadi bisa lebih kecil dari
+            // angka perangkat itu di Monitor Setoran (yang dibuka saat baris diketuk).
+            TextView h = text(DepositMonitorRules.byDeviceHeading(truncated), 13,
+                    truncated ? R.color.gj_text_tertiary : R.color.gj_text_secondary, true);
+            h.setPadding(0, px(8), 0, px(2));
+            b.addView(h);
+            for (int i = 0; i < byDev.length(); i++) {
+                JSONObject d = byDev.optJSONObject(i);
+                if (d != null) b.addView(depositDeviceRow(d, start, end));
+            }
+        } else if (count == 0) {
+            TextView none = text("Belum ada setoran pada periode ini.", 13, R.color.gj_text_secondary, false);
+            none.setPadding(0, px(6), 0, 0);
+            b.addView(none);
+        }
+
+        TextView foot = text(DepositMonitorRules.toleranceNote(tol), 12, R.color.gj_text_tertiary, false);
+        foot.setPadding(0, px(8), 0, 0);
+        b.addView(foot);
+        if (truncated) {
+            b.addView(text("Dihitung dari 500 setoran terbaru.", 12, R.color.gj_text_tertiary, false));
+        }
+        TextView basis = text(DepositMonitorRules.REPORT_CARD_BASIS_NOTE, 12, R.color.gj_text_tertiary, false);
+        basis.setPadding(0, px(4), 0, 0);
+        b.addView(basis);
+
+        TextView open = text("Buka Monitor Setoran →", 14, R.color.gj_primary, true);
+        open.setPadding(0, px(10), 0, px(2));
+        open.setOnClickListener(v -> openMonitor(start, end, null, null));
+        b.addView(open);
+        return (View) b.getParent();
+    }
+
+    @Nullable
+    private static String jstr(@Nullable JSONObject o, String k) {
+        if (o == null || o.isNull(k)) return null;
+        String v = o.optString(k, "");
+        return v.isEmpty() ? null : v;
+    }
+
+    /** Baris ringkas satu perangkat (dari {@code by_device}); ketuk → Monitor Setoran periode ini, perangkat itu. */
+    private View depositDeviceRow(JSONObject d, String start, String end) {
+        JSONObject dev = d.optJSONObject("device");
+        final String uuid = jstr(dev, "uuid");
+        String rawName = jstr(dev, "name");
+        final String name = rawName != null ? rawName : "(tanpa nama)";
+        String status = jstr(d, "status");
+        int fg = DepositMonitorRules.statusFg(status);
+
+        LinearLayout row = hRow();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, px(6), 0, px(6));
+
+        String ic = jstr(dev, "display_icon");
+        TextView icon = new TextView(act);
+        icon.setText(ic != null ? ic : "📱");
+        icon.setGravity(Gravity.CENTER);
+        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(DeviceAdminRules.parseColor(jstr(dev, "display_color"), 0xFF90A4AE));
+        icon.setBackground(g);
+        row.addView(icon, new LinearLayout.LayoutParams(px(32), px(32)));
+
+        LinearLayout mid = new LinearLayout(act);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(px(10), 0, px(6), 0);
+        mid.addView(text(name, 14, R.color.gj_text_primary, true));
+        mid.addView(text(DepositMonitorRules.deviceRowSub(d.optInt("count"), d.optLong("expected"),
+                d.optLong("amount")), 12, R.color.gj_text_secondary, false));
+        row.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout right = new LinearLayout(act);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.END);
+        String diffText = DepositMonitorRules.signedRp(d.optLong("diff"));
+        TextView diff = new TextView(act);
+        diff.setText(diffText);
+        diff.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        diff.setTextColor(fg);
+        diff.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        right.addView(diff);
+        String label = jstr(d, "status_label");
+        if (label == null) label = DepositMonitorRules.statusLabel(status);
+        TextView chip = new TextView(act);
+        chip.setText(label);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chip.setTextColor(fg);
+        chip.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        GradientDrawable cg = new GradientDrawable();
+        cg.setColor(DepositMonitorRules.statusBg(status));
+        cg.setCornerRadius(px(10));
+        chip.setBackground(cg);
+        chip.setPadding(px(8), px(2), px(8), px(2));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = px(2);
+        clp.gravity = Gravity.END;
+        right.addView(chip, clp);
+        // Kurang dan Lebih bisa saling menutup jadi "Pas" — tetap sebut setoran bermasalahnya (seperti web).
+        String problems = DepositMonitorRules.problemNote(d.optInt("problem_count"));
+        if (problems != null) {
+            TextView pn = text(problems, 11, R.color.gj_text_tertiary, false);
+            pn.setGravity(Gravity.END);
+            right.addView(pn);
+        }
+        row.addView(right);
+
+        row.setContentDescription(name + ", selisih " + diffText + ", " + label
+                + (problems != null ? ", " + problems : ""));
+        if (uuid != null) row.setOnClickListener(v -> openMonitor(start, end, uuid, name));
+        return row;
+    }
+
+    /** Ubin angka (label, nominal satu baris yang mengecil sampai muat, catatan opsional). */
+    private View depTile(String label, String value, int valueColor, @Nullable String sub) {
+        LinearLayout t = new LinearLayout(act);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(px(12), px(10), px(12), px(10));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(col(R.color.gj_fill_subtle));
+        g.setCornerRadius(px(10));
+        t.setBackground(g);
+        t.addView(text(label, 12, R.color.gj_text_secondary, false));
+        TextView v = new TextView(act);
+        v.setText(value);
+        v.setTextColor(valueColor);
+        v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        v.setMaxLines(1);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        v.setAutoSizeTextTypeUniformWithConfiguration(12, 18, 1, TypedValue.COMPLEX_UNIT_SP);
+        t.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (sub != null) t.addView(text(sub, 11, R.color.gj_text_secondary, false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        lp.setMargins(px(3), px(3), px(3), px(3));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private void openMonitor(String start, String end, @Nullable String device, @Nullable String name) {
+        Intent i = new Intent(act, DepositMonitorActivity.class)
+                .putExtra(DepositMonitorActivity.EXTRA_START, start)
+                .putExtra(DepositMonitorActivity.EXTRA_END, end);
+        if (device != null) {
+            i.putExtra(DepositMonitorActivity.EXTRA_DEVICE, device)
+                    .putExtra(DepositMonitorActivity.EXTRA_DEVICE_NAME, name);
+        }
+        try {
+            act.startActivity(i);
+        } catch (Exception e) {
+            Log.w(TAG, "open monitor", e);
+        }
     }
 
     private View chartCard(String[] labels, double[] cv, double[] pv, int n) {

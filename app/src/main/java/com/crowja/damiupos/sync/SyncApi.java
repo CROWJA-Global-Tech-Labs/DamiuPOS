@@ -661,6 +661,38 @@ public class SyncApi {
     }
 
     /**
+     * 🧮 Monitor Setoran (Admin, 403 untuk peran lain): ringkasan + riwayat setoran se-cabang —
+     * seharusnya vs disetor, selisih, status, "berubah sesudah dicatat", kemungkinan dobel, dan belum
+     * disetor per perangkat. Semua angka (rupiah bulat) dihitung server; lihat DAMIU
+     * docs/API_HP_SETORAN.md. Urutan rentang sama dengan {@link #galonGrowth}: month → start+end → preset.
+     *
+     * @param status semua|bermasalah|pas|kurang|lebih|berubah|dobel (null = semua)
+     * @param page   halaman riwayat, mulai 1 (20 per halaman)
+     */
+    public JSONObject adminDeposits(@Nullable String preset, @Nullable String start, @Nullable String end,
+                                    @Nullable String month, @Nullable String deviceUuid, @Nullable String status,
+                                    int page, @Nullable String staffUuid) throws Exception {
+        okhttp3.HttpUrl.Builder b = okhttp3.HttpUrl.parse(cfg.getBaseUrl() + "/api/admin/deposits").newBuilder();
+        if (month != null && !month.isEmpty()) {
+            b.addQueryParameter("month", month);
+        } else if (start != null && end != null) {
+            b.addQueryParameter("start", start).addQueryParameter("end", end);
+        } else if (preset != null && !preset.isEmpty()) {
+            b.addQueryParameter("preset", preset);
+        }
+        if (deviceUuid != null && !deviceUuid.isEmpty()) b.addQueryParameter("device", deviceUuid);
+        if (status != null && !status.isEmpty()) b.addQueryParameter("status", status);
+        b.addQueryParameter("page", String.valueOf(Math.max(1, page)));
+        b.addQueryParameter("per_page", "20");
+        return get(b.build().toString(), cfg.getToken(), staffUuid);
+    }
+
+    /** 🧮 Rincian satu setoran (Admin): sumber "seharusnya", alasan perubahan, baris yang dihapus. */
+    public JSONObject adminDepositDetail(long id, @Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/admin/deposits/" + id, cfg.getToken(), staffUuid);
+    }
+
+    /**
      * Tren Penjualan se-cabang (Laporan → Tren; Admin/SPV/Marketing, 403 untuk peran lain):
      * {@code days} hari LENGKAP terakhir (s/d kemarin) vs {@code days} hari sebelumnya, dari perakit
      * dashboard. Balas {@code {ok,days,current:{start,end,totals{revenue,galon,galon_promo,trx,customers},
@@ -873,8 +905,8 @@ public class SyncApi {
      *
      * @param staffUuid karyawan yang capaiannya ditanyakan (staf yang sedang login di perangkat ini)
      */
-    /** 💵 Setoran perangkat ini: {@code {expected_amount, last_date, recent:[{date,amount,expected_amount,by}]}}
-     *  — expected = TUNAI seharusnya s/d akhir {@code date} ("yyyy-MM-dd"). */
+    /** 💵 Setoran perangkat ini: {@code {ok, last_date}} — tanggal setoran terakhir saja; nominal
+     *  "seharusnya" &amp; selisih sengaja tidak dikirim ke staf (lihat {@link #adminDeposits} untuk Admin). */
     public JSONObject deposits(String date) throws Exception {
         okhttp3.HttpUrl built = okhttp3.HttpUrl.parse(cfg.getBaseUrl() + "/api/deposits").newBuilder()
                 .addQueryParameter("date", date).build();
