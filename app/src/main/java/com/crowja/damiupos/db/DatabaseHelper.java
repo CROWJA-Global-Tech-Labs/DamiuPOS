@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 109;
+    private static final int DATABASE_VERSION = 110;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -406,6 +406,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     /** Badge "❗ Gagal Kirim Nx": berapa HARI berbeda order ini sudah "sedang diantar" tanpa selesai — dihitung cron
      *  server dari jurnal (App\Support\FailedDelivery). Server-authoritative & pull-only (server men-skip-nya dari push). */
     public static final String COL_DELIVERY_FAILED_COUNT = "delivery_failed_count";
+    /** ⏳ "Kirim mulai" — tanggal kirim yang DIMINTA pelanggan (server: tabel delivery_not_befores), pull-only.
+     *  Sebelum waktu ini HP memperingatkan keras: alasan + konfirmasi 3× sebelum ▶ Jalankan / Selesai. */
+    public static final String COL_DELIVERY_NOT_BEFORE = "delivery_not_before";
+    public static final String COL_DELIVERY_NOT_BEFORE_REASON = "delivery_not_before_reason";
     /** ⏰ BATAS ANTAR aktif order (hari ini / hari lain; NULL = tak ada, di-✕, atau sudah basi) dan jam
      *  BERANGKAT paling lambat dari cabang (batas − perjalanan − serah terima − cadangan). Dihitung &
      *  dipelihara server (DeliveryDeadlines), pull-only, di-skip server saat push — HP TIDAK PERNAH
@@ -704,6 +708,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_DELIVERY_PRIORITY_BY + " TEXT, " +
                     COL_DELIVERY_PRIORITY_LEVEL + " INTEGER DEFAULT 0, " +
                     COL_DELIVERY_FAILED_COUNT + " INTEGER DEFAULT 0, " +
+                    COL_DELIVERY_NOT_BEFORE + " TEXT, " +
+                    COL_DELIVERY_NOT_BEFORE_REASON + " TEXT, " +
                     COL_DELIVERY_DUE_AT + " TEXT, " +
                     COL_DELIVERY_DEPART_BY + " TEXT, " +
                     COL_DELIVERY_OPEN_DISPATCH_AT + " TEXT, " +
@@ -1829,6 +1835,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 110) {
+            // ⏳ Kirim mulai (jadwal permintaan pelanggan), pull-only. Baris lama terisi lewat tarik-ulang
+            // sekali di SyncEngine.pull (kunci v110).
+            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_NOT_BEFORE + " TEXT");
+            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_NOT_BEFORE_REASON + " TEXT");
         }
         if (oldVersion < 109) {
             // ❗ Gagal Kirim Nx (lihat COL_DELIVERY_FAILED_COUNT). Aditif; server memajukan edited_at saat
