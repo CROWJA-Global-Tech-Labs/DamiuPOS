@@ -241,6 +241,20 @@ public class Transaction {
     /** Lokasi TUJUAN order belum punya foto → badge "📷 WAJIB FOTO" berkedip + gerbang Selesai. */
     private boolean destPhotoMissing;
     public boolean isDestPhotoMissing() { return destPhotoMissing; }
+
+    /** ⏳ Kirim mulai (jadwal yang diminta pelanggan) "yyyy-MM-dd HH:mm:ss" lokal server, null = tak ada. */
+    private String deliveryNotBefore, deliveryNotBeforeReason;
+    public String getDeliveryNotBefore() { return deliveryNotBefore; }
+    public void setDeliveryNotBefore(String v) { this.deliveryNotBefore = v; }
+    public String getDeliveryNotBeforeReason() { return deliveryNotBeforeReason; }
+    public void setDeliveryNotBeforeReason(String v) { this.deliveryNotBeforeReason = v; }
+
+    /** Jadwal kirim-mulai masih di depan (belum waktunya diantar)? */
+    public boolean isBeforeNotBefore(long nowMs) {
+        if (deliveryNotBefore == null || deliveryNotBefore.trim().isEmpty() || "null".equals(deliveryNotBefore)) return false;
+        long at = com.crowja.damiupos.util.Ts.millis(deliveryNotBefore);
+        return at != Long.MAX_VALUE && nowMs < at;
+    }
     public void setDestPhotoMissing(boolean v) { this.destPhotoMissing = v; }
     public void setCustomerNoPhoto(boolean v) { this.customerNoPhoto = v; }
 

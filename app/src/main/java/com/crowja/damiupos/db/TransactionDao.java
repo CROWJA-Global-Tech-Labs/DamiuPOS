@@ -882,6 +882,8 @@ public class TransactionDao {
                 t.setOrderPriorityAt(getStr(c, DatabaseHelper.COL_DELIVERY_PRIORITY_AT));
                 t.setPriorityLevel((int) getLong(c, DatabaseHelper.COL_DELIVERY_PRIORITY_LEVEL));
                 t.setFailedCount((int) getLong(c, DatabaseHelper.COL_DELIVERY_FAILED_COUNT));   // ❗ Gagal Kirim Nx
+                t.setDeliveryNotBefore(getStr(c, DatabaseHelper.COL_DELIVERY_NOT_BEFORE));       // ⏳ kirim mulai
+                t.setDeliveryNotBeforeReason(getStr(c, DatabaseHelper.COL_DELIVERY_NOT_BEFORE_REASON));
                 t.setOrderPriorityReason(getStr(c, DatabaseHelper.COL_DELIVERY_PRIORITY_REASON));
                 t.setOrderPriorityBy(getStr(c, DatabaseHelper.COL_DELIVERY_PRIORITY_BY));
                 // ⏰ Batas Antar + jam berangkat paling lambat (server-authoritative, apa adanya).

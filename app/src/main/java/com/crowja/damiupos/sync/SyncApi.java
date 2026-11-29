@@ -400,6 +400,12 @@ public class SyncApi {
      * "Masih boleh diantar?": status LANGSUNG order rit dari server ({@code {uuids:[…]}}) sebelum
      * ▶ Jalankan & berkala selama rit berjalan. Balas {@code {orders:{uuid:{deliverable,reason,message}}}}.
      */
+    /** Kurir tetap mengantar sebelum jadwal kirim-mulai pelanggan: alasan → Jurnal Pesanan + bel owner/admin. */
+    public JSONObject confirmEarlyDelivery(String uuid, String reason, String stage) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/delivery/early-confirm", new JSONObject().put("transaction_uuid", uuid)
+                .put("reason", reason).put("stage", stage), cfg.getToken());
+    }
+
     public JSONObject checkDelivery(JSONArray uuids) throws Exception {
         return post(cfg.getBaseUrl() + "/api/delivery/check", new JSONObject().put("uuids", uuids), cfg.getToken());
     }

@@ -203,6 +203,8 @@ public class SyncEngine {
                     DatabaseHelper.COL_DELIVERY_PRIORITY_BY, DatabaseHelper.COL_DELIVERY_PRIORITY_LEVEL,
                     // ❗ Gagal Kirim Nx — dihitung cron server; server men-skip-nya dari push, jadi pull-only.
                     DatabaseHelper.COL_DELIVERY_FAILED_COUNT,
+                    // ⏳ Kirim mulai (pull-only; server mengabaikan push-nya — bukan kolom transaksi di server).
+                    DatabaseHelper.COL_DELIVERY_NOT_BEFORE, DatabaseHelper.COL_DELIVERY_NOT_BEFORE_REASON,
                     // ⏰ Batas Antar + jam berangkat paling lambat — dihitung server (DeliveryDeadlines),
                     // di-skip fillColumns saat push, jadi pull-only walau ikut dataCols.
                     DatabaseHelper.COL_DELIVERY_DUE_AT, DatabaseHelper.COL_DELIVERY_DEPART_BY,
@@ -1222,6 +1224,7 @@ public class SyncEngine {
     private static final String K_REPULL_GALON_TYPE_V105 = "sync_repull_galon_type_v105";
     private static final String K_REPULL_DEADLINE_V106 = "sync_repull_deadline_v106";
     private static final String K_REPULL_COMPLAINT_V107 = "sync_repull_complaint_v107";
+    private static final String K_REPULL_NOT_BEFORE_V110 = "sync_repull_not_before_v110";
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1278,6 +1281,14 @@ public class SyncEngine {
             String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 7 * 24);
             if (back != null) cfg.setCursor("transactions", back);
             settingsDao.set(K_REPULL_PRIORITY_LEVEL_V103, "1");
+        }
+
+        // DB v110 (⏳ kirim mulai), SEKALI: APK lama membuang kunci itu dari pull — mundurkan kursor transaksi 7 hari
+        // supaya pesanan berjadwal yang sudah di HP mendapat jadwalnya (gerbang "belum waktunya" butuh data ini).
+        if (!"1".equals(settingsDao.get(K_REPULL_NOT_BEFORE_V110, "0"))) {
+            String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 7 * 24);
+            if (back != null) cfg.setCursor("transactions", back);
+            settingsDao.set(K_REPULL_NOT_BEFORE_V110, "1");
         }
 
         // DB v104 (harga dasar khusus reseller), SEKALI: tarik ulang pelanggan dari epoch supaya baris

@@ -6532,6 +6532,14 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     */
    private void bindDeadlineBadge(TextView tv, Transaction t) {
       long now = System.currentTimeMillis();
+      if (t.isBeforeNotBefore(now)) {
+         // ⏳ Kirim mulai (permintaan pelanggan) belum tiba — merah: JANGAN diantar dulu.
+         tv.setText("⏳ JANGAN DIANTAR — kirim mulai " + notBeforeLabel(t.getDeliveryNotBefore()));
+         tv.setTextColor(0xFFFFFFFF);
+         tv.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFB71C1C));
+         tv.setVisibility(View.VISIBLE);
+         return;
+      }
       if (!DeliveryPlanner.deadlineActive(t, now)) {
          tv.setVisibility(View.GONE);
          return;
@@ -7105,6 +7113,20 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     */
    private void doStartRuns(List<Transaction> list) {
       if (list == null || list.isEmpty()) return;
+      // ⏳ Kirim mulai (permintaan pelanggan) belum tiba → peringatan keras + alasan + konfirmasi 3× (berlaku juga
+      // tanpa sinyal). Kasus Mas Ardian 29/11: minta Senin, diantar Minggu.
+      List<Object[]> early = new ArrayList<>();
+      long nowMs = System.currentTimeMillis();
+      for (Transaction t : list) {
+         if (t == null || !t.isBeforeNotBefore(nowMs)) continue;
+         String u = this.dao.getSyncUuidById(t.getId());
+         if (u != null && EARLY_OK.contains(u)) continue;
+         early.add(new Object[]{t, u, notBeforeLabel(t.getDeliveryNotBefore()), t.getDeliveryNotBeforeReason()});
+      }
+      if (!early.isEmpty()) {
+         this.showEarlyDeliveryGate(early, "start", () -> this.doStartRuns(list));
+         return;
+      }
       // ⏰ Batas Antar: order lain yang HARUS ikut rit ini (kalau menunggu rit berikutnya terlambat) →
       // tanya dulu. Kurir terpandu tak pernah ditahan dialog (rit 1 dimulai otomatis tiap render).
       if (!this.guidedMode && this.warnDeadlinesBeforeRun(list)) return;
@@ -7194,6 +7216,24 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             if (this.isFinishing() || this.isDestroyed()) return;
             if (fo == null) {
                this.doStartRunsNow(list);
+               return;
+            }
+            // ⏳ Kirim mulai yang baru diketahui SERVER (salinan lokal belum tertarik): gerbang yang sama. Yang
+            // diketahui lokal sudah ditangani doStartRuns (berlaku tanpa sinyal juga).
+            List<Object[]> early = new ArrayList<>();
+            for (Transaction t : list) {
+               if (t == null) continue;
+               String u = this.dao.getSyncUuidById(t.getId());
+               if (u == null || EARLY_OK.contains(u)) continue;
+               JSONObject v = fo.optJSONObject(u);
+               if (v == null || !v.optBoolean("deliverable", true)) continue;
+               String nbLabel = v.optString("not_before_label", "");
+               if (nbLabel.isEmpty() || "null".equals(nbLabel)) continue;
+               String r = v.optString("not_before_reason", "");
+               early.add(new Object[]{t, u, nbLabel, "null".equals(r) ? "" : r});
+            }
+            if (!early.isEmpty()) {
+               this.showEarlyDeliveryGate(early, "start", () -> this.doStartRunsChecked(list));
                return;
             }
             List<Transaction> ok = new ArrayList<>();
@@ -9289,7 +9329,118 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
    }
 
+   /** uuid pesanan yang kurirnya SUDAH melewati gerbang kirim-lebih-awal (sekali per proses — tak ditanya ulang saat Selesai). */
+   private static final java.util.Set<String> EARLY_OK = java.util.Collections.synchronizedSet(new HashSet<>());
+
+   /** "Senin, 30/11 08:00" dari stempel kirim-mulai lokal. */
+   private static String notBeforeLabel(String raw) {
+      long ms = Ts.millis(raw);
+      if (ms == Long.MAX_VALUE) return raw != null ? raw : "-";
+      return new SimpleDateFormat("EEEE, dd/MM HH:mm", new Locale("id", "ID")).format(new Date(ms));
+   }
+
+   /**
+    * GERBANG KIRIM LEBIH AWAL: pesanan yang pelanggannya minta dikirim mulai tanggal tertentu tetap akan diantar
+    * sebelum waktunya. Tiga lapis: (1) peringatan keras + ALASAN wajib (min. 10 huruf), (2) "pelanggan sudah setuju?",
+    * (3) "alasan dicatat di Jurnal & dilaporkan ke admin". Lolos → alasan dikirim ke server (jurnal + bel), lalu lanjut.
+    *
+    * @param items {Transaction, uuid, label jadwal, alasan pelanggan}
+    */
+   private void showEarlyDeliveryGate(List<Object[]> items, String stage, Runnable proceed) {
+      StringBuilder who = new StringBuilder();
+      for (Object[] it : items) {
+         Transaction t = (Transaction) it[0];
+         String cr = it[3] != null ? String.valueOf(it[3]).trim() : "";
+         String why = !cr.isEmpty() && !"null".equals(cr) ? " (" + cr + ")" : "";
+         who.append("• ").append(safe(t.getCustomerName())).append(" — minta dikirim mulai ").append(it[2]).append(why).append('\n');
+      }
+      IncompleteCustomerDialog.playAlarm(this);
+      int pad = this.dp(20f);
+      LinearLayout box = new LinearLayout(this);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setPadding(pad, this.dp(8f), pad, 0);
+      TextView msg = new TextView(this);
+      msg.setText(who + "\nPELANGGAN BELUM MAU DIKIRIM SEKARANG. Mengantar sebelum jadwal melanggar permintaan pelanggan.\n\n"
+            + "Kalau tetap harus dikirim sekarang, tulis ALASANNYA (mis. pelanggan menelepon minta dimajukan):");
+      msg.setTextColor(0xFFB71C1C);
+      msg.setTextSize(14f);
+      box.addView(msg);
+      android.widget.EditText reason = new android.widget.EditText(this);
+      reason.setHint("Alasan dikirim lebih awal…");
+      reason.setMinLines(2);
+      box.addView(reason);
+      ScrollView sv = new ScrollView(this);
+      sv.addView(box);
+      AlertDialog d1 = (new AlertDialog.Builder(this)).setCancelable(false).setIcon(17301543)
+            .setTitle("⛔ BELUM WAKTUNYA DIKIRIM!")
+            .setView(sv)
+            .setPositiveButton("Tetap kirim (1/3)", null)
+            .setNegativeButton("Batal — jangan kirim", (d, w) -> this.navAfterStartAt = 0L)
+            .create();
+      d1.setOnShowListener(x -> d1.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+         String r = reason.getText().toString().trim();
+         if (r.length() < 10) {
+            reason.setError("Tulis alasan yang jelas (minimal 10 huruf)");
+            return;
+         }
+         d1.dismiss();
+         (new AlertDialog.Builder(this)).setCancelable(false).setIcon(17301543)
+               .setTitle("⚠️ Konfirmasi 2/3")
+               .setMessage("Apakah pelanggan SUDAH DIHUBUNGI dan SETUJU dikirim sekarang?\n\n" + who)
+               .setPositiveButton("Ya, pelanggan setuju (2/3)", (d2, w2) -> (new AlertDialog.Builder(this)).setCancelable(false)
+                     .setIcon(17301543)
+                     .setTitle("⚠️ Konfirmasi 3/3 — terakhir")
+                     .setMessage("Alasan Anda:\n\"" + r + "\"\n\nAkan DICATAT di Jurnal Pesanan dan DILAPORKAN ke owner/admin. "
+                           + "Tetap kirim sekarang?")
+                     .setPositiveButton("YA, KIRIM SEKARANG (3/3)", (d3, w3) -> {
+                        this.sendEarlyReasons(items, r, stage);
+                        proceed.run();
+                     })
+                     .setNegativeButton("Batal", (d3, w3) -> this.navAfterStartAt = 0L)
+                     .show())
+               .setNegativeButton("Batal", (d2, w2) -> this.navAfterStartAt = 0L)
+               .show();
+      }));
+      d1.show();
+   }
+
+   /** Tandai lolos gerbang + kirim alasan ke server (jurnal + bel admin). Gagal kirim tak menahan kurir. */
+   private void sendEarlyReasons(List<Object[]> items, String reason, String stage) {
+      SyncSettings cfg = this.syncCfg();
+      List<String> uuids = new ArrayList<>();
+      for (Object[] it : items) {
+         String u = (String) it[1];
+         if (u == null || u.isEmpty()) continue;
+         EARLY_OK.add(u);
+         uuids.add(u);
+      }
+      if (!cfg.isEnrolled() || uuids.isEmpty()) return;
+      final android.content.Context app = this.getApplicationContext();
+      (new Thread(() -> {
+         int fail = 0;
+         for (String u : uuids) {
+            try {
+               (new SyncApi(cfg)).confirmEarlyDelivery(u, reason, stage);
+            } catch (Throwable e) {
+               fail++;
+            }
+         }
+         if (fail > 0) {
+            final int f = fail;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> Toast.makeText(app,
+                  "Alasan kirim lebih awal belum terkirim ke server (" + f + ") — periksa koneksi.", Toast.LENGTH_LONG).show());
+         }
+      })).start();
+   }
+
    private void maybeWarnIncompleteThenComplete(Transaction t) {
+      String nbUuid = this.dao.getSyncUuidById(t.getId());
+      if (t.isBeforeNotBefore(System.currentTimeMillis()) && !EARLY_OK.contains(nbUuid)) {
+         List<Object[]> one = new ArrayList<>();
+         one.add(new Object[]{t, nbUuid, notBeforeLabel(t.getDeliveryNotBefore()), t.getDeliveryNotBeforeReason()});
+         this.showEarlyDeliveryGate(one, "complete", () -> this.maybeWarnIncompleteThenComplete(t));
+         return;
+      }
       Customer c = t.getCustomerId() > 0L ? this.customerDao.getById(t.getCustomerId()) : null;
       if (c != null && !"Umum".equals(c.getName())) {
          if (c.hasOpenIssue() && (new SettingsDao(DatabaseHelper.getInstance(this))).isBlockDeliveryOnIssueEnabled()) {
