@@ -389,6 +389,9 @@ public class CustomerListActivity extends AppCompatActivity
             }
             menu.add(0, 102, 2, "Pilih Semua")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            // Pilihan bertahan walau kata cari berubah → beri jalan jelas untuk mengosongkannya.
+            menu.add(0, 104, 3, com.crowja.damiupos.util.KeepSelection.CLEAR_LABEL)
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         } else {
             // Normal mode — menu existing
             menu.add(0, 4, 0, "Peta Persebaran")
@@ -417,6 +420,7 @@ public class CustomerListActivity extends AppCompatActivity
         if (id == 4) { startActivity(new Intent(this, CustomerMapActivity.class)); return true; }
         if (id == 101) { confirmDeleteSelected(); return true; }
         if (id == 102) { adapter.selectAll(); return true; }
+        if (id == 104) { adapter.clearSelection(); return true; }
         if (id == 103) { startMergeSelected(); return true; }
         return super.onOptionsItemSelected(item);
     }
@@ -839,7 +843,7 @@ public class CustomerListActivity extends AppCompatActivity
         this.selectedCount = count;
         // Update toolbar title + nav icon supaya jelas user lagi di mode mana
         if (count > 0) {
-            toolbar.setTitle(count + " dipilih");
+            toolbar.setTitle(com.crowja.damiupos.util.KeepSelection.label(count, adapter.getHiddenSelectedCount()));
             toolbar.setNavigationIcon(android.R.drawable.ic_menu_close_clear_cancel);
         } else {
             toolbar.setTitle(R.string.pelanggan);
@@ -937,9 +941,16 @@ public class CustomerListActivity extends AppCompatActivity
             return;
         }
         Set<Long> ids = adapter.getSelectedIds();
-        // Urutan mengikuti daftar yang tampil (bukan urutan HashSet) supaya mudah dicocokkan.
+        // Urutan mengikuti daftar yang tampil (bukan urutan HashSet) supaya mudah dicocokkan;
+        // pilihan yang sedang tersembunyi pencarian menyusul dari data lengkap — tetap ikut digabung.
         List<Customer> picked = new java.util.ArrayList<>();
-        for (Customer c : shownCustomers) if (ids.contains(c.getId())) picked.add(c);
+        Set<Long> got = new java.util.HashSet<>();
+        for (Customer c : shownCustomers) if (ids.contains(c.getId()) && got.add(c.getId())) picked.add(c);
+        if (got.size() < ids.size()) {
+            for (Customer c : CustomerDao.dedupeForDisplay(customerDao.getAll(CustomerDao.SORT_NAME))) {
+                if (ids.contains(c.getId()) && got.add(c.getId())) picked.add(c);
+            }
+        }
         startMerge(picked);
     }
 
