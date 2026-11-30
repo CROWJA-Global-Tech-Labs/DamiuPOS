@@ -2450,7 +2450,10 @@ public class TransactionActivity extends AppCompatActivity {
                 if (again != null) maybeWarnDuplicateOrderToday(again);
                 applyLastPurchasedNames(lastItems, lastTanggal);
                 String curDest = selectedDestName != null ? selectedDestName : "";
-                if (lastPerGalon > 0 && selectedOngkirRate <= 0 && lastDest.equals(curDest)) {
+                Customer.Location curLoc = selectedDestIndex >= 0 && selectedDestIndex < selectedLocations.size()
+                        ? selectedLocations.get(selectedDestIndex) : null;
+                if (lastPerGalon > 0 && selectedOngkirRate <= 0 && lastDest.equals(curDest)
+                        && Customer.Location.historyRateAllowed(curLoc)) {
                     selectedOngkirRate = lastPerGalon;
                     selectedWajibOngkir = true;
                     if (isJualSelected() && !(promosiMode && isPromosiGratis())) applyPerGalonDefault();
@@ -2498,7 +2501,8 @@ public class TransactionActivity extends AppCompatActivity {
             selectedDestLat = primary.lat;
             selectedDestLng = primary.lng;
             selectedOngkirRate = rateOf(primary);
-            if (selectedOngkirRate <= 0 && c != null) selectedOngkirRate = transactionDao.getLastPerGalonOngkir(c.getId(), primary.name);
+            // Tarif lokasi 0 yang disimpan = gratis ongkir; riwayat hanya untuk lokasi tanpa tarif.
+            if (selectedOngkirRate <= 0 && c != null && !primary.hasRate()) selectedOngkirRate = transactionDao.getLastPerGalonOngkir(c.getId(), primary.name);
             selectedWajibOngkir = primary.wajibOngkir || selectedOngkirRate > 0;
             ongkirAcknowledged = false;   // pelanggan/lokasi lain → status berbeda, tanya lagi
         } else {
@@ -2695,7 +2699,7 @@ public class TransactionActivity extends AppCompatActivity {
         selectedDestLat = l.lat;
         selectedDestLng = l.lng;
         selectedOngkirRate = rateOf(l);
-        if (selectedOngkirRate <= 0 && selectedCustomerId > 0) selectedOngkirRate = transactionDao.getLastPerGalonOngkir(selectedCustomerId, l.name);
+        if (selectedOngkirRate <= 0 && selectedCustomerId > 0 && !l.hasRate()) selectedOngkirRate = transactionDao.getLastPerGalonOngkir(selectedCustomerId, l.name);
         selectedWajibOngkir = l.wajibOngkir || selectedOngkirRate > 0;
         ongkirAcknowledged = false;   // ganti lokasi tujuan → status wajib ongkirnya ikut ganti
         if (isJualSelected() && selectedWajibOngkir) applyPerGalonDefault();

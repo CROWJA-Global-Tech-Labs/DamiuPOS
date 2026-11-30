@@ -53,6 +53,17 @@ public class Customer {
             return ongkir != null && !ongkir.isNaN() && ongkir > 0 ? ongkir : 0;
         }
 
+        /** Tarif lokasi sudah DIATUR (termasuk 0 = gratis ongkir). Hanya lokasi tanpa tarif (null) yang boleh
+         *  menebak tarif dari ongkir order terakhir — tarif 0 yang disimpan staf tak boleh ditimpa riwayat. */
+        public boolean hasRate() {
+            return ongkir != null && !ongkir.isNaN();
+        }
+
+        /** Boleh menebak tarif dari riwayat order? Hanya bila lokasi belum punya tarif sama sekali. */
+        public static boolean historyRateAllowed(Location l) {
+            return l == null || !l.hasRate();
+        }
+
         /** Lokasi ini kena ongkir: bertarif (&gt; 0), atau flag lama wajib_ongkir tanpa tarif -- aturan yang sama dengan
          *  Transaksi Baru (wajibOngkir || tarif &gt; 0). Dulu badge Detail Pelanggan hanya membaca flag, sehingga lokasi
          *  bertarif dari server (tanpa flag) tampil "Gratis Ongkir" (15/10/2026, Subakri: tarif Rp1.000). */
