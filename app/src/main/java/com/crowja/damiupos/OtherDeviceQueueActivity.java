@@ -69,6 +69,8 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
         menu.add(0, 901, 0, "☑ Pilih").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
         menu.add(0, 902, 1, "Semua").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM);
         menu.add(0, 903, 2, "Aksi").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS);
+        menu.add(0, 904, 3, com.crowja.damiupos.util.KeepSelection.CLEAR_LABEL)
+                .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
     }
 
@@ -78,6 +80,8 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
         if (pick != null) pick.setTitle(selectMode ? "✖ Batal" : "☑ Pilih");
         android.view.MenuItem all = menu.findItem(902);
         if (all != null) all.setVisible(selectMode);
+        android.view.MenuItem clear = menu.findItem(904);
+        if (clear != null) clear.setVisible(selectMode && !selected.isEmpty());
         android.view.MenuItem act = menu.findItem(903);
         if (act != null) {
             act.setVisible(selectMode);
@@ -94,9 +98,15 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
             return true;
         }
         if (id == 902) {
-            boolean allOn = selected.size() >= data.size();
+            // Hanya yang TAMPIL yang dicentang/dilepas; pilihan yang tersaring cari/tab tetap.
+            List<String> vis = visibleUuids();
+            com.crowja.damiupos.util.KeepSelection.setVisible(selected, vis,
+                    !com.crowja.damiupos.util.KeepSelection.allVisibleSelected(selected, vis));
+            refreshSelection();
+            return true;
+        }
+        if (id == 904) {
             selected.clear();
-            if (!allOn) for (JSONObject q : data) { String u = str(q, "uuid"); if (!u.isEmpty()) selected.add(u); }
             refreshSelection();
             return true;
         }
@@ -124,7 +134,14 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
         if (adapter != null) adapter.notifyDataSetChanged();
         invalidateOptionsMenu();
         androidx.appcompat.app.ActionBar ab = getSupportActionBar();
-        if (ab != null) ab.setSubtitle(selectMode ? selected.size() + " dipilih" : null);
+        if (ab != null) ab.setSubtitle(selectMode ? com.crowja.damiupos.util.KeepSelection.label(selected.size(),
+                com.crowja.damiupos.util.KeepSelection.hiddenCount(selected, visibleUuids())) : null);
+    }
+
+    private List<String> visibleUuids() {
+        List<String> out = new ArrayList<>();
+        for (JSONObject q : data) { String u = str(q, "uuid"); if (!u.isEmpty()) out.add(u); }
+        return out;
     }
     private final java.util.Map<String, Integer> tabCounts = new java.util.HashMap<>();
     private com.google.android.material.tabs.TabLayout deviceTabs;
@@ -383,6 +400,7 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
                     + (lastRefreshMs > 0 ? "\n🔄 Live · diperbarui " + new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date(lastRefreshMs)) : ""));
         }
         adapter.notifyDataSetChanged();
+        if (selectMode) refreshSelection();   // pilihan tetap; jumlah "tak tampil" ikut kata cari
     }
 
     private void showLoadedCount(String deviceUuid, int count) {

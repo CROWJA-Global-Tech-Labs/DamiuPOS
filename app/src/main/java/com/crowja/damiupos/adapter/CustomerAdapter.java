@@ -44,8 +44,8 @@ public class CustomerAdapter extends RecyclerView.Adapter<CustomerAdapter.ViewHo
 
     public void setData(List<Customer> customers) {
         this.customers = customers;
-        // Bersihkan selection yg id-nya tidak lagi ada di list
-        selectedIds.retainAll(getAllIds());
+        // Pilihan TIDAK dipangkas ke hasil cari: kata cari berubah → yang terpilih tetap terpilih
+        // (lihat KeepSelection). Hanya "Hapus pilihan" / X yang mengosongkannya.
         notifyDataSetChanged();
         if (selectionListener != null) {
             selectionListener.onSelectionChanged(selectedIds.size());
@@ -72,10 +72,15 @@ public class CustomerAdapter extends RecyclerView.Adapter<CustomerAdapter.ViewHo
         if (selectionListener != null) selectionListener.onSelectionChanged(0);
     }
 
-    /** Centang semua item yang sedang tampil. */
+    /** Jumlah pilihan yang sedang disembunyikan pencarian/filter. */
+    public int getHiddenSelectedCount() {
+        return com.crowja.damiupos.util.KeepSelection.hiddenCount(selectedIds, getAllIds());
+    }
+
+    /** Centang semua item yang sedang tampil (pilihan yang tersembunyi tetap). */
     public void selectAll() {
         if (!selectionMode) selectionMode = true;
-        for (Customer c : customers) selectedIds.add(c.getId());
+        com.crowja.damiupos.util.KeepSelection.setVisible(selectedIds, getAllIds(), true);
         notifyDataSetChanged();
         if (selectionListener != null) {
             selectionListener.onSelectionChanged(selectedIds.size());

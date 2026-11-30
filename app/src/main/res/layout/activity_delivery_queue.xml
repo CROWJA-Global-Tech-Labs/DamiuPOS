@@ -859,15 +859,34 @@
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
 
-        <TextView
-            android:id="@+id/tvSelCount"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="0 dipilih"
-            android:textColor="@color/text_primary"
-            android:textStyle="bold"
-            android:textSize="14sp" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvSelCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0 dipilih"
+                android:textColor="@color/text_primary"
+                android:textStyle="bold"
+                android:textSize="14sp" />
+
+            <!-- Pilihan bertahan walau kata cari berubah → kosongkan di sini (tetap di mode pilih). -->
+            <TextView
+                android:id="@+id/btnSelClear"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
+                android:text="✕ Hapus pilihan"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:background="?attr/selectableItemBackground"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <!-- Aksi massal order terpilih: Lepas (jadi Pesanan Terbuka) / Alihkan ke perangkat lain. -->
         <com.google.android.material.button.MaterialButton

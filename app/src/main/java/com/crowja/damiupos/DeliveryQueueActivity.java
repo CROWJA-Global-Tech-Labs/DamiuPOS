@@ -1,6 +1,7 @@
 package com.crowja.damiupos;
 
 import com.crowja.damiupos.util.ThemeColors;
+import com.crowja.damiupos.util.KeepSelection;
 import android.Manifest;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
@@ -563,6 +564,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          public void onTextChanged(CharSequence s, int a, int b, int c) {
             DeliveryQueueActivity.this.searchMineQuery = s == null ? "" : s.toString().trim();
             DeliveryQueueActivity.this.adapter.applyFilter();
+            // Pilihan tetap; jumlah "tak tampil" & kotak Semua ikut hasil cari yang baru.
+            if (DeliveryQueueActivity.this.selectionMode) DeliveryQueueActivity.this.updateSelectionUi();
          }
 
          public void afterTextChanged(Editable s) {
@@ -618,15 +621,20 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (this.btnSelAksi != null) {
          this.btnSelAksi.setOnClickListener((v) -> this.showSelectionActions(v));
       }
+      View clearSel = this.findViewById(id.btnSelClear);
+      if (clearSel != null) {
+         clearSel.setOnClickListener((v) -> {
+            this.selectedIds.clear();
+            this.updateSelectionUi();
+            this.adapter.notifyDataSetChanged();
+         });
+      }
       this.cbSelectAll = (CheckBox)this.findViewById(id.cbSelectAll);
       this.cbSelectAll.setOnCheckedChangeListener((b, checked) -> {
          if (!this.syncingSelectAll) {
-            this.selectedIds.clear();
-            if (checked) {
-               for(Transaction t : this.adapter.data) {
-                  this.selectedIds.add(t.getId());
-               }
-            }
+            // Hanya order yang TAMPIL (hasil cari/filter) yang ikut dicentang/dilepas; pilihan
+            // yang sedang tersembunyi tetap (KeepSelection).
+            KeepSelection.setVisible(this.selectedIds, this.visibleMineIds(), checked);
 
             this.updateSelectionUi();
             this.adapter.notifyDataSetChanged();
@@ -694,6 +702,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       this.findViewById(id.btnClaimOpenCancel).setOnClickListener((v) -> this.exitClaimSelect(true));
       this.cbClaimAllOther = this.addSelectAllBox(this.tvClaimOtherCount, false);
       this.cbClaimAllOpen = this.addSelectAllBox(this.tvClaimOpenCount, true);
+      this.claimClearOther = this.addClearSelLink(this.tvClaimOtherCount, false);
+      this.claimClearOpen = this.addClearSelLink(this.tvClaimOpenCount, true);
       this.findViewById(id.btnClaimOpenGo).setOnClickListener((v) -> this.confirmBulkClaimOpen());
       this.findViewById(id.btnClaimOpenAksi).setOnClickListener((v) -> this.showOpenSelectionActions(v));
 
@@ -2050,9 +2060,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    /**
-    * uuid order mode-pilih untuk broadcast: yang TAMPIL di tab (hasil cari/filter) DAN dipilih — aturan
-    * yang sama dengan Void/Lepas/Ambil Alih di menu yang sama, jadi pilihan yang tersaring atau sudah
-    * keluar dari daftar sesudah disegarkan tak ikut dikirimi. Perangkat Lain: order 🚚 sedang diantar
+    * uuid order mode-pilih untuk broadcast: SEMUA yang dipilih dan masih ada di tab (termasuk yang sedang
+    * tersembunyi kata cari/filter — pilihan bertahan, lihat KeepSelection) — aturan yang sama dengan
+    * Void/Lepas/Ambil Alih di menu yang sama; pilihan yang sudah keluar dari daftar sesudah disegarkan
+    * tak ikut dikirimi. Perangkat Lain: order 🚚 sedang diantar
     * ikut (broadcast "Terlambat" justru untuk mereka), walau tak ikut aksi pindah antrean.
     */
    private List<String> selectedBroadcastUuids(boolean open) {
@@ -2060,7 +2071,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       Set<String> selected = new HashSet<>();
       if (open) {
          if (this.openDispatchAdapter == null) return visible;
-         for (Transaction t : this.openDispatchAdapter.data) {
+         for (Transaction t : this.openDispatchAdapter.rawData) {
             if (t == null || !this.claimSelectedOpen.contains(t.getId())) continue;
             String u = this.trxUuid(t);
             if (u != null && !u.isEmpty()) {
@@ -2070,7 +2081,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          }
       } else {
          if (this.otherDevicesAdapter == null) return visible;
-         for (JSONObject o : this.otherDevicesAdapter.data) visible.add(o.optString("uuid", ""));
+         for (JSONObject o : this.otherDevicesAdapter.rawData) visible.add(o.optString("uuid", ""));
          selected.addAll(this.claimSelectedOther);
       }
       return com.crowja.damiupos.util.BroadcastScope.visibleSelected(visible, selected);
@@ -2644,9 +2655,19 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }).setNegativeButton("Batal", (DialogInterface.OnClickListener)null).show();
    }
 
+   /** Id order Tab 1 yang sedang tampil (setelah cari/filter). */
+   private List<Long> visibleMineIds() {
+      List<Long> out = new ArrayList<>();
+      for (Transaction t : this.adapter.shown()) out.add(t.getId());
+      return out;
+   }
+
    private void updateSelectionUi() {
       int n = this.selectedIds.size();
-      this.tvSelCount.setText(n + " dipilih");
+      List<Long> visible = this.visibleMineIds();
+      this.tvSelCount.setText(KeepSelection.label(n, KeepSelection.hiddenCount(this.selectedIds, visible)));
+      View clearSel = this.findViewById(id.btnSelClear);
+      if (clearSel != null) clearSel.setVisibility(n > 0 ? View.VISIBLE : View.GONE);
       this.fillProductBadges(this.selBadgesScroll, this.selBadges, this.selectedTrxs());
       if (this.btnSelAksi != null) {
          this.btnSelAksi.setEnabled(n > 0);
@@ -2657,8 +2678,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
 
       if (this.cbSelectAll != null) {
-         int total = this.adapter.getItemCount();
-         boolean all = total > 0 && n == total;
+         boolean all = KeepSelection.allVisibleSelected(this.selectedIds, visible);
          if (this.cbSelectAll.isChecked() != all) {
             this.syncingSelectAll = true;
             this.cbSelectAll.setChecked(all);
@@ -16003,7 +16023,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private boolean syncingClaimAll;
 
    /** Kotak "Semua" di bar mode-pilih Perangkat Lain / Pesanan Terbuka (cermin bar Antrian Saya):
-    *  centang = pilih semua kartu yang TAMPIL (hasil filter), lepas = kosongkan pilihan. */
+    *  centang = pilih semua kartu yang TAMPIL (hasil filter), lepas = lepas yang tampil saja. */
    private android.widget.CheckBox addSelectAllBox(TextView countLabel, boolean open) {
       if (countLabel == null || !(countLabel.getParent() instanceof LinearLayout)) return null;
       LinearLayout bar = (LinearLayout) countLabel.getParent();
@@ -16012,19 +16032,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       bar.addView(cb, bar.indexOfChild(countLabel));
       cb.setOnCheckedChangeListener((b, on) -> {
          if (this.syncingClaimAll) return;
+         // Hanya kartu yang TAMPIL yang ikut dicentang/dilepas; pilihan yang tersaring tetap (KeepSelection).
          if (open) {
-            this.claimSelectedOpen.clear();
-            if (on && this.openDispatchAdapter != null) for (Transaction t : this.openDispatchAdapter.data) this.claimSelectedOpen.add(t.getId());
+            KeepSelection.setVisible(this.claimSelectedOpen, this.visibleOpenIds(), on);
             if (this.openDispatchAdapter != null) this.openDispatchAdapter.notifyDataSetChanged();
          } else {
-            this.claimSelectedOther.clear();
-            if (on && this.otherDevicesAdapter != null) {
-               // 🚚 Sedang diantar ikut terpilih (untuk 📢 Broadcast); Ambil Alih/Lepas/Alihkan/Void melewatinya.
-               for (JSONObject o : this.otherDevicesAdapter.data) {
-                  String u = o.optString("uuid", "");
-                  if (!u.isEmpty()) this.claimSelectedOther.add(u);
-               }
-            }
+            // 🚚 Sedang diantar ikut terpilih (untuk 📢 Broadcast); Ambil Alih/Lepas/Alihkan/Void melewatinya.
+            KeepSelection.setVisible(this.claimSelectedOther, this.visibleOtherUuids(), on);
             if (this.otherDevicesAdapter != null) this.otherDevicesAdapter.notifyDataSetChanged();
          }
          this.updateClaimSelectUi(open);
@@ -16032,14 +16046,56 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return cb;
    }
 
+   private List<Long> visibleOpenIds() {
+      List<Long> out = new ArrayList<>();
+      if (this.openDispatchAdapter != null) for (Transaction t : this.openDispatchAdapter.data) out.add(t.getId());
+      return out;
+   }
+
+   private List<String> visibleOtherUuids() {
+      List<String> out = new ArrayList<>();
+      if (this.otherDevicesAdapter != null) for (JSONObject o : this.otherDevicesAdapter.data) {
+         String u = o.optString("uuid", "");
+         if (!u.isEmpty()) out.add(u);
+      }
+      return out;
+   }
+
+   private TextView claimClearOther, claimClearOpen;
+
+   /** "✕ Hapus pilihan" di bar mode-pilih Tab 2/3: kosongkan pilihan tapi tetap di mode pilih
+    *  ("Batal" = keluar mode). Pilihan bertahan walau kata cari berubah, jadi perlu jalan jelas. */
+   private TextView addClearSelLink(TextView countLabel, boolean open) {
+      if (countLabel == null || !(countLabel.getParent() instanceof LinearLayout)) return null;
+      LinearLayout bar = (LinearLayout) countLabel.getParent();
+      TextView tv = new TextView(this);
+      tv.setText(KeepSelection.CLEAR_LABEL);
+      tv.setTextSize(12f);
+      tv.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
+      int pad = Math.round(6 * this.getResources().getDisplayMetrics().density);
+      tv.setPadding(pad, pad, pad, pad);
+      tv.setVisibility(View.GONE);
+      tv.setOnClickListener((v) -> {
+         if (open) {
+            this.claimSelectedOpen.clear();
+            if (this.openDispatchAdapter != null) this.openDispatchAdapter.notifyDataSetChanged();
+         } else {
+            this.claimSelectedOther.clear();
+            if (this.otherDevicesAdapter != null) this.otherDevicesAdapter.notifyDataSetChanged();
+         }
+         this.updateClaimSelectUi(open);
+      });
+      bar.addView(tv, bar.indexOfChild(countLabel) + 1);
+      return tv;
+   }
+
    private void updateClaimSelectUi(boolean open) {
       android.widget.CheckBox all = open ? this.cbClaimAllOpen : this.cbClaimAllOther;
       if (all != null) {
-         int total = open ? (this.openDispatchAdapter != null ? this.openDispatchAdapter.data.size() : 0)
-               : (this.otherDevicesAdapter != null ? this.otherDevicesAdapter.data.size() : 0);
-         int sel = open ? this.claimSelectedOpen.size() : this.claimSelectedOther.size();
+         boolean every = open ? KeepSelection.allVisibleSelected(this.claimSelectedOpen, this.visibleOpenIds())
+               : KeepSelection.allVisibleSelected(this.claimSelectedOther, this.visibleOtherUuids());
          this.syncingClaimAll = true;
-         all.setChecked(total > 0 && sel >= total);
+         all.setChecked(every);
          this.syncingClaimAll = false;
       }
       View bar = open ? this.barClaimOpen : this.barClaimOther;
@@ -16050,8 +16106,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          bar.setVisibility(on ? 0 : 8);
       }
       if (label != null) {
-         label.setText(n + " dipilih");
+         int hidden = open ? KeepSelection.hiddenCount(this.claimSelectedOpen, this.visibleOpenIds())
+               : KeepSelection.hiddenCount(this.claimSelectedOther, this.visibleOtherUuids());
+         label.setText(KeepSelection.label(n, hidden));
       }
+      TextView clear = open ? this.claimClearOpen : this.claimClearOther;
+      if (clear != null) clear.setVisibility(on && n > 0 ? View.VISIBLE : View.GONE);
       this.refreshClaimSummary(open);
    }
 
@@ -16065,7 +16125,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          if (this.openDispatchAdapter == null) return;
          shown = this.openDispatchAdapter.data.size();
          raw = this.openDispatchAdapter.rawData.size();
-         for (Transaction t : this.openDispatchAdapter.data) {
+         // Mode pilih: sasaran aksi = SEMUA yang terpilih (juga yang tersaring), selain itu yang tampil.
+         for (Transaction t : selecting ? this.openDispatchAdapter.rawData : this.openDispatchAdapter.data) {
             if (selecting && !this.claimSelectedOpen.contains(t.getId())) continue;
             picked++;
             galon += Math.max(0, t.getJumlahGalon());
@@ -16075,7 +16136,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          if (this.otherDevicesAdapter == null) return;
          shown = this.otherDevicesAdapter.data.size();
          raw = this.otherDevicesAdapter.rawData.size();
-         for (JSONObject o : this.otherDevicesAdapter.data) {
+         for (JSONObject o : selecting ? this.otherDevicesAdapter.rawData : this.otherDevicesAdapter.data) {
             if (selecting && !this.claimSelectedOther.contains(o.optString("uuid", ""))) continue;
             picked++;
             galon += Math.max(0, o.optInt("galon", 0));
@@ -16083,7 +16144,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          }
       }
       this.setTabSummary(tv, shown, raw, galon);
-      if (selecting && tv != null && raw > 0) tv.setText(picked + " dari " + shown + " order dipilih" + galonSuffix(galon));
+      if (selecting && tv != null && raw > 0) tv.setText(picked + " order dipilih" + galonSuffix(galon));
       this.setTabSummaryBadges(tv, rows);
    }
 
@@ -16110,7 +16171,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // jadi order yang keburu berpindah ditolak server alih-alih direbut diam-diam.
       java.util.LinkedHashMap<String, String> picked = new java.util.LinkedHashMap<>();
       int delivering = 0;
-      for (JSONObject o : this.otherDevicesAdapter.data) {
+      for (JSONObject o : this.otherDevicesAdapter.rawData) {   // semua terpilih, juga yang tersaring
          String uuid = o.optString("uuid", "");
          if (uuid.isEmpty() || !this.claimSelectedOther.contains(uuid)) continue;
          // 🚚 Sedang diantar (dipilih untuk broadcast, atau keburu dijalankan kurirnya) tak ikut diklaim — kecuali Admin.
@@ -16139,7 +16200,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    /** "Aksi ⋮" mode-pilih tab Pesanan Terbuka: 🗑️ Void order terpilih (persetujuan). */
    private void showOpenSelectionActions(View anchor) {
       List<String[]> items = new ArrayList<>();
-      for (Transaction t : this.openDispatchAdapter.data) {
+      for (Transaction t : this.openDispatchAdapter.rawData) {   // semua terpilih, juga yang tersaring
          if (t != null && this.claimSelectedOpen.contains(t.getId())) items.add(new String[]{this.trxUuid(t), safe(t.getCustomerName())});
       }
       if (items.isEmpty()) {
@@ -16231,7 +16292,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void showOtherSelectionActions(View anchor) {
       java.util.LinkedHashMap<String, String[]> picked = new java.util.LinkedHashMap<>();
       int delivering = 0;
-      for (JSONObject o : this.otherDevicesAdapter.data) {
+      for (JSONObject o : this.otherDevicesAdapter.rawData) {   // semua terpilih, juga yang tersaring
          String uuid = o.optString("uuid", "");
          if (uuid.isEmpty() || !this.claimSelectedOther.contains(uuid)) continue;
          // 🚚 Sedang diantar: hanya ikut 📢 Broadcast, tidak ikut Lepas/Alihkan/Void (server menolaknya juga) — kecuali Admin (Alihkan paksa).
@@ -16435,7 +16496,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    private void confirmBulkClaimOpen() {
       java.util.LinkedHashMap<String, String> picked = new java.util.LinkedHashMap<>();
-      for (Transaction t : this.openDispatchAdapter.data) {
+      for (Transaction t : this.openDispatchAdapter.rawData) {   // semua terpilih, juga yang tersaring
          if (this.claimSelectedOpen.contains(t.getId())) {
             String uuid = this.dao.getSyncUuidById(t.getId());
             if (uuid != null && !uuid.isEmpty()) {
@@ -16714,7 +16775,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
          this.notifyDataSetChanged();
          DeliveryQueueActivity.this.updateOtherEmptyState();
-         DeliveryQueueActivity.this.refreshClaimSummary(false);
+         DeliveryQueueActivity.this.updateClaimSelectUi(false);   // jumlah "tak tampil" ikut kata cari
       }
 
       private double distanceKmOf(JSONObject o) {
@@ -17298,7 +17359,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
          this.notifyDataSetChanged();
          DeliveryQueueActivity.this.updateOpenEmptyState();
-         DeliveryQueueActivity.this.refreshClaimSummary(true);
+         DeliveryQueueActivity.this.updateClaimSelectUi(true);   // jumlah "tak tampil" ikut kata cari
       }
 
       void refreshTimers() {
