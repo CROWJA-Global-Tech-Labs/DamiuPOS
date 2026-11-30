@@ -305,9 +305,9 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- Potongan SALDO REFUND (uang kembali yang dipakai membayar order ini). -->
+        <!-- Potongan SALDO CASHBACK (cashback yang dipakai membayar order ini). -->
         <LinearLayout
-            android:id="@+id/rcRefundRow"
+            android:id="@+id/rcCashbackRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
@@ -319,12 +319,12 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Dari saldo refund"
+                android:text="Dari saldo cashback"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
 
             <TextView
-                android:id="@+id/rcRefundDipotong"
+                android:id="@+id/rcCashbackDipotong"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="@color/green"

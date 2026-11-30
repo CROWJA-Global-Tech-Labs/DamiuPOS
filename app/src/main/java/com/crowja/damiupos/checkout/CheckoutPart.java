@@ -285,8 +285,8 @@ public final class CheckoutPart {
 
     /**
      * Bagi {@code amount} secara RAKUS mengikuti urutan leg: leg k menerima min(sisa, caps[k]).
-     * Dipakai saldo komisi (caps = total leg) lalu saldo refund (caps = total leg − saldo leg) — jadi
-     * tiap leg membawa penanda [SALDO KOMISI]/[REFUND]-nya sendiri dan tak pernah melebihi totalnya.
+     * Dipakai saldo komisi (caps = total leg) lalu saldo cashback (caps = total leg − saldo leg) — jadi
+     * tiap leg membawa penanda [SALDO KOMISI]/[CASHBACK]-nya sendiri dan tak pernah melebihi totalnya.
      */
     public static double[] allocate(double amount, double[] caps) {
         double[] out = new double[caps != null ? caps.length : 0];

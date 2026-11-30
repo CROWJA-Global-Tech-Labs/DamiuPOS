@@ -305,22 +305,22 @@ public class SyncEngine {
                     new Ref(DatabaseHelper.COL_GIFT_CUSTOMER_ID, "customer_uuid", DatabaseHelper.TABLE_CUSTOMERS),
             }),
 
-            // REFUND pelanggan (branch-wide, DUA ARAH): baris 'credit' ditulis web saat operator
-            // memberi refund; baris 'usage' ditulis SIAPA PUN yang memotong saldo — web maupun HP
+            // CASHBACK pelanggan (branch-wide, DUA ARAH): baris 'credit' ditulis web saat operator
+            // memberi cashback; baris 'usage' ditulis SIAPA PUN yang memotong saldo — web maupun HP
             // saat membuat transaksi. transaction_uuid dibawa mentah (transaksi device-isolated,
             // struk-nya tak selalu ada di tiap HP); customer_uuid lewat Ref seperti gift. Harus
             // SESUDAH customers agar ref-nya resolve saat pull.
             new Spec("customer_refunds", DatabaseHelper.TABLE_CUSTOMER_REFUNDS, new String[]{
-                    DatabaseHelper.COL_REFUND_KIND, DatabaseHelper.COL_REFUND_AMOUNT,
-                    DatabaseHelper.COL_REFUND_REASON, DatabaseHelper.COL_REFUND_TRX_UUID,
-                    DatabaseHelper.COL_REFUND_BY, DatabaseHelper.COL_CREATED_AT,
+                    DatabaseHelper.COL_CASHBACK_KIND, DatabaseHelper.COL_CASHBACK_AMOUNT,
+                    DatabaseHelper.COL_CASHBACK_REASON, DatabaseHelper.COL_CASHBACK_TRX_UUID,
+                    DatabaseHelper.COL_CASHBACK_BY, DatabaseHelper.COL_CREATED_AT,
             }, new Ref[]{
-                    new Ref(DatabaseHelper.COL_REFUND_CUSTOMER_ID, "customer_uuid", DatabaseHelper.TABLE_CUSTOMERS),
+                    new Ref(DatabaseHelper.COL_CASHBACK_CUSTOMER_ID, "customer_uuid", DatabaseHelper.TABLE_CUSTOMERS),
             }),
 
             // HUTANG pelanggan (branch-wide, DUA ARAH): baris 'debt' lahir dari penjualan berbayar
             // "HUTANG" atau dicatat manual; baris 'payment' ditulis SIAPA PUN yang menerima
-            // pelunasan — kuriirlah yang paling sering menerimanya di lapangan. Sama seperti refund:
+            // pelunasan — kuriirlah yang paling sering menerimanya di lapangan. Sama seperti cashback:
             // transaction_uuid mentah, customer_uuid lewat Ref, dan HARUS SESUDAH customers agar
             // ref-nya resolve saat pull.
             new Spec("customer_debts", DatabaseHelper.TABLE_CUSTOMER_DEBTS, new String[]{
@@ -1245,7 +1245,7 @@ public class SyncEngine {
             cfg.setCursor("customers", "1970-01-01 00:00:00.000000");
             cfg.markCustomerRepulled();
         }
-        // Buku besar Hutang/Refund: tarik ulang PENUH dari epoch lalu PANGKAS baris lokal yang
+        // Buku besar Hutang/Cashback: tarik ulang PENUH dari epoch lalu PANGKAS baris lokal yang
         // ternyata tak ada di server. uuid yang benar-benar dikirim server dikumpulkan di sini;
         // {@see #pruneStaleRows} memakainya sesudah drain tuntas. Kosong = tak ada rekonsiliasi
         // penuh di siklus ini (perilaku normal).

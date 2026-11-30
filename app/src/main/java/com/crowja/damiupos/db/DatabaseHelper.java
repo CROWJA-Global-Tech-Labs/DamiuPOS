@@ -1021,27 +1021,27 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_SYNCED + " INTEGER DEFAULT 0" +
                     ");";
 
-    // REFUND pelanggan — buku besar saldo uang kembali: 'credit' (diberikan, ditulis web) dan
+    // CASHBACK pelanggan — buku besar saldo cashback: 'credit' (diberikan, ditulis web) dan
     // 'usage' (dipotong saat pelanggan beli lagi; ditulis web ATAU HP). Saldo = Σcredit − Σusage,
     // TIDAK pernah disimpan sebagai kolom angka: dua perangkat yang memotong bersamaan akan saling
     // menimpa. Branch-wide dua-arah, cermin customer_refunds di server (App\Support\RefundBalance).
     public static final String TABLE_CUSTOMER_REFUNDS = "customer_refunds";
-    public static final String COL_REFUND_CUSTOMER_ID = "customer_id";   // local ref → customers._id
-    public static final String COL_REFUND_KIND = "kind";                 // credit | usage
-    public static final String COL_REFUND_AMOUNT = "amount";             // SELALU positif
-    public static final String COL_REFUND_REASON = "reason";
-    public static final String COL_REFUND_TRX_UUID = "transaction_uuid"; // raw uuid (tak di-resolve lokal)
-    public static final String COL_REFUND_BY = "created_by_name";
+    public static final String COL_CASHBACK_CUSTOMER_ID = "customer_id";   // local ref → customers._id
+    public static final String COL_CASHBACK_KIND = "kind";                 // credit | usage
+    public static final String COL_CASHBACK_AMOUNT = "amount";             // SELALU positif
+    public static final String COL_CASHBACK_REASON = "reason";
+    public static final String COL_CASHBACK_TRX_UUID = "transaction_uuid"; // raw uuid (tak di-resolve lokal)
+    public static final String COL_CASHBACK_BY = "created_by_name";
 
     private static final String CREATE_TABLE_CUSTOMER_REFUNDS =
             "CREATE TABLE " + TABLE_CUSTOMER_REFUNDS + " (" +
                     COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
-                    COL_REFUND_CUSTOMER_ID + " INTEGER DEFAULT -1, " +
-                    COL_REFUND_KIND + " TEXT, " +
-                    COL_REFUND_AMOUNT + " REAL DEFAULT 0, " +
-                    COL_REFUND_REASON + " TEXT, " +
-                    COL_REFUND_TRX_UUID + " TEXT, " +
-                    COL_REFUND_BY + " TEXT, " +
+                    COL_CASHBACK_CUSTOMER_ID + " INTEGER DEFAULT -1, " +
+                    COL_CASHBACK_KIND + " TEXT, " +
+                    COL_CASHBACK_AMOUNT + " REAL DEFAULT 0, " +
+                    COL_CASHBACK_REASON + " TEXT, " +
+                    COL_CASHBACK_TRX_UUID + " TEXT, " +
+                    COL_CASHBACK_BY + " TEXT, " +
                     COL_CREATED_AT + " TEXT, " +
                     COL_SYNC_UUID + " TEXT, " +
                     COL_EDITED_AT + " TEXT, " +
@@ -1634,7 +1634,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_STARTED_CLEARED_AT + " TEXT");
         }
         if (oldVersion < 69) {
-            // REFUND pelanggan: buku besar saldo uang kembali (branch-wide, dua arah). Tabel baru →
+            // CASHBACK pelanggan: buku besar saldo cashback (branch-wide, dua arah). Tabel baru →
             // additif & aman untuk perangkat live; indeksnya dibuat createIndexes (idempoten).
             tryExec(db, CREATE_TABLE_CUSTOMER_REFUNDS);
         }
@@ -2011,9 +2011,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_campdeliv_uuid ON campaign_deliveries(" + COL_SYNC_UUID + ")");
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_gifts_uuid ON " + TABLE_CUSTOMER_GIFTS + "(" + COL_SYNC_UUID + ")");
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_gifts_customer ON " + TABLE_CUSTOMER_GIFTS + "(" + COL_GIFT_CUSTOMER_ID + ")");
-        // Saldo refund dibaca tiap kali pelanggan dipilih di Transaksi Baru → indeks per pelanggan.
+        // Saldo cashback dibaca tiap kali pelanggan dipilih di Transaksi Baru → indeks per pelanggan.
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_refunds_uuid ON " + TABLE_CUSTOMER_REFUNDS + "(" + COL_SYNC_UUID + ")");
-        tryExec(db, "CREATE INDEX IF NOT EXISTS idx_refunds_customer ON " + TABLE_CUSTOMER_REFUNDS + "(" + COL_REFUND_CUSTOMER_ID + ")");
+        tryExec(db, "CREATE INDEX IF NOT EXISTS idx_refunds_customer ON " + TABLE_CUSTOMER_REFUNDS + "(" + COL_CASHBACK_CUSTOMER_ID + ")");
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_debts_uuid ON " + TABLE_CUSTOMER_DEBTS + "(" + COL_SYNC_UUID + ")");
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_debts_customer ON " + TABLE_CUSTOMER_DEBTS + "(" + COL_DEBT_CUSTOMER_ID + ")");
         tryExec(db, "CREATE INDEX IF NOT EXISTS idx_dlvobs_uuid ON " + TABLE_DELIVERY_OBSTACLES + "(" + COL_SYNC_UUID + ")");

@@ -1348,11 +1348,11 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- POTONG SALDO REFUND — uang yang pernah dikembalikan depot ke pelanggan ini.
+            <!-- POTONG SALDO CASHBACK — cashback yang pernah diberikan depot ke pelanggan ini.
                  Berlaku untuk SEMUA pelanggan (bukan hanya reseller) dan tercentang OTOMATIS begitu
                  pelanggan bersaldo dipilih; operator tetap bisa melepas/mengubah nominalnya. -->
             <com.google.android.material.card.MaterialCardView
-                android:id="@+id/cardUseRefund"
+                android:id="@+id/cardUseCashback"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -1367,15 +1367,15 @@
                     android:padding="16dp">
 
                     <com.google.android.material.checkbox.MaterialCheckBox
-                        android:id="@+id/cbUseRefund"
+                        android:id="@+id/cbUseCashback"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Potong Saldo Refund"
+                        android:text="Potong Saldo Cashback"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tvSaldoRefund"
+                        android:id="@+id/tvSaldoCashback"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="4dp"
@@ -1383,7 +1383,7 @@
                         android:textSize="13sp" />
 
                     <LinearLayout
-                        android:id="@+id/layoutRefundPotong"
+                        android:id="@+id/layoutCashbackPotong"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
@@ -1393,11 +1393,11 @@
                         <com.google.android.material.textfield.TextInputLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:hint="Jumlah dipotong dari refund (Rp)"
+                            android:hint="Jumlah dipotong dari cashback (Rp)"
                             style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
 
                             <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/etRefundDipotong"
+                                android:id="@+id/etCashbackDipotong"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:inputType="number" />
@@ -1481,9 +1481,9 @@
                                 android:textSize="13sp" />
                         </LinearLayout>
 
-                        <!-- Baris potongan SALDO REFUND (tampil hanya bila benar-benar dipotong). -->
+                        <!-- Baris potongan SALDO CASHBACK (tampil hanya bila benar-benar dipotong). -->
                         <LinearLayout
-                            android:id="@+id/layoutRefundBreakdown"
+                            android:id="@+id/layoutCashbackBreakdown"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
@@ -1494,12 +1494,12 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Dipotong saldo refund"
+                                android:text="Dipotong saldo cashback"
                                 android:textColor="#D9FFFFFF"
                                 android:textSize="13sp" />
 
                             <TextView
-                                android:id="@+id/tvDipotongRefund"
+                                android:id="@+id/tvDipotongCashback"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:textColor="#D9FFFFFF"

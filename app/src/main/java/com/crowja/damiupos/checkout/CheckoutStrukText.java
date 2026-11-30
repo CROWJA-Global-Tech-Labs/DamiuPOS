@@ -52,8 +52,8 @@ public final class CheckoutStrukText {
         public int kembali;
         public String paymentMethod;
         public boolean paymentConfirmed;
-        /** Bagian leg ini yang dibayar dari saldo refund / saldo komisi (buku besar / penanda leg). */
-        public double refundUsed;
+        /** Bagian leg ini yang dibayar dari saldo cashback / saldo komisi (buku besar / penanda leg). */
+        public double cashbackUsed;
         public double saldoUsed;
         /** Pelunasan hutang LAMA yang bertaut leg ini (dibayar di pintu leg ini). */
         public double debtPaid;
@@ -76,7 +76,7 @@ public final class CheckoutStrukText {
 
         /** Uang yang ditagih di pintu leg ini: subtotal − potongan saldo, + pelunasan hutang lama. */
         public double doorAmount() {
-            return Math.max(0, total - refundUsed - saldoUsed) + debtPaid;
+            return Math.max(0, total - cashbackUsed - saldoUsed) + debtPaid;
         }
 
         /**
@@ -358,11 +358,11 @@ public final class CheckoutStrukText {
         for (Leg l : legs) notes.add(l.note);
         NoteSplit split = splitNotes(notes);
 
-        double sumTotal = 0, sumRefund = 0, sumSaldo = 0, sumDebt = 0;
+        double sumTotal = 0, sumCashback = 0, sumSaldo = 0, sumDebt = 0;
         for (int i = 0; i < n; i++) {
             Leg l = legs.get(i);
             sumTotal += l.total;
-            sumRefund += l.refundUsed;
+            sumCashback += l.cashbackUsed;
             sumSaldo += l.saldoUsed;
             sumDebt += l.debtPaid;
             sb.append("\n\n📍 *").append(l.label()).append("*");
@@ -386,13 +386,13 @@ public final class CheckoutStrukText {
             sb.append("\nSisa Pembayaran (").append(ket).append("): ").append(rp(nf, sumDebt));
         }
         double grand = sumTotal + sumDebt;
-        boolean deducted = sumRefund > 0 || sumSaldo > 0;
+        boolean deducted = sumCashback > 0 || sumSaldo > 0;
         sb.append("\n*Total: ").append(rp(nf, grand)).append("*")
                 .append(deducted || sumDebt > 0 ? "" : (pay != null ? pay : ""));
         if (deducted) {
             if (sumSaldo > 0) sb.append("\nDipotong saldo komisi: -").append(rp(nf, sumSaldo));
-            if (sumRefund > 0) sb.append("\nDipotong saldo refund: -").append(rp(nf, sumRefund));
-            sb.append("\n*Sisa dibayar: ").append(rp(nf, Math.max(0, grand - sumRefund - sumSaldo))).append("*")
+            if (sumCashback > 0) sb.append("\nDipotong saldo cashback: -").append(rp(nf, sumCashback));
+            sb.append("\n*Sisa dibayar: ").append(rp(nf, Math.max(0, grand - sumCashback - sumSaldo))).append("*")
                     .append(sumDebt > 0 ? "" : (pay != null ? pay : ""));
         }
         String perLoc = perLocationLine(legs, nf);

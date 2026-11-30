@@ -796,7 +796,7 @@ public class NavigationPipActivity extends AppCompatActivity {
         int noGeoCount;
         String routeUrl;
         String products = "";
-        /** Uang di pintu perhentian aktif (refund & hutang lama) — sama dgn popup Detail/Preview antrean. */
+        /** Uang di pintu perhentian aktif (cashback & hutang lama) — sama dgn popup Detail/Preview antrean. */
         DoorMoney money;
         /** Leg checkout yang BUKAN pintu tagih hutang lama: di mana hutang itu ditagih; "" bila tak relevan. */
         String debtElsewhere = "";
@@ -953,14 +953,14 @@ public class NavigationPipActivity extends AppCompatActivity {
     }
 
     /**
-     * Yang DITAGIH di pintu perhentian aktif: total_harga − saldo refund yang sudah memotongnya +
+     * Yang DITAGIH di pintu perhentian aktif: total_harga − saldo cashback yang sudah memotongnya +
      * hutang lama yang ditagih di pintu ini. Dibaca lewat helper yang SAMA dengan popup Detail /
-     * Preview antrean (refundSummaryText / debtSummaryText), jadi kurir tak melihat dua angka berbeda.
+     * Preview antrean (cashbackSummaryText / debtSummaryText), jadi kurir tak melihat dua angka berbeda.
      */
     private static void loadDoorMoney(DatabaseHelper db, Transaction t, Snapshot s) {
-        double refund = DeliveryQueueActivity.refundUsedFor(db, t);
+        double cashback = DeliveryQueueActivity.cashbackUsedFor(db, t);
         DeliveryQueueActivity.PriorDebt pd = DeliveryQueueActivity.priorDebtFor(db, t);
-        s.money = new DoorMoney(t.getTotalHarga(), refund, pd.amount, pd.here());
+        s.money = new DoorMoney(t.getTotalHarga(), cashback, pd.amount, pd.here());
         if (pd.amount > 0 && !pd.here() && pd.door != null) {
             s.debtElsewhere = CheckoutStrukText.oldDebtElsewhereLine(pd.door, DeliveryNavLogic.rupiah(pd.amount));
         }
@@ -1287,7 +1287,7 @@ public class NavigationPipActivity extends AppCompatActivity {
         PayKind kind = DeliveryNavLogic.payKind(t.getTotalHarga(), t.getPaymentMethod(), t.isMarkedLunas(), cashBon);
         DoorMoney money = s.money != null ? s.money : DoorMoney.plain(t.getTotalHarga());
         PayKind shown = DeliveryNavLogic.displayKind(kind, money);
-        // Angka = yang DITAGIH di pintu (setelah saldo refund, + hutang lama pintu ini) — bukan
+        // Angka = yang DITAGIH di pintu (setelah saldo cashback, + hutang lama pintu ini) — bukan
         // total_harga kotor; rinciannya di layar penuh.
         String pay = "💰 " + DeliveryNavLogic.payLine(kind, money, t.getPaymentMethodLabel());
 

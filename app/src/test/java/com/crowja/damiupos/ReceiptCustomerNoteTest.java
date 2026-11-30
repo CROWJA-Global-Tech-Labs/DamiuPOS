@@ -24,4 +24,9 @@ public class ReceiptCustomerNoteTest {
         assertEquals("taruh depan pintu", ReceiptActivity.customerNote(
                 "[ORDER RESELLER] Dibuat di Web oleh Reseller: Bu Ani · Catatan: taruh depan pintu"));
     }
+
+    @Test public void cashbackMarkerNewAndLegacyStripped() {
+        assertEquals("cepat ya", ReceiptActivity.customerNote("[CASHBACK Rp 12.000] cepat ya"));
+        assertEquals("cepat ya", ReceiptActivity.customerNote("[REFUND Rp 12.000] cepat ya"));
+    }
 }

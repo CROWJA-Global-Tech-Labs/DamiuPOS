@@ -121,8 +121,8 @@ public class ReceiptActivity extends AppCompatActivity {
     public static final String EXTRA_SALDO_BEFORE = "saldo_before";
     public static final String EXTRA_SALDO_AFTER = "saldo_after";
     public static final String EXTRA_SALDO_DIPOTONG = "saldo_dipotong"; // bagian JUAL yang dibayar dari saldo komisi
-    /** Bagian JUAL yang dibayar dari SALDO REFUND (uang kembali). Dibaca dari buku besar refund. */
-    public static final String EXTRA_REFUND_DIPOTONG = "refund_dipotong";
+    /** Bagian JUAL yang dibayar dari SALDO CASHBACK. Dibaca dari buku besar cashback. */
+    public static final String EXTRA_CASHBACK_DIPOTONG = "cashback_dipotong";
 
     private static final int RECEIPT_WIDTH = 32; // chars for 58mm printer
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
@@ -505,23 +505,17 @@ public class ReceiptActivity extends AppCompatActivity {
                 } catch (Exception ignored) {}
             }
         }
-        // Potongan SALDO REFUND: dibaca dari BUKU BESAR lewat uuid transaksi (bukan penanda
+        // Potongan SALDO CASHBACK: dibaca dari BUKU BESAR lewat uuid transaksi (bukan penanda
         // catatan — penanda bisa hilang bila catatan diedit). Fallback ke penanda untuk baris
         // yang buku besarnya belum sempat tersinkron ke perangkat ini.
-        double refundDip = 0;
-        String trxUuidForRefund = dao.getSyncUuidById(t.getId());
-        if (trxUuidForRefund != null && !trxUuidForRefund.isEmpty()) {
-            refundDip = new com.crowja.damiupos.db.CustomerRefundDao(DatabaseHelper.getInstance(this))
-                    .usedForTransaction(trxUuidForRefund);
+        double cashbackDip = 0;
+        String trxUuidForCashback = dao.getSyncUuidById(t.getId());
+        if (trxUuidForCashback != null && !trxUuidForCashback.isEmpty()) {
+            cashbackDip = new com.crowja.damiupos.db.CustomerCashbackDao(DatabaseHelper.getInstance(this))
+                    .usedForTransaction(trxUuidForCashback);
         }
-        if (refundDip <= 0 && t.getCatatan() != null && t.getCatatan().contains("[REFUND")) {
-            java.util.regex.Matcher mr = java.util.regex.Pattern
-                    .compile("\\[REFUND Rp ([0-9.]+)\\]").matcher(t.getCatatan());
-            if (mr.find()) {
-                try { refundDip = Double.parseDouble(mr.group(1).replace(".", "")); } catch (Exception ignored) {}
-            }
-        }
-        if (refundDip > 0) i.putExtra(EXTRA_REFUND_DIPOTONG, refundDip);
+        if (cashbackDip <= 0) cashbackDip = com.crowja.damiupos.checkout.CashbackMarker.parse(t.getCatatan());
+        if (cashbackDip > 0) i.putExtra(EXTRA_CASHBACK_DIPOTONG, cashbackDip);
 
         // Points info recalculated from DB at view time (no history-cross detection)
         SettingsDao s = new SettingsDao(DatabaseHelper.getInstance(this));
@@ -564,7 +558,7 @@ public class ReceiptActivity extends AppCompatActivity {
      * TransactionDao.getByCheckoutUuid). Hanya bila ≥ 2 leg lokal, praktisnya HP pembuat checkout;
      * HP kurir yang memegang satu leg tetap memakai struk tunggal (saudara leg tak pernah diasumsikan
      * ada lokal). Tiap leg dibaca dari barisnya SENDIRI — item, ongkir, total, galon kembali, potongan
-     * refund/saldo, pelunasan hutang lama — jadi bagian 📍 tiap lokasi sama dengan struk order
+     * cashback/saldo, pelunasan hutang lama — jadi bagian 📍 tiap lokasi sama dengan struk order
      * tunggal ke lokasi itu.
      *
      * @param override true = timpa extras dari DB (dibuka ulang dari riwayat, seperti
@@ -577,12 +571,12 @@ public class ReceiptActivity extends AppCompatActivity {
         DatabaseHelper h = DatabaseHelper.getInstance(this);
         TransactionDao dao = new TransactionDao(h);
         com.crowja.damiupos.db.CustomerDebtDao debtDao = new com.crowja.damiupos.db.CustomerDebtDao(h);
-        com.crowja.damiupos.db.CustomerRefundDao refundDao = new com.crowja.damiupos.db.CustomerRefundDao(h);
+        com.crowja.damiupos.db.CustomerCashbackDao cashbackDao = new com.crowja.damiupos.db.CustomerCashbackDao(h);
         List<CheckoutStrukText.Leg> legs = new ArrayList<>();
         int size = 0;
         double sumTotal = 0, pointsBasis = 0;
         for (com.crowja.damiupos.model.Transaction t : rows) {
-            legs.add(toCheckoutLeg(t, dao, debtDao, refundDao));
+            legs.add(toCheckoutLeg(t, dao, debtDao, cashbackDao));
             size = Math.max(size, t.getCheckoutSize());
             sumTotal += t.getTotalHarga();
             // Dasar poin per leg seperti order tunggal: harga botol galon dikecualikan.
@@ -642,7 +636,7 @@ public class ReceiptActivity extends AppCompatActivity {
     /** Satu baris transaksi leg → data cetak {@link CheckoutStrukText.Leg}. */
     private CheckoutStrukText.Leg toCheckoutLeg(com.crowja.damiupos.model.Transaction t, TransactionDao dao,
                                                 com.crowja.damiupos.db.CustomerDebtDao debtDao,
-                                                com.crowja.damiupos.db.CustomerRefundDao refundDao) {
+                                                com.crowja.damiupos.db.CustomerCashbackDao cashbackDao) {
         CheckoutStrukText.Leg l = new CheckoutStrukText.Leg();
         l.id = t.getId();
         l.uuid = dao.getSyncUuidById(t.getId());
@@ -664,10 +658,10 @@ public class ReceiptActivity extends AppCompatActivity {
         l.paymentMethod = t.getPaymentMethod();
         l.paymentConfirmed = t.isPaymentConfirmed();
         boolean hasUuid = l.uuid != null && !l.uuid.isEmpty();
-        // Potongan SALDO REFUND dari BUKU BESAR; penanda catatan hanya cadangan (seperti order tunggal).
-        double refund = hasUuid ? refundDao.usedForTransaction(l.uuid) : 0;
-        if (refund <= 0) refund = rpMarker(t.getCatatan(), "REFUND");
-        l.refundUsed = refund;
+        // Potongan SALDO CASHBACK dari BUKU BESAR; penanda catatan hanya cadangan (seperti order tunggal).
+        double cashback = hasUuid ? cashbackDao.usedForTransaction(l.uuid) : 0;
+        if (cashback <= 0) cashback = com.crowja.damiupos.checkout.CashbackMarker.parse(t.getCatatan());
+        l.cashbackUsed = cashback;
         l.saldoUsed = rpMarker(t.getCatatan(), "SALDO KOMISI");
         l.debtPaid = hasUuid ? debtDao.paidForTransaction(l.uuid) : 0;
         l.rawCatatan = t.getCatatan();
@@ -982,25 +976,25 @@ public class ReceiptActivity extends AppCompatActivity {
             } else {
                 hide(R.id.rcKembaliRow);
             }
-            // Potongan pembayaran: saldo komisi &/atau SALDO REFUND. Kotak rincian tampil bila
+            // Potongan pembayaran: saldo komisi &/atau SALDO CASHBACK. Kotak rincian tampil bila
             // salah satu dipakai; "Sisa dibayar" memperhitungkan KEDUANYA.
             double saldoDipotong = in.getDoubleExtra(EXTRA_SALDO_DIPOTONG, 0);
-            double refundDipotong = in.getDoubleExtra(EXTRA_REFUND_DIPOTONG, 0);
-            if (saldoDipotong > 0 || refundDipotong > 0) {
+            double cashbackDipotong = in.getDoubleExtra(EXTRA_CASHBACK_DIPOTONG, 0);
+            if (saldoDipotong > 0 || cashbackDipotong > 0) {
                 if (saldoDipotong > 0) {
                     cardText(R.id.rcSaldoDipotong, "− Rp " + nf.format(Math.round(saldoDipotong)));
                     show(R.id.rcSaldoKomisiRow);
                 } else {
                     hide(R.id.rcSaldoKomisiRow);
                 }
-                if (refundDipotong > 0) {
-                    cardText(R.id.rcRefundDipotong, "− Rp " + nf.format(Math.round(refundDipotong)));
-                    show(R.id.rcRefundRow);
+                if (cashbackDipotong > 0) {
+                    cardText(R.id.rcCashbackDipotong, "− Rp " + nf.format(Math.round(cashbackDipotong)));
+                    show(R.id.rcCashbackRow);
                 } else {
-                    hide(R.id.rcRefundRow);
+                    hide(R.id.rcCashbackRow);
                 }
                 cardText(R.id.rcSisaBayar, "Rp " + nf.format(
-                        Math.round(Math.max(0, totalHarga - saldoDipotong - refundDipotong))));
+                        Math.round(Math.max(0, totalHarga - saldoDipotong - cashbackDipotong))));
                 double saldoSisa = in.getDoubleExtra(EXTRA_SALDO_AFTER, -1);
                 if (saldoDipotong > 0 && saldoSisa >= 0) {
                     cardText(R.id.rcSisaSaldo, "Rp " + nf.format(Math.round(saldoSisa)));
@@ -1085,11 +1079,11 @@ public class ReceiptActivity extends AppCompatActivity {
         List<String> notes = new ArrayList<>();
         for (CheckoutStrukText.Leg l : legs) notes.add(l.note);
         CheckoutStrukText.NoteSplit split = CheckoutStrukText.splitNotes(notes);
-        double sumTotal = 0, sumRefund = 0, sumSaldo = 0, sumDebt = 0;
+        double sumTotal = 0, sumCashback = 0, sumSaldo = 0, sumDebt = 0;
         for (int k = 0; k < n; k++) {
             CheckoutStrukText.Leg l = legs.get(k);
             sumTotal += l.total;
-            sumRefund += l.refundUsed;
+            sumCashback += l.cashbackUsed;
             sumSaldo += l.saldoUsed;
             sumDebt += l.debtPaid;
 
@@ -1146,23 +1140,23 @@ public class ReceiptActivity extends AppCompatActivity {
         // Galon kembali sudah tampil per lokasi.
         hide(R.id.rcKembaliRow);
 
-        // Potongan saldo komisi / refund — jumlah semua leg; "Sisa dibayar" = uang yang benar-benar
+        // Potongan saldo komisi / cashback — jumlah semua leg; "Sisa dibayar" = uang yang benar-benar
         // diserahkan hari ini (Total gabungan termasuk pelunasan hutang lama, dikurangi potongan).
         double grand = sumTotal + sumDebt;
-        if (sumSaldo > 0 || sumRefund > 0) {
+        if (sumSaldo > 0 || sumCashback > 0) {
             if (sumSaldo > 0) {
                 cardText(R.id.rcSaldoDipotong, "− Rp " + nf.format(Math.round(sumSaldo)));
                 show(R.id.rcSaldoKomisiRow);
             } else {
                 hide(R.id.rcSaldoKomisiRow);
             }
-            if (sumRefund > 0) {
-                cardText(R.id.rcRefundDipotong, "− Rp " + nf.format(Math.round(sumRefund)));
-                show(R.id.rcRefundRow);
+            if (sumCashback > 0) {
+                cardText(R.id.rcCashbackDipotong, "− Rp " + nf.format(Math.round(sumCashback)));
+                show(R.id.rcCashbackRow);
             } else {
-                hide(R.id.rcRefundRow);
+                hide(R.id.rcCashbackRow);
             }
-            cardText(R.id.rcSisaBayar, "Rp " + nf.format(Math.round(Math.max(0, grand - sumSaldo - sumRefund))));
+            cardText(R.id.rcSisaBayar, "Rp " + nf.format(Math.round(Math.max(0, grand - sumSaldo - sumCashback))));
             double saldoSisa = in.getDoubleExtra(EXTRA_SALDO_AFTER, -1);
             if (sumSaldo > 0 && saldoSisa >= 0) {
                 cardText(R.id.rcSisaSaldo, "Rp " + nf.format(Math.round(saldoSisa)));
@@ -1460,7 +1454,7 @@ public class ReceiptActivity extends AppCompatActivity {
 
     private static String stripMarkers(String catatan) {
         if (catatan == null) return "";
-        return catatan.replaceAll("\\[(SALDO KOMISI|REFUND) Rp [0-9.]+\\]", "")
+        return catatan.replaceAll("\\[(SALDO KOMISI|CASHBACK|REFUND) Rp [0-9.]+\\]", "")
                 .replace("[PENCAIRAN KOMISI]", "").trim();
     }
 
@@ -1494,7 +1488,7 @@ public class ReceiptActivity extends AppCompatActivity {
             s = s.substring(p + "catatan:".length());
         }
         s = s.replaceAll(
-                "(?i)\\[(SALDO KOMISI|REFUND|GANTI RUGI|PENCAIRAN KOMISI|JUAL BOTOL KOSONG|PROMOSI|TARIK GALON PROMOSI|ORDER ONLINE|ORDER RESELLER|BAYAR HUTANG|CASH BON|BAYAR SEBAGIAN)[^\\]]*\\]", " ");
+                "(?i)\\[(SALDO KOMISI|CASHBACK|REFUND|GANTI RUGI|PENCAIRAN KOMISI|JUAL BOTOL KOSONG|PROMOSI|TARIK GALON PROMOSI|ORDER ONLINE|ORDER RESELLER|BAYAR HUTANG|CASH BON|BAYAR SEBAGIAN)[^\\]]*\\]", " ");
         return s;
     }
 
@@ -1532,7 +1526,7 @@ public class ReceiptActivity extends AppCompatActivity {
         // Marker potongan saldo komisi punya baris rincian sendiri di bawah TOTAL,
         // jadi jangan ikut tercetak mentah di baris "Catatan:".
         if (catatan != null) {
-            catatan = catatan.replaceAll("\\[(SALDO KOMISI|REFUND) Rp [0-9.]+\\]", "").trim();
+            catatan = catatan.replaceAll("\\[(SALDO KOMISI|CASHBACK|REFUND) Rp [0-9.]+\\]", "").trim();
         }
 
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
@@ -1634,13 +1628,13 @@ public class ReceiptActivity extends AppCompatActivity {
                         "Rp " + nf.format(Math.round(saldoSisa)))).append("\n");
             }
         }
-        // SALDO REFUND yang dipakai membayar order ini → pelanggan melihat potongannya sendiri
+        // SALDO CASHBACK yang dipakai membayar order ini → pelanggan melihat potongannya sendiri
         // dan berapa yang benar-benar dibayar. TOTAL di atas sengaja tidak dikurangi.
-        double refundDipotongWa = getIntent().getDoubleExtra(EXTRA_REFUND_DIPOTONG, 0);
-        if (refundDipotongWa > 0) {
-            sb.append(leftRight("Dari saldo refund",
-                    "- Rp " + nf.format(Math.round(refundDipotongWa)))).append("\n");
-            double sisaBayarRef = Math.max(0, totalHarga - saldoDipotong - refundDipotongWa);
+        double cashbackDipotongWa = getIntent().getDoubleExtra(EXTRA_CASHBACK_DIPOTONG, 0);
+        if (cashbackDipotongWa > 0) {
+            sb.append(leftRight("Dari saldo cashback",
+                    "- Rp " + nf.format(Math.round(cashbackDipotongWa)))).append("\n");
+            double sisaBayarRef = Math.max(0, totalHarga - saldoDipotong - cashbackDipotongWa);
             sb.append(leftRight("Sisa dibayar", "Rp " + nf.format(Math.round(sisaBayarRef)))).append("\n");
         }
         sb.append(line('=')).append("\n");
@@ -1833,11 +1827,11 @@ public class ReceiptActivity extends AppCompatActivity {
         List<String> notes = new ArrayList<>();
         for (CheckoutStrukText.Leg l : legs) notes.add(l.note);
         CheckoutStrukText.NoteSplit split = CheckoutStrukText.splitNotes(notes);
-        double sumTotal = 0, sumRefund = 0, sumSaldo = 0, sumDebt = 0;
+        double sumTotal = 0, sumCashback = 0, sumSaldo = 0, sumDebt = 0;
         for (int k = 0; k < n; k++) {
             CheckoutStrukText.Leg l = legs.get(k);
             sumTotal += l.total;
-            sumRefund += l.refundUsed;
+            sumCashback += l.cashbackUsed;
             sumSaldo += l.saldoUsed;
             sumDebt += l.debtPaid;
             sb.append(line('-')).append("\n");
@@ -1873,11 +1867,11 @@ public class ReceiptActivity extends AppCompatActivity {
         if (sumSaldo > 0) {
             sb.append(leftRight("Dari saldo komisi", "- Rp " + nf.format(Math.round(sumSaldo)))).append("\n");
         }
-        if (sumRefund > 0) {
-            sb.append(leftRight("Dari saldo refund", "- Rp " + nf.format(Math.round(sumRefund)))).append("\n");
+        if (sumCashback > 0) {
+            sb.append(leftRight("Dari saldo cashback", "- Rp " + nf.format(Math.round(sumCashback)))).append("\n");
         }
-        if (sumSaldo > 0 || sumRefund > 0) {
-            sb.append(leftRight("Sisa dibayar", "Rp " + nf.format(Math.round(Math.max(0, grand - sumSaldo - sumRefund))))).append("\n");
+        if (sumSaldo > 0 || sumCashback > 0) {
+            sb.append(leftRight("Sisa dibayar", "Rp " + nf.format(Math.round(Math.max(0, grand - sumSaldo - sumCashback))))).append("\n");
             double saldoSisa = in.getDoubleExtra(EXTRA_SALDO_AFTER, -1);
             if (sumSaldo > 0 && saldoSisa >= 0) {
                 sb.append(leftRight("Sisa saldo komisi", "Rp " + nf.format(Math.round(saldoSisa)))).append("\n");
@@ -2407,19 +2401,19 @@ public class ReceiptActivity extends AppCompatActivity {
                         : "Sisa Pembayaran Sebelumnya";
                 sb.append("\nSisa Pembayaran (").append(debtKet).append("): Rp").append(nf.format(Math.round(debtPaidNow)));
             }
-            // SALDO REFUND yang dipakai membayar order ini -> pelanggan harus melihat berapa yang
+            // SALDO CASHBACK yang dipakai membayar order ini -> pelanggan harus melihat berapa yang
             // dipotong dan berapa sisa yang benar-benar dibayar. Bila ada potongan, label pembayaran
             // PINDAH ke baris "Sisa dibayar" (Total tetap kotor). Urutan & kata-katanya cermin
             // App\Support\StrukWa::rincian di web -- dulu blok ini tak ada sama sekali di HP,
             // jadi pelanggan menerima "Total: Rp30.000" tanpa keterangan bahwa itu sudah lunas dari saldonya.
-            double refundDipotong = in.getDoubleExtra(EXTRA_REFUND_DIPOTONG, 0);
+            double cashbackDipotong = in.getDoubleExtra(EXTRA_CASHBACK_DIPOTONG, 0);
             double grandTotal = total + debtPaidNow;
             sb.append("\n*Total: Rp").append(nf.format(Math.round(grandTotal))).append("*")
-                    .append(refundDipotong > 0 || debtPaidNow > 0 ? "" : (payLabel != null ? payLabel : ""));
-            if (refundDipotong > 0) {
-                sb.append("\nDipotong saldo refund: -Rp").append(nf.format(Math.round(refundDipotong)));
+                    .append(cashbackDipotong > 0 || debtPaidNow > 0 ? "" : (payLabel != null ? payLabel : ""));
+            if (cashbackDipotong > 0) {
+                sb.append("\nDipotong saldo cashback: -Rp").append(nf.format(Math.round(cashbackDipotong)));
                 sb.append("\n*Sisa dibayar: Rp")
-                        .append(nf.format(Math.round(Math.max(0, grandTotal - refundDipotong))))
+                        .append(nf.format(Math.round(Math.max(0, grandTotal - cashbackDipotong))))
                         .append("*").append(debtPaidNow > 0 ? "" : (payLabel != null ? payLabel : ""));
             }
             String payInfo = payInfoLine(pay);

@@ -83,7 +83,7 @@ import com.crowja.damiupos.adapter.TransactionAdapter;
 import com.crowja.damiupos.checkout.CheckoutStrukText;
 import com.crowja.damiupos.db.CustomerDao;
 import com.crowja.damiupos.db.CustomerDebtDao;
-import com.crowja.damiupos.db.CustomerRefundDao;
+import com.crowja.damiupos.db.CustomerCashbackDao;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.ProductDao;
 import com.crowja.damiupos.db.SettingsDao;
@@ -10343,7 +10343,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (kind != DeliveryNavLogic.PayKind.COLLECT) return "";
       DatabaseHelper db = DatabaseHelper.getInstance(this);
       PriorDebt pd = priorDebtFor(db, t);
-      DeliveryNavLogic.DoorMoney m = new DeliveryNavLogic.DoorMoney(t.getTotalHarga(), refundUsedFor(db, t), pd.amount, pd.here());
+      DeliveryNavLogic.DoorMoney m = new DeliveryNavLogic.DoorMoney(t.getTotalHarga(), cashbackUsedFor(db, t), pd.amount, pd.here());
       return DeliveryNavLogic.collectSummary(m, debtDayLabel(db, t));
    }
 
@@ -10552,7 +10552,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       boolean bon = t.getCatatan() != null && t.getCatatan().contains("[CASH BON]");
       sb.append("Pembayaran: ").append(bon ? "Cash Bon (hutang)" : (pay.isEmpty() ? "—" : pay)).append("\n");
       sb.append("Total: ").append(this.rp(t.getTotalHarga()));
-      sb.append(this.refundSummaryText(t));
+      sb.append(this.cashbackSummaryText(t));
       sb.append(this.debtSummaryText(t));
       // 🧺 Leg checkout multi-lokasi: yang ditagih di pintu ini HANYA pesanan lokasi ini.
       String legHint = checkoutCollectHint(t);
@@ -10662,35 +10662,35 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    /**
-    * Saldo refund yang memotong order ini (Σ baris 'usage' buku besar customer_refunds) — SATU
-    * sumber untuk {@link #refundSummaryText} dan jendela melayang navigasi. Aman dari thread latar.
+    * Saldo cashback yang memotong order ini (Σ baris 'usage' buku besar customer_refunds) — SATU
+    * sumber untuk {@link #cashbackSummaryText} dan jendela melayang navigasi. Aman dari thread latar.
     */
-   static double refundUsedFor(DatabaseHelper db, Transaction t) {
+   static double cashbackUsedFor(DatabaseHelper db, Transaction t) {
       if (t == null || t.getId() <= 0L) return 0.0;
       String trxUuid = (new TransactionDao(db)).getSyncUuidById(t.getId());
-      return (new CustomerRefundDao(db)).usedForTransaction(trxUuid);
+      return (new CustomerCashbackDao(db)).usedForTransaction(trxUuid);
    }
 
    /**
-    * Baris "Dari saldo refund" + "Total setelah refund" untuk popup "Tandai Selesai" & "Detail
-    * Order": order ini dibayar SEBAGIAN dari saldo refund pelanggan, jadi Total harga jual sendirian
+    * Baris "Dari saldo cashback" + "Total setelah cashback" untuk popup "Tandai Selesai" & "Detail
+    * Order": order ini dibayar SEBAGIAN dari saldo cashback pelanggan, jadi Total harga jual sendirian
     * membesar-besarkan apa yang sebenarnya masih harus diterima kurir.
     *
     * <p>Dibaca dari buku besar {@code customer_refunds} lewat uuid transaksi — sama dengan yang
     * dipakai struk (ReceiptActivity) — BUKAN dari penanda pada catatan, karena penanda bisa hilang
     * bila catatan diedit sedangkan baris buku besar adalah uangnya sendiri.</p>
     *
-    * <p>Tak ada pemakaian refund → '' (dialognya tetap ringkas untuk mayoritas order tunai biasa).</p>
+    * <p>Tak ada pemakaian cashback → '' (dialognya tetap ringkas untuk mayoritas order tunai biasa).</p>
     */
-   private String refundSummaryText(Transaction t) {
+   private String cashbackSummaryText(Transaction t) {
       if (t == null || t.getId() <= 0L) {
          return "";
       } else {
-         double used = refundUsedFor(DatabaseHelper.getInstance(this), t);
+         double used = cashbackUsedFor(DatabaseHelper.getInstance(this), t);
          return used <= (double)0.0F
                ? ""
-               : "\nDari saldo refund: " + this.rp(used)
-                     + "\nTotal setelah refund: " + this.rp(Math.max((double)0.0F, t.getTotalHarga() - used));
+               : "\nDari saldo cashback: " + this.rp(used)
+                     + "\nTotal setelah cashback: " + this.rp(Math.max((double)0.0F, t.getTotalHarga() - used));
       }
    }
 
@@ -12213,10 +12213,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          sb.append("Pembayaran: ").append(pay).append('\n');
       }
 
-      // Dari saldo refund + Total setelah refund — sama persis dengan yang tampil di popup Tandai Selesai.
-      String refundLines = this.refundSummaryText(t);
-      if (!refundLines.isEmpty()) {
-         sb.append(refundLines.startsWith("\n") ? refundLines.substring(1) : refundLines).append('\n');
+      // Dari saldo cashback + Total setelah cashback — sama persis dengan yang tampil di popup Tandai Selesai.
+      String cashbackLines = this.cashbackSummaryText(t);
+      if (!cashbackLines.isEmpty()) {
+         sb.append(cashbackLines.startsWith("\n") ? cashbackLines.substring(1) : cashbackLines).append('\n');
       }
 
       // Hutang lama + tagihan di pintu — sama persis dengan yang tampil di popup Tandai Selesai.
@@ -14969,7 +14969,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // panjang "• FREZMIN Air Mineral 19L × 1" lama diringkas jadi "[MIN ×1]" yang sekali lirik
       // sudah kebaca, cermin kapsul produk yang sudah dipakai di kartu antrean (bindProductChips).
       List<Chip> detailChips;
-      // Sisanya yang TIDAK cocok jadi badge (hutang/refund/prioritas/lama antre) - teks kecil di
+      // Sisanya yang TIDAK cocok jadi badge (hutang/cashback/prioritas/lama antre) - teks kecil di
       // bawah baris badge; null/"" -> tak ada baris tambahan.
       String detailExtra;
       String photoLocalPath; // dicoba lebih dulu (sudah ada di disk, tanpa unduh)
@@ -15031,7 +15031,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   ? t.getCustomerAddress().trim() + areaSuffix : "");
       d.detailChips = this.buildQueueDetailChips(t);
       String legHint = checkoutCollectHint(t);   // 🧺 leg checkout: tagih hanya lokasi ini
-      String extra = (this.refundSummaryText(t) + this.debtSummaryText(t)
+      String extra = (this.cashbackSummaryText(t) + this.debtSummaryText(t)
             + (legHint.isEmpty() ? "" : "\n" + legHint)).trim();
       d.detailExtra = extra.isEmpty() ? null : extra;
       d.photoLocalPath = destLoc != null && destLoc.photo != null && !destLoc.photo.trim().isEmpty()
@@ -15053,7 +15053,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    /**
     * Badge "Detail Transaksi" untuk antrean SENDIRI — produk (slug+warna, {@link #chipLabel}/
     * {@link #chipColor}, sama persis dengan kapsul kartu antrean {@link #bindProductChips}) lalu
-    * Kembali, metode bayar, dan Total. Hutang/refund SENGAJA tidak ikut jadi badge (angkanya bisa
+    * Kembali, metode bayar, dan Total. Hutang/cashback SENGAJA tidak ikut jadi badge (angkanya bisa
     * panjang & butuh konteks kalimat) — tetap teks di {@code PreviewData.detailExtra}.
     */
    private List<Chip> buildQueueDetailChips(Transaction t) {
