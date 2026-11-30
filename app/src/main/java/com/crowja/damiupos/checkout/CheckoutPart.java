@@ -34,6 +34,20 @@ public final class CheckoutPart {
      *  (CheckoutStrukText) dan server (StrukWa) menjadi catatan bersama + catatan per 📍 lokasi. */
     public static final String LEG_NOTE_SEP = " · ";
 
+    /** Id produk semu baris 🍶 Botol Galon di qtyByProduct/priceByProduct (produk sungguhan selalu &gt; 0). */
+    public static final long BOTTLE_PID = -1L;
+
+    /** Produk semu "🍶 Botol Galon" untuk daftar produk lembar pembagian — harga default dari Pengaturan. */
+    public static Product bottleProduct(double defaultPrice) {
+        Product p = new Product(BOTTLE_LABEL, defaultPrice, 0);
+        p.setId(BOTTLE_PID);
+        p.setColor("#6D4C41");
+        return p;
+    }
+
+    /** Label baris botol di form (nama baris items tetap {@link TransactionItem#NAME_BOTOL}). */
+    public static final String BOTTLE_LABEL = "🍶 " + TransactionItem.NAME_BOTOL;
+
     // Gerbang rollout "boleh membuat checkout" BUKAN di sini lagi: vonis server dari /api/me
     // (SyncSettings.isCheckoutMultiEnabled). app_settings 'checkout_multi_enabled' tak pernah sampai ke
     // HP (bukan SHAREABLE_KEYS) — membacanya hanya membuat fitur ini tak terjangkau.
@@ -168,16 +182,24 @@ public final class CheckoutPart {
         priceByProduct.put(productId, Math.max(0, price));
     }
 
-    /** Jumlah galon bagian ini (semua jenis air dijumlah — sama dengan totalJumlah order tunggal). */
+    /** Jumlah galon AIR bagian ini (semua jenis air dijumlah, tanpa botol — sama dengan totalJumlah order tunggal). */
     public int galon() {
         int sum = 0;
-        for (Integer q : qtyByProduct.values()) if (q != null && q > 0) sum += q;
+        for (Map.Entry<Long, Integer> e : qtyByProduct.entrySet()) {
+            Integer q = e.getValue();
+            if (e.getKey() != BOTTLE_PID && q != null && q > 0) sum += q;
+        }
         return sum;
     }
 
-    /** Bagian ini jadi leg? Hanya bila ada galon yang dikirim ke lokasinya. */
+    /** Botol galon yang dibeli di lokasi ini (baris 🍶 Botol Galon). */
+    public int bottles() {
+        return qty(BOTTLE_PID);
+    }
+
+    /** Bagian ini jadi leg? Hanya bila ada galon (air atau botol) yang dikirim ke lokasinya. */
     public boolean isActive() {
-        return galon() > 0;
+        return galon() > 0 || bottles() > 0;
     }
 
     public double itemsSubtotal() {
@@ -189,27 +211,31 @@ public final class CheckoutPart {
         return sum;
     }
 
-    /** Ongkir bagian ini: Per Botol = tarif × max(1, galon), Borongan = nominal, Tanpa = 0. */
+    /** Leg berisi botol saja (tanpa galon air) dgn ongkir Per Galon — ongkirnya Rp 0, sama dgn order tunggal & web. */
+    private boolean bottleOnlyPerGalon() {
+        return Transaction.ONGKIR_PER_GALON.equals(ongkirType) && galon() <= 0 && bottles() > 0;
+    }
+
+    /** Ongkir bagian ini: Per Botol = tarif × max(1, galon) (botol saja = 0), Borongan = nominal, Tanpa = 0. */
     public double ongkirTotal() {
         double rate = Math.max(0, ongkirRate);
-        if (Transaction.ONGKIR_PER_GALON.equals(ongkirType)) return rate * Math.max(1, galon());
+        if (Transaction.ONGKIR_PER_GALON.equals(ongkirType)) return bottleOnlyPerGalon() ? 0 : rate * Math.max(1, galon());
         if (Transaction.ONGKIR_BORONGAN.equals(ongkirType)) return rate;
         return 0;
     }
 
-    /** Nilai kolom transactions.ongkir untuk leg ini (tarif Per Botol / nominal Borongan / 0). */
+    /**
+     * Nilai kolom transactions.ongkir untuk leg ini (tarif Per Botol / nominal Borongan / 0).
+     * Botol saja Per Galon disimpan 0 — kalau tarifnya tersimpan, edit web menagih tarif × jumlah_galon (= botol).
+     */
     public double storedOngkir() {
-        return Transaction.ONGKIR_NONE.equals(ongkirType) ? 0 : Math.max(0, ongkirRate);
+        if (Transaction.ONGKIR_NONE.equals(ongkirType) || bottleOnlyPerGalon()) return 0;
+        return Math.max(0, ongkirRate);
     }
 
-    /** Biaya botol galon yang dibeli (kepemilikan BELI) — dihitung per leg seperti order tunggal. */
-    public double botolTotal(boolean beli, double hargaBotol) {
-        return beli ? Math.max(0, hargaBotol) * galon() : 0;
-    }
-
-    /** Total leg = item + ongkir + botol — rumus yang sama dengan order tunggal (dan composeOrder server). */
-    public double total(boolean beli, double hargaBotol) {
-        return itemsSubtotal() + ongkirTotal() + botolTotal(beli, hargaBotol);
+    /** Total leg = item (termasuk baris botol) + ongkir — rumus yang sama dengan order tunggal (dan composeOrder server). */
+    public double total() {
+        return itemsSubtotal() + ongkirTotal();
     }
 
     /** Lokasi wajib ongkir tapi bagian ini tanpa ongkir (Rp 0). */
@@ -229,16 +255,18 @@ public final class CheckoutPart {
         for (Product p : products) {
             int q = qty(p.getId());
             if (q <= 0) continue;
-            out.add(new TransactionItem(p.getId(), p.getName(), q, price(p.getId())));
+            out.add(p.getId() == BOTTLE_PID
+                    ? TransactionItem.bottle(q, price(p.getId()))
+                    : new TransactionItem(p.getId(), p.getName(), q, price(p.getId())));
         }
         return out;
     }
 
     /**
      * Ringkasan satu baris untuk popup konfirmasi:
-     * "1× Galon Rp 6.000 + ongkir Rp 2.000 = Rp 8.000" (+ "botol Rp …" bila beli botol).
+     * "1× Galon Rp 6.000, 1× Botol Galon Rp 45.000 + ongkir Rp 2.000 = Rp 53.000".
      */
-    public String summary(List<Product> products, boolean beli, double hargaBotol) {
+    public String summary(List<Product> products) {
         NumberFormat nf = rupiah();
         StringBuilder sb = new StringBuilder();
         for (TransactionItem it : toItems(products)) {
@@ -248,9 +276,7 @@ public final class CheckoutPart {
         }
         double ongkir = ongkirTotal();
         if (ongkir > 0) sb.append(" + ongkir Rp ").append(nf.format(Math.round(ongkir)));
-        double botol = botolTotal(beli, hargaBotol);
-        if (botol > 0) sb.append(" + botol Rp ").append(nf.format(Math.round(botol)));
-        sb.append(" = Rp ").append(nf.format(Math.round(total(beli, hargaBotol))));
+        sb.append(" = Rp ").append(nf.format(Math.round(total())));
         return sb.toString();
     }
 
@@ -277,9 +303,9 @@ public final class CheckoutPart {
     }
 
     /** Σ total bagian aktif. */
-    public static double grandTotal(List<CheckoutPart> parts, boolean beli, double hargaBotol) {
+    public static double grandTotal(List<CheckoutPart> parts) {
         double sum = 0;
-        for (CheckoutPart p : active(parts)) sum += p.total(beli, hargaBotol);
+        for (CheckoutPart p : active(parts)) sum += p.total();
         return sum;
     }
 

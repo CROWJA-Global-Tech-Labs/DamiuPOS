@@ -3853,6 +3853,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          String label = z >= 0 ? key.substring(0, z) : key;
          int qty = e.getValue()[0];
          int bg = e.getValue()[1];
+         if (isBottleChip(label)) {
+            out.add(new Object[]{label, "", qty, bg});   // 🍶 botol: bukan air, tanpa jenis galon
+            continue;
+         }
          LinkedHashMap<String, Integer> rows = bySlug.get(label.trim().toUpperCase(Locale.US));
          if (rows != null && !rows.isEmpty()) {
             for (Map.Entry<String, Integer> r : rows.entrySet()) out.add(new Object[]{label, r.getKey(), r.getValue(), bg});
@@ -4261,7 +4265,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       Map<String, Integer> m = new HashMap<>();
       if (t.getItems() != null) {
          for (TransactionItem it : t.getItems()) {
-            if (it != null && it.jumlah > 0) m.merge(this.chipLabel(it).trim().toUpperCase(Locale.US), it.jumlah, Integer::sum);
+            // 🍶 Botol galon bukan slug produk air.
+            if (it != null && it.jumlah > 0 && !it.isBottle()) m.merge(this.chipLabel(it).trim().toUpperCase(Locale.US), it.jumlah, Integer::sum);
          }
       }
       return m;
@@ -6490,7 +6495,18 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return s == null ? "" : s.trim().replaceAll("\\s+", " ").toLowerCase(Locale.getDefault());
    }
 
+   /** Label kapsul baris 🍶 botol galon yang dibeli — bukan jenis air, tak pernah diberi tag jenis galon. */
+   static final String BOTTLE_CHIP = "🍶 Botol";
+
+   /** Kapsul ini baris botol galon (lokal "🍶 Botol" atau teks server "Botol Galon …")? */
+   static boolean isBottleChip(String label) {
+      if (label == null) return false;
+      String l = label.trim();
+      return l.startsWith(BOTTLE_CHIP) || l.toLowerCase(Locale.ROOT).startsWith("botol gal");
+   }
+
    private String chipLabel(TransactionItem it) {
+      if (it.isBottle()) return BOTTLE_CHIP;
       Product p = (Product)this.productByName.get(normProductName(it.productName));
       String slug = p != null ? p.getSlug() : null;
       if (slug != null && !slug.trim().isEmpty()) {
@@ -10697,7 +10713,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void showAdjustDialog(Transaction t, boolean revokeCredit) {
       List<Product> products = (new ProductDao(DatabaseHelper.getInstance(this))).getAll();
       List<TransactionItem> seed = t.getItems() != null ? new ArrayList(t.getItems()) : new ArrayList();
-      if (seed.isEmpty() && t.getJumlahGalon() > 0) {
+      if (seed.isEmpty() && t.getJumlahGalon() > 0 && t.getCatatan() != null && t.getCatatan().contains("[JUAL BOTOL KOSONG]")) {
+         // Pesanan botol saja gaya lama (items kosong) → satu baris 🍶 Botol Galon seharga harga_botol.
+         seed.add(TransactionItem.bottle(t.getJumlahGalon(), t.getHargaBotolGalon()));
+      } else if (seed.isEmpty() && t.getJumlahGalon() > 0) {
          seed.add(new TransactionItem(0L, products.isEmpty() ? "Galon" : ((Product)products.get(0)).getName(), t.getJumlahGalon(), t.getHargaPerGalon()));
       }
 
@@ -10848,17 +10867,24 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             itemTotal += qv * pv;
          }
 
-         int galonNow = 0;
+         int galonNow = 0;   // galon AIR — baris 🍶 botol tak kena ongkir per galon
+         int bottlesNow = 0;
 
-         for(EditText q : qtyIn) {
+         for(int i = 0; i < qtyIn.size(); ++i) {
+            int qn;
             try {
-               galonNow += (int)Double.parseDouble(q.getText().toString().trim());
+               qn = (int)Double.parseDouble(((EditText)qtyIn.get(i)).getText().toString().trim());
             } catch (Exception var22) {
+               qn = 0;
             }
+            if (TransactionItem.isBottleName(String.valueOf(((Spinner)nameIn.get(i)).getSelectedItem()))) bottlesNow += qn;
+            else galonNow += qn;
          }
 
          double ongkirNow = "per_galon".equals(t.getOngkirType()) ? t.getOngkir() * (double)galonNow : t.getOngkir();
-         double liveTotal = itemTotal + ongkirNow;
+         // Baris lama BELI tanpa baris botol: uang botol (harga_botol × galon) di luar items — sama dgn applyDeliveryAdjustment.
+         double legacyBotol = bottlesNow <= 0 && t.legacyBottleValue() > 0 ? Math.max(0, t.getHargaBotolGalon()) * galonNow : 0;
+         double liveTotal = itemTotal + ongkirNow + legacyBotol;
          double due = liveTotal + priorDebt;
 
          // KOSONG = tak ada uang diterima → tampilkan peringatan hutangnya, JANGAN diam-diam
@@ -11057,7 +11083,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   }
                }
 
-               out.add(new TransactionItem(pid, nm, qty, price));
+               // 🍶 Baris botol tetap kind=BOTOL (bukan produk air).
+               out.add(TransactionItem.isBottleName(nm) ? TransactionItem.bottle(qty, price) : new TransactionItem(pid, nm, qty, price));
             }
          }
 
@@ -12191,7 +12218,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (items != null && !items.isEmpty()) {
          for(TransactionItem it : items) {
             String nm = it.productName != null && !it.productName.isEmpty() ? it.productName : "Galon";
-            sb.append("• ").append(nm).append("  ").append(it.jumlah).append(" galon");
+            sb.append("• ").append(nm).append("  ").append(it.jumlah).append(it.isBottle() ? " botol" : " galon");
             if (it.hargaPerGalon > (double)0.0F) {
                sb.append(" × Rp ").append(formatRupiah(it.hargaPerGalon)).append(" = Rp ").append(formatRupiah(it.getSubtotal()));
             }

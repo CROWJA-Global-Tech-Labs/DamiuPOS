@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 111;
+    private static final int DATABASE_VERSION = 112;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -275,6 +275,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_ITEMS_JSON = "items_json";
     public static final String COL_GALON_OWNERSHIP = "galon_ownership";
     public static final String COL_HARGA_BOTOL = "harga_botol";
+    /** Σ qty baris botol galon yang dibeli (items_json kind=BOTOL) — cermin kolom server botol_qty.
+     *  NULL = baris lama (tanpa baris botol): botol dibeli dibaca dari BELI + harga_botol. */
+    public static final String COL_BOTOL_QTY = "botol_qty";
     /** Metode pembayaran transaksi JUAL: TUNAI | QRIS | TRANSFER. */
     public static final String COL_PAYMENT_METHOD = "payment_method";
     /** Reseller afiliasi: customer_id reseller yang mendapat komisi atas
@@ -682,6 +685,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_ITEMS_JSON + " TEXT, " +
                     COL_GALON_OWNERSHIP + " TEXT DEFAULT 'PINJAM', " +
                     COL_HARGA_BOTOL + " REAL DEFAULT 0, " +
+                    COL_BOTOL_QTY + " INTEGER, " +
                     COL_PAYMENT_METHOD + " TEXT, " +
                     COL_PAYMENT_CONFIRMED_AT + " TEXT, " +
                     COL_PAYMENT_PROOF_URL + " TEXT, " +
@@ -1842,6 +1846,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 112) {
+            // 🍶 Botol galon jadi baris produk (lihat COL_BOTOL_QTY). Aditif, nullable; NULL = baris lama.
+            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_BOTOL_QTY + " INTEGER");
         }
         if (oldVersion < 111) {
             // 💰 Komisi galon kembali (lihat COL_GALON_COMMISSION). Tarik-ulang sekali di SyncEngine.pull (kunci v111).

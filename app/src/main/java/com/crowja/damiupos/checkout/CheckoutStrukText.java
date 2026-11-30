@@ -189,12 +189,13 @@ public final class CheckoutStrukText {
                                       double fallbackHarga, double ongkir, String ongkirType, double total,
                                       boolean beliBotol, double hargaBotol, boolean delivery, NumberFormat nf) {
         StringBuilder sb = new StringBuilder();
-        int totalGalon = 0;
+        int totalGalon = 0;    // galon AIR — baris 🍶 botol tercetak biasa, tapi tak kena ongkir per galon
         double itemsSum = 0;   // untuk rekonsiliasi ongkir dari total yang dibayar
+        boolean bottleLine = TransactionItem.bottleQty(items) > 0;
         if (items != null && !items.isEmpty()) {
             for (TransactionItem it : items) {
                 if (it.jumlah <= 0) continue;
-                totalGalon += it.jumlah;
+                if (!it.isBottle()) totalGalon += it.jumlah;
                 itemsSum += it.jumlah * it.hargaPerGalon;
                 sb.append("\n").append(it.productName != null ? it.productName : "Produk")
                         .append(" ").append(it.jumlah)
@@ -212,7 +213,8 @@ public final class CheckoutStrukText {
                         .append(" = Rp").append(nf.format(Math.round(fallbackJumlah * fallbackHarga)));
             }
         }
-        double botol = beliBotol ? hargaBotol * totalGalon : 0;
+        // Baris lama: botol BELI dilipat ke total (harga × galon). Baris ber-🍶 botol: uangnya sudah di items.
+        double botol = beliBotol && !bottleLine ? hargaBotol * totalGalon : 0;
         double colOngkir = ongkir <= 0 ? 0
                 : ("per_galon".equals(ongkirType) ? ongkir * totalGalon : ongkir);
         double unexplained = total - itemsSum - botol - colOngkir;

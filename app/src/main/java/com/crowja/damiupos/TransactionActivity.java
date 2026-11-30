@@ -136,11 +136,18 @@ public class TransactionActivity extends AppCompatActivity {
     private TextView tvSelectedReseller, btnClearReseller, tvSelectedTrxDate;
     private TextInputEditText etJumlahKembali, etOngkir, etCatatan;
     private TextInputEditText etHargaGantiRugi, etJumlahRusak;
-    private TextInputEditText etHargaBotol;
-    private TextInputEditText etJumlahBotolJual, etHargaBotolJual;
-    private TextInputLayout tilOngkir, tilJumlahKembali, tilHargaBotol;
+    private TextInputLayout tilOngkir, tilJumlahKembali;
     private View ongkirModeContainer, cardCustomer, cardItems, cardOwnership, gantiRugiContainer, returnModeContainer;
-    private View cardJualBotol, cardDate, cardReseller, cardKembali;
+    private View cardDate, cardReseller, cardKembali;
+    /** 🍶 Baris "Botol Galon" di daftar Jual Air — botol yang DIBELI jadi baris items kind=BOTOL (satu
+     *  checkout, satu struk dengan airnya). Menggantikan tab "Jual Botol" & tagihan harga_botol × galon. */
+    private EditText etBottleQty, etBottlePrice;
+    private MaterialCardView bottleRow;
+    /** Jumlah botol sudah diubah staf → "Di Beli" tak lagi menyamakannya dengan jumlah air. */
+    private boolean userEditedBottle = false;
+    private boolean syncingBottle = false;
+    /** Dibuka sebagai "JUAL_BOTOL" (inbox lama) → Jual Air dengan baris botol terisi. */
+    private boolean prefillBottleOrder = false;
     /** 💰 Komisi per galon galon kembali — hanya untuk ADMIN (util.GalonCommission). */
     private View tilKomisiGalon;
     private android.widget.EditText etKomisiGalon;
@@ -415,11 +422,6 @@ public class TransactionActivity extends AppCompatActivity {
         etJumlahRusak = findViewById(R.id.etJumlahRusak);
         cardOwnership = findViewById(R.id.cardOwnership);
         toggleOwnership = findViewById(R.id.toggleOwnership);
-        tilHargaBotol = findViewById(R.id.tilHargaBotol);
-        etHargaBotol = findViewById(R.id.etHargaBotol);
-        cardJualBotol = findViewById(R.id.cardJualBotol);
-        etJumlahBotolJual = findViewById(R.id.etJumlahBotolJual);
-        etHargaBotolJual = findViewById(R.id.etHargaBotolJual);
 
         // "Kirim ke" (multi-lokasi): kartu pilih lokasi tujuan pengiriman — tampil hanya
         // saat JUAL & pelanggan punya >1 lokasi (updateKirimKeCard).
@@ -443,12 +445,6 @@ public class TransactionActivity extends AppCompatActivity {
         // Prefill ganti rugi price from settings (default 35.000)
         etHargaGantiRugi.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
 
-        // Prefill harga botol dari settings
-        etHargaBotol.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
-
-        // Prefill harga jual botol kosong dari settings
-        etHargaBotolJual.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
-
         // Restore last ownership state
         String lastOwnership = settingsDao.getLastGalonOwnership();
         if (Transaction.OWNERSHIP_BELI.equals(lastOwnership)) {
@@ -459,6 +455,13 @@ public class TransactionActivity extends AppCompatActivity {
 
         toggleOwnership.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (isChecked) {
+                // "Di Beli" = botol ikut dibeli sejumlah airnya → baris 🍶 Botol Galon diisi (masih bisa diubah).
+                if (checkedId == R.id.btnOwnershipBeli) {
+                    userEditedBottle = false;
+                    syncBottleToWater();
+                } else if (!userEditedBottle && etBottleQty != null && parseIntOr(etBottleQty, 0) > 0) {
+                    setBottleQty(0, false);   // isian otomatis "Di Beli" dilepas; isian staf sendiri tetap
+                }
                 updateOwnershipUI();
                 updateTotal();
             }
@@ -496,7 +499,8 @@ public class TransactionActivity extends AppCompatActivity {
         if (Transaction.TYPE_KEMBALI.equals(type)) {
             toggleType.check(R.id.btnTypeKembali);
         } else if ("JUAL_BOTOL".equals(type)) {
-            toggleType.check(R.id.btnTypeJualBotol);
+            // Tab "Jual Botol" sudah tiada: botol dibeli = baris 🍶 Botol Galon di Jual Air.
+            prefillBottleOrder = true;
         }
 
         long preCustomerId = getIntent().getLongExtra("customer_id", -1);
@@ -591,9 +595,6 @@ public class TransactionActivity extends AppCompatActivity {
         etHargaGantiRugi.addTextChangedListener(calcWatcher);
         etJumlahKembali.addTextChangedListener(calcWatcher);
         etJumlahRusak.addTextChangedListener(calcWatcher);
-        etHargaBotol.addTextChangedListener(calcWatcher);
-        etJumlahBotolJual.addTextChangedListener(calcWatcher);
-        etHargaBotolJual.addTextChangedListener(calcWatcher);
 
         setupUseSaldoCard();
         setupUseCashbackCard();
@@ -690,6 +691,10 @@ public class TransactionActivity extends AppCompatActivity {
             // Open picker setelah layout settle (post ke main handler)
             tvSelectedCustomer.post(this::showCustomerPicker);
         }
+        // Pesanan "beli botol" (inbox lama JUAL_BOTOL) tanpa jumlah → minimal 1 botol di baris 🍶.
+        if (prefillBottleOrder && etBottleQty != null && parseIntOr(etBottleQty, 0) <= 0) {
+            setBottleQty(1, true);
+        }
 
         onEntriesChanged();
         updateTypeUI();
@@ -721,6 +726,11 @@ public class TransactionActivity extends AppCompatActivity {
         Customer c = custId > 0 ? customerDao.getById(custId) : null;
         if (c == null) { Toast.makeText(this, "Pelanggan tidak valid", Toast.LENGTH_SHORT).show(); finish(); return; }
         promosiMode = true;
+        // Promosi = galon dipinjamkan ke pelanggan baru, bukan jual botol → baris 🍶 disembunyikan.
+        if (bottleRow != null) {
+            setBottleQty(0, false);
+            bottleRow.setVisibility(View.GONE);
+        }
 
         // Pelanggan BARU terpilih & dikunci (tak bisa diganti — ini akuisisi pelanggan baru).
         selectedCustomerId = c.getId();
@@ -807,7 +817,7 @@ public class TransactionActivity extends AppCompatActivity {
         // Sembunyikan semua kartu jual; tampilkan kartu pencairan.
         int[] hide = {R.id.cardType, R.id.rowCustomerDate, R.id.cardReseller, R.id.cardKirimKe,
                 R.id.tvSplitEntry, R.id.cardCheckoutParts, R.id.cardAssignDevice,
-                R.id.cardItems, R.id.cardJualBotol, R.id.cardOwnership, R.id.cardKembali,
+                R.id.cardItems, R.id.cardOwnership, R.id.cardKembali,
                 R.id.cardDetails, R.id.cardUseSaldo, R.id.cardTotal};
         for (int id : hide) { View v = findViewById(id); if (v != null) v.setVisibility(View.GONE); }
         findViewById(R.id.cardPayout).setVisibility(View.VISIBLE);
@@ -981,8 +991,16 @@ public class TransactionActivity extends AppCompatActivity {
         List<Product> all = productDao.getAll();
         int matched = 0;
         int unmatched = 0;
+        boolean bottleOrder = com.crowja.damiupos.wa.ParsedOrder.TYPE_JUAL_BOTOL.equals(parsed.type);
+        int bottleQty = 0;
         for (com.crowja.damiupos.wa.ParsedOrder.Item it : parsed.items) {
             if (it.qty <= 0 || it.product == null || it.product.isEmpty()) continue;
+            // 🍶 Botol galon (nama botol, atau seluruh isi pesanan JUAL_BOTOL lama) → baris botol, bukan air.
+            if (bottleOrder || TransactionItem.isBottleName(it.product)) {
+                bottleQty += it.qty;
+                matched++;
+                continue;
+            }
             Product match = findProductForLabel(it.product, all);
             // Set jumlah pada baris entri produk yang cocok. Harga dibiarkan
             // pakai default produk (sudah ter-prefill saat build).
@@ -993,6 +1011,7 @@ public class TransactionActivity extends AppCompatActivity {
             }
         }
 
+        if (bottleQty > 0) setBottleQty(bottleQty, true);
         if (matched > 0) userEditedKembali = false;
 
         if (unmatched > 0) {
@@ -1022,6 +1041,8 @@ public class TransactionActivity extends AppCompatActivity {
         if (label == null) return null;
         String needle = label.trim().toLowerCase(Locale.ROOT);
         if (needle.isEmpty()) return null;
+        // "Botol Galon" bukan jenis air — jangan dicocokkan ke produk ber-nama "Galon" (substring).
+        if (TransactionItem.isBottleName(label)) return null;
         // 1. Exact match
         for (Product p : all) {
             if (p.getName() != null && p.getName().equalsIgnoreCase(label)) {
@@ -1046,7 +1067,6 @@ public class TransactionActivity extends AppCompatActivity {
 
     private void updateTypeUI() {
         boolean isJual = isJualSelected();
-        boolean isJualBotol = isJualBotolSelected();
         // 🧺 Bagi ke beberapa lokasi hanya untuk Jual Air → pindah ke jenis lain mematikannya (form
         // order tunggal dipulihkan oleh cabang di bawah).
         if (multiLocMode && !isJual) {
@@ -1055,18 +1075,7 @@ public class TransactionActivity extends AppCompatActivity {
             splitOtherDeviceConfirmed[0] = false;
             Toast.makeText(this, "🧺 Pembagian lokasi dibatalkan — hanya untuk Jual Air", Toast.LENGTH_SHORT).show();
         }
-        if (isJualBotol) {
-            // Mode: Jual Botol Galon Kosong saja (tanpa air)
-            cardJualBotol.setVisibility(View.VISIBLE);
-            cardItems.setVisibility(View.GONE);
-            cardOwnership.setVisibility(View.GONE);
-            cardKembali.setVisibility(View.GONE);
-            tilOngkir.setVisibility(View.GONE);
-            ongkirModeContainer.setVisibility(View.GONE);
-            returnModeContainer.setVisibility(View.GONE);
-            gantiRugiContainer.setVisibility(View.GONE);
-        } else if (isJual) {
-            cardJualBotol.setVisibility(View.GONE);
+        if (isJual) {
             cardItems.setVisibility(View.VISIBLE);
             cardKembali.setVisibility(View.VISIBLE);
             tilJumlahKembali.setHint("Jumlah Botol Galon Kembali");
@@ -1077,7 +1086,6 @@ public class TransactionActivity extends AppCompatActivity {
             updateOngkirUI();
             updateOwnershipUI();
         } else {
-            cardJualBotol.setVisibility(View.GONE);
             cardItems.setVisibility(View.GONE);
             cardKembali.setVisibility(View.VISIBLE);
             tilJumlahKembali.setHint("Jumlah Botol Galon Kembali");
@@ -1092,11 +1100,11 @@ public class TransactionActivity extends AppCompatActivity {
             cardReseller.setVisibility(isJual ? View.VISIBLE : View.GONE);
         }
         if (tilKomisiGalon != null) {
-            tilKomisiGalon.setVisibility(komisiAdmin && !isJual && !isJualBotol ? View.VISIBLE : View.GONE);
+            tilKomisiGalon.setVisibility(komisiAdmin && !isJual ? View.VISIBLE : View.GONE);
         }
         // ⚡ Tandai Prioritas: JUAL air saja (cermin doSave() yang hanya menstempelnya untuk isJual).
         // Reset centang saat disembunyikan — checkbox TETAP hidup di memori walau View-nya GONE, jadi
-        // tanpa ini centangan dari mode JUAL bisa "menempel" senyap ke KEMBALI/Jual Botol berikutnya.
+        // tanpa ini centangan dari mode JUAL bisa "menempel" senyap ke KEMBALI berikutnya.
         if (cardPrioritas != null) {
             cardPrioritas.setVisibility(isJual ? View.VISIBLE : View.GONE);
             if (!isJual && cbPrioritas != null && cbPrioritas.isChecked()) {
@@ -1112,7 +1120,7 @@ public class TransactionActivity extends AppCompatActivity {
             cardAssignDevice.setVisibility((isJual || kembali) && assignDeviceEligible && !payoutMode
                     && !multiLocMode ? View.VISIBLE : View.GONE);
         }
-        // Pesanan Tertunda: JUAL air saja (KEMBALI/Jual Botol tak diantrikan di HP sama sekali —
+        // Pesanan Tertunda: JUAL air saja (KEMBALI tak diantrikan di HP sama sekali —
         // tak ada antrian aktif untuk "ditunda"), bukan mode payout/promosi (akuisisi di lokasi).
         if (btnTertunda != null) {
             btnTertunda.setVisibility(isJual && !payoutMode && !promosiMode ? View.VISIBLE : View.GONE);
@@ -1383,9 +1391,7 @@ public class TransactionActivity extends AppCompatActivity {
     }
 
     private void updateOwnershipUI() {
-        // Harga botol input hanya relevan kalau pelanggan beli botolnya;
-        // pinjam atau botol sendiri tidak ditagih harga botol.
-        tilHargaBotol.setVisibility(isBeliSelected() ? View.VISIBLE : View.GONE);
+        // Harga botol kini di baris 🍶 Botol Galon (daftar Jual Air) — "Di Beli" hanya mengisinya.
         // "Jumlah Botol Galon Kembali" hanya relevan untuk mode PINJAM —
         //   - PINJAM: pelanggan harus kembalikan botol → field perlu
         //   - BELI:   pelanggan beli botol langsung → tidak ada yg dikembalikan
@@ -1421,7 +1427,7 @@ public class TransactionActivity extends AppCompatActivity {
      * <p>Pelanggan UMUM: galon keluar/masuk TIDAK dicatat — "Di Pinjam" disembunyikan
      * (pindah paksa ke "Botol Sendiri" bila sedang terpilih) dan tipe "Galon Kembali"
      * disembunyikan (pindah paksa ke "Jual Air" bila sedang terpilih). Tersisa
-     * "Di Beli"/"Botol Sendiri" + "Jual Botol" — penjualan murni tanpa pencatatan
+     * "Di Beli"/"Botol Sendiri" (+ baris 🍶 Botol Galon) — penjualan murni tanpa pencatatan
      * galon beredar. Pelanggan terdaftar: semua opsi tampil.
      */
     private void updateOwnershipButtonsForCustomer() {
@@ -1486,7 +1492,7 @@ public class TransactionActivity extends AppCompatActivity {
         java.util.LinkedHashMap<String, Integer> m = new java.util.LinkedHashMap<>();
         com.crowja.damiupos.db.ProductDao pd = new com.crowja.damiupos.db.ProductDao(DatabaseHelper.getInstance(this));
         for (TransactionItem it : items) {
-            if (it == null || it.jumlah <= 0) continue;
+            if (it == null || it.jumlah <= 0 || it.isBottle()) continue;   // 🍶 botol bukan jenis galon air
             String slug = null;
             com.crowja.damiupos.model.Product p = it.productId > 0 ? pd.getById(it.productId) : null;
             if (p != null && p.getSlug() != null && !p.getSlug().trim().isEmpty()) slug = p.getSlug().trim();
@@ -1523,10 +1529,6 @@ public class TransactionActivity extends AppCompatActivity {
 
     private boolean isJualSelected() {
         return toggleType.getCheckedButtonId() == R.id.btnTypeJual;
-    }
-
-    private boolean isJualBotolSelected() {
-        return toggleType.getCheckedButtonId() == R.id.btnTypeJualBotol;
     }
 
     private String getSelectedOngkirType() {
@@ -1567,10 +1569,9 @@ public class TransactionActivity extends AppCompatActivity {
         updateTotal();
     }
 
+    /** Galon AIR di keranjang (baris 🍶 botol tidak dihitung — ongkir per galon, borongan, kembali). */
     private int getTotalJumlah() {
-        int sum = 0;
-        for (TransactionItem it : items) sum += it.jumlah;
-        return sum;
+        return TransactionItem.waterQty(items);
     }
 
     private void applyBoronganDefault() {
@@ -1583,7 +1584,7 @@ public class TransactionActivity extends AppCompatActivity {
 
     /** Diskon berlaku? Hanya JUAL satu lokasi yang bukan promosi gratis (cermin form web). */
     private boolean diskonActive() {
-        return isJualSelected() && !isJualBotolSelected() && !multiLocMode
+        return isJualSelected() && !multiLocMode
                 && !(promosiMode && isPromosiGratis());
     }
 
@@ -1596,14 +1597,6 @@ public class TransactionActivity extends AppCompatActivity {
 
     private void updateTotal() {
         if (tilDiskon != null) tilDiskon.setVisibility(diskonActive() ? View.VISIBLE : View.GONE);
-        if (isJualBotolSelected()) {
-            int qty = parseIntOr(etJumlahBotolJual, 0);
-            double harga = parseDoubleOr(etHargaBotolJual, 0);
-            double total = qty * harga;
-            NumberFormat nfb = NumberFormat.getInstance(new Locale("id", "ID"));
-            tvTotalHarga.setText("Rp " + nfb.format(total));
-            return;
-        }
         if (!isJualSelected()) {
             // KEMBALI mode
             NumberFormat nfK = NumberFormat.getInstance(new Locale("id", "ID"));
@@ -1644,11 +1637,7 @@ public class TransactionActivity extends AppCompatActivity {
         } else {
             total = subtotal + ongkir * getTotalJumlah();
         }
-        // Tambahkan harga botol × jumlah jika pelanggan membeli botol galon
-        if (isBeliSelected()) {
-            double hargaBotol = parseDoubleOr(etHargaBotol, 0);
-            total += hargaBotol * getTotalJumlah();
-        }
+        // Botol yang dibeli sudah di subtotal (baris 🍶 Botol Galon) — tak ada lagi harga_botol × galon.
         total -= diskonFor(total);
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
         tvTotalHarga.setText("Rp " + nf.format(total));
@@ -1903,6 +1892,7 @@ public class TransactionActivity extends AppCompatActivity {
             productEntries.add(new ProductEntry(p, etQty, etPrice, row, tvLastBought));
         }
         tvEmptyItems.setVisibility(products.isEmpty() ? View.VISIBLE : View.GONE);
+        buildBottleEntry();
 
         // Peringatan "Kasus B": jenis galon ganda (nama dobel) akibat upgrade dari versi
         // lama — katalog lokal ber-uuid beda dari katalog web, jadi sinkron menampilkannya
@@ -1922,10 +1912,66 @@ public class TransactionActivity extends AppCompatActivity {
     }
 
     /**
-     * Bangun ulang {@link #items} dari semua baris entri dengan jumlah > 0,
+     * Baris 🍶 Botol Galon di bawah jenis air: stepper jumlah + harga per botol (default Parameter Bisnis
+     * harga_botol_galon, bisa diubah). Jumlah &gt; 0 → baris items {"kind":"BOTOL","name":"Botol Galon"} —
+     * satu checkout & satu struk dengan airnya (dulu tab "Jual Botol" = transaksi + struk terpisah).
+     */
+    private void buildBottleEntry() {
+        bottleRow = (MaterialCardView) LayoutInflater.from(this)
+                .inflate(R.layout.item_product_entry, llItems, false);
+        TextView tvDot = bottleRow.findViewById(R.id.tvItemDot);
+        TextView tvName = bottleRow.findViewById(R.id.tvItemName);
+        etBottleQty = bottleRow.findViewById(R.id.etItemQty);
+        etBottlePrice = bottleRow.findViewById(R.id.etItemPrice);
+        tvDot.setTextColor(Color.parseColor("#6D4C41"));
+        tvName.setText(com.crowja.damiupos.checkout.CheckoutPart.BOTTLE_LABEL);
+        etBottleQty.setText("0");
+        etBottlePrice.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
+        etBottleQty.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (!syncingBottle) userEditedBottle = true;
+                onEntriesChanged();
+            }
+        });
+        etBottlePrice.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) { onEntriesChanged(); }
+        });
+        bottleRow.findViewById(R.id.btnItemMinus).setOnClickListener(v -> {
+            int q = parseIntOr(etBottleQty, 0);
+            if (q > 0) etBottleQty.setText(String.valueOf(q - 1));
+        });
+        bottleRow.findViewById(R.id.btnItemPlus).setOnClickListener(v ->
+                etBottleQty.setText(String.valueOf(parseIntOr(etBottleQty, 0) + 1)));
+        llItems.addView(bottleRow);
+    }
+
+    /** Set jumlah botol (programatik); {@code asUserChoice} = dianggap pilihan staf (tak disamakan air lagi). */
+    private void setBottleQty(int qty, boolean asUserChoice) {
+        if (etBottleQty == null) return;
+        syncingBottle = !asUserChoice;
+        etBottleQty.setText(String.valueOf(Math.max(0, qty)));
+        syncingBottle = false;
+        if (asUserChoice) userEditedBottle = true;
+    }
+
+    /** "Di Beli": jumlah botol = jumlah air, selama staf belum mengubah baris botol sendiri. */
+    private void syncBottleToWater() {
+        if (etBottleQty == null || userEditedBottle || !isBeliSelected()) return;
+        int water = 0;
+        for (ProductEntry pe : productEntries) water += Math.max(0, parseIntOr(pe.etQty, 0));
+        if (parseIntOr(etBottleQty, 0) != water) setBottleQty(water, false);
+    }
+
+    /**
+     * Bangun ulang {@link #items} dari semua baris entri dengan jumlah > 0 (air dulu, lalu 🍶 botol),
      * lalu sinkronkan jumlah kembali / ongkir borongan / total.
      */
     private void onEntriesChanged() {
+        syncBottleToWater();   // memicu onEntriesChanged lagi bila jumlahnya berubah — aman, idempoten
         items.clear();
         for (ProductEntry pe : productEntries) {
             int qty = parseIntOr(pe.etQty, 0);
@@ -1933,6 +1979,8 @@ public class TransactionActivity extends AppCompatActivity {
             double price = parseDoubleOr(pe.etPrice, 0);
             items.add(new TransactionItem(pe.product.getId(), pe.product.getName(), qty, price));
         }
+        int bottles = etBottleQty != null ? parseIntOr(etBottleQty, 0) : 0;
+        if (bottles > 0) items.add(TransactionItem.bottle(bottles, parseDoubleOr(etBottlePrice, 0)));
         syncKembaliToTotalJumlah();
         if (Transaction.ONGKIR_BORONGAN.equals(getSelectedOngkirType()) && !userEditedOngkir) {
             applyBoronganDefault();
@@ -2138,7 +2186,7 @@ public class TransactionActivity extends AppCompatActivity {
         // yang masuk akal untuk mengembalikan. Sembunyikan tombol cepat
         // "Pelanggan Umum" dan "Pelanggan Baru" — paksa user pilih dari
         // daftar pelanggan eksisting.
-        if (!isJualSelected() && !isJualBotolSelected()) {
+        if (!isJualSelected()) {
             View quickPickRow = dialogView.findViewById(R.id.quickPickRow);
             View quickPickDivider = dialogView.findViewById(R.id.quickPickDivider);
             quickPickRow.setVisibility(View.GONE);
@@ -3167,8 +3215,8 @@ public class TransactionActivity extends AppCompatActivity {
             try { v = Double.parseDouble(s); } catch (NumberFormatException ignored) {}
         }
         if (Transaction.ONGKIR_BORONGAN.equals(mode)) return v;
-        int galon = 0;
-        for (TransactionItem it : items) galon += it.jumlah;
+        int galon = getTotalJumlah();   // galon AIR — 🍶 botol tak kena ongkir per galon
+        if (galon <= 0 && TransactionItem.bottleQty(items) > 0) return 0;   // botol saja: per galon = Rp 0 (pakai Borongan)
         return v * Math.max(1, galon);
     }
 
@@ -3445,10 +3493,6 @@ public class TransactionActivity extends AppCompatActivity {
             return;
         }
 
-        if (isJualBotolSelected()) {
-            saveJualBotol();
-            return;
-        }
         if (multiLocMode && isJualSelected()) {
             saveCheckout();   // 🧺 satu leg JUAL per lokasi
             return;
@@ -3484,9 +3528,15 @@ public class TransactionActivity extends AppCompatActivity {
                     return;
                 }
             }
+            // totalJumlah = galon AIR (ongkir per galon & kolom jumlah_galon); baris 🍶 botol hanya menambah subtotal.
             for (TransactionItem it : items) {
-                totalJumlah += it.jumlah;
+                if (!it.isBottle()) totalJumlah += it.jumlah;
                 subtotal += it.getSubtotal();
+            }
+            if (TransactionItem.bottleQty(items) > 0 && TransactionItem.bottleUnitPrice(items) <= 0) {
+                if (etBottlePrice != null) etBottlePrice.setError("Harga botol harus > 0");
+                Toast.makeText(this, "Harga botol galon harus > 0", Toast.LENGTH_SHORT).show();
+                return;
             }
             ongkirType = getSelectedOngkirType();
             if (!Transaction.ONGKIR_NONE.equals(ongkirType)) {
@@ -3494,6 +3544,11 @@ public class TransactionActivity extends AppCompatActivity {
                 if (!s.isEmpty()) {
                     try { ongkir = Double.parseDouble(s); } catch (NumberFormatException ignored) {}
                 }
+            }
+            // Botol saja + Per Galon: ongkir Rp 0 dan tarifnya tak disimpan (edit web menghitung tarif × jumlah_galon).
+            if (Transaction.ONGKIR_PER_GALON.equals(ongkirType) && totalJumlah <= 0
+                    && TransactionItem.bottleQty(items) > 0) {
+                ongkir = 0;
             }
             if (Transaction.ONGKIR_BORONGAN.equals(ongkirType)) {
                 totalHarga = subtotal + ongkir;
@@ -3503,15 +3558,7 @@ public class TransactionActivity extends AppCompatActivity {
                 // + ongkir galon gift produk yang dikonfirmasi (galon itu ikut diantar, owner 21/10/2026).
                 totalHarga = subtotal + ongkir * totalJumlah + confirmedGiftOngkir(ongkirType, ongkir);
             }
-            // Tambahkan harga botol × jumlah jika pelanggan membeli botol galon
-            if (isBeliSelected()) {
-                double hargaBotol = parseDoubleOr(etHargaBotol, 0);
-                if (hargaBotol <= 0) {
-                    etHargaBotol.setError("Harga botol harus > 0");
-                    return;
-                }
-                totalHarga += hargaBotol * totalJumlah;
-            }
+            // Botol yang dibeli sudah masuk subtotal (baris 🍶) — tak ada lagi harga_botol × galon.
             formDiskon = diskonFor(totalHarga);
             totalHarga -= formDiskon;
         } else {
@@ -3604,16 +3651,12 @@ public class TransactionActivity extends AppCompatActivity {
         SpannableStringBuilder msg = new SpannableStringBuilder();
         int colorKeluar = Color.parseColor("#D32F2F");
         int colorKembali = Color.parseColor("#2E7D32");
+        final int cartBottles = TransactionItem.bottleQty(items);
+        final String derivedOwnership = isJual
+                ? umumSafeOwnership(TransactionItem.deriveOwnership(getSelectedOwnership(), totalJumlah, cartBottles))
+                : Transaction.OWNERSHIP_PINJAM;
         if (isJual) {
-            if (isBeliSelected()) {
-                appendStyled(msg, "Botol Galon Dibeli: " + totalJumlah + " botol\n",
-                        Color.parseColor("#1565C0"), true, 1.15f);
-            } else if (isBawaSendiriSelected()) {
-                appendStyled(msg, "Botol Galon Bawa Sendiri: " + totalJumlah + " botol\n",
-                        Color.parseColor("#1565C0"), true, 1.15f);
-            } else {
-                appendStyled(msg, "Botol Galon Keluar (Pinjam): " + totalJumlah + " botol galon\n", colorKeluar, true, 1.15f);
-            }
+            appendOwnershipLines(msg, derivedOwnership, totalJumlah, cartBottles);
             appendStyled(msg, "Botol Galon Kembali: " + jumlahKembali + " botol galon\n\n", colorKembali, true, 1.15f);
         } else {
             appendStyled(msg, "Botol Galon Kembali: " + totalJumlah + " botol galon\n", colorKembali, true, 1.15f);
@@ -3647,11 +3690,6 @@ public class TransactionActivity extends AppCompatActivity {
             } else {
                 msg.append("Ongkir: -\n");
             }
-            if (isBeliSelected()) {
-                double hb = parseDoubleOr(etHargaBotol, 0);
-                msg.append("Beli Botol: ").append(String.valueOf(totalJumlah))
-                        .append(" × Rp ").append(nf.format(hb)).append("\n");
-            }
             if (debtOnlyVisit) {
                 msg.append("Tanpa penjualan — sekalian tagih hutang lama (nominal ditanyakan berikutnya).\n");
             }
@@ -3677,10 +3715,9 @@ public class TransactionActivity extends AppCompatActivity {
         final boolean fIsJual = isJual;
         final boolean fDebtOnly = debtOnlyVisit;
         final String fOngkirType = ongkirType;
-        final String fOwnership = isJual
-                ? umumSafeOwnership(getSelectedOwnership()) : Transaction.OWNERSHIP_PINJAM;
-        final double fHargaBotol = (isJual && isBeliSelected())
-                ? parseDoubleOr(etHargaBotol, 0) : 0;
+        final String fOwnership = derivedOwnership;
+        // Harga satuan botol (baris 🍶); uangnya sudah di items — tak dilipat lagi ke total di luar baris.
+        final double fHargaBotol = isJual ? TransactionItem.bottleUnitPrice(items) : 0;
 
         new AlertDialog.Builder(this)
                 .setTitle("Konfirmasi Transaksi")
@@ -3710,6 +3747,25 @@ public class TransactionActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    /**
+     * Baris popup konfirmasi soal botol: dibeli (baris 🍶) lalu sisa galon air menurut kepemilikannya —
+     * dipinjam (keluar) atau botol sendiri.
+     */
+    private void appendOwnershipLines(SpannableStringBuilder msg, String ownership, int water, int bottles) {
+        int colorInfo = Color.parseColor("#1565C0");
+        int colorKeluar = Color.parseColor("#D32F2F");
+        if (bottles > 0) {
+            appendStyled(msg, "Botol Galon Dibeli: " + bottles + " botol\n", colorInfo, true, 1.15f);
+        }
+        int rest = Math.max(0, water - bottles);
+        if (rest <= 0 && bottles > 0) return;
+        if (Transaction.OWNERSHIP_BAWA_SENDIRI.equals(ownership)) {
+            appendStyled(msg, "Botol Galon Bawa Sendiri: " + rest + " botol\n", colorInfo, true, 1.15f);
+        } else if (!Transaction.OWNERSHIP_BELI.equals(ownership)) {
+            appendStyled(msg, "Botol Galon Keluar (Pinjam): " + rest + " botol galon\n", colorKeluar, true, 1.15f);
+        }
     }
 
     /** Field: metode pembayaran yang dipilih sebelum simpan transaksi JUAL. */
@@ -3818,48 +3874,6 @@ public class TransactionActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle("Metode Pembayaran")
                 .setItems(labels, (d, which) -> cb.onPick(values[which]))
-                .setNegativeButton("Batal", null)
-                .show();
-    }
-
-    /**
-     * Save transaksi "Jual Botol Galon Saja" — pelanggan beli botol kosong
-     * tanpa air. Disimpan sebagai JUAL dengan items kosong, ownership=BELI,
-     * harga_botol = harga jual, total_harga = qty * harga_botol.
-     */
-    private void saveJualBotol() {
-        int qty = parseIntOr(etJumlahBotolJual, 0);
-        double harga = parseDoubleOr(etHargaBotolJual, 0);
-        if (qty <= 0) {
-            etJumlahBotolJual.setError("Jumlah harus > 0");
-            return;
-        }
-        if (harga <= 0) {
-            etHargaBotolJual.setError("Harga harus > 0");
-            return;
-        }
-        double total = qty * harga;
-
-        NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
-        SpannableStringBuilder msg = new SpannableStringBuilder();
-        appendStyled(msg, "Jual Botol Galon Kosong\n",
-                Color.parseColor("#1565C0"), true, 1.15f);
-        msg.append("Pelanggan: ").append(selectedCustomerName).append("\n");
-        msg.append("Jumlah botol: ").append(String.valueOf(qty)).append("\n");
-        msg.append("Harga / botol: Rp ").append(nf.format(harga)).append("\n\n");
-        appendStyled(msg, "Total: Rp " + nf.format(total),
-                Color.parseColor("#1565C0"), true, 1.1f);
-
-        final int fQty = qty;
-        final double fHarga = harga;
-        final double fTotal = total;
-        new AlertDialog.Builder(this)
-                .setTitle("Konfirmasi Jual Botol")
-                .setMessage(msg)
-                .setPositiveButton("Lanjut", (d, w) -> showPaymentPicker(method -> {
-                    pendingPayment = method;
-                    doSaveJualBotol(fQty, fHarga, fTotal);
-                }))
                 .setNegativeButton("Batal", null)
                 .show();
     }
@@ -4058,71 +4072,6 @@ public class TransactionActivity extends AppCompatActivity {
                 // kontak cuma pelengkap; jangan pernah menjatuhkan alur transaksi
             }
         }).start();
-    }
-
-    private void doSaveJualBotol(int qty, double hargaBotol, double total) {
-        Transaction trx = new Transaction();
-        trx.setCustomerId(selectedCustomerId);
-        trx.setType(Transaction.TYPE_JUAL);
-        trx.setJumlahGalon(qty);
-        trx.setOngkir(0);
-        trx.setOngkirType(Transaction.ONGKIR_NONE);
-        trx.setTotalHarga(total);
-        trx.setGalonOwnership(Transaction.OWNERSHIP_BELI);
-        trx.setHargaBotolGalon(hargaBotol);
-        trx.setHargaPerGalon(0);
-        trx.setPaymentMethod(pendingPayment);
-        if (selectedTrxDate != null) trx.setTanggal(selectedTrxDate);
-        // Jual botol juga masuk Antrian Delivery (TYPE_JUAL) → bawa lokasi tujuan terpilih.
-        if (selectedDestLat != 0 || selectedDestLng != 0) {
-            trx.setDeliveryDestName(selectedDestName);
-            trx.setDeliveryDestLat(selectedDestLat);
-            trx.setDeliveryDestLng(selectedDestLng);
-        }
-        // items intentionally kosong — penanda transaksi botol-only
-        String catatan = etCatatan.getText() != null ? etCatatan.getText().toString().trim() : "";
-        String marker = "[JUAL BOTOL KOSONG]";
-        catatan = catatan.isEmpty() ? marker : (marker + " " + catatan);
-        // Catatan Order pelanggan — lihat penjelasan di doSave().
-        if (selectedCustomerId > 0) {
-            Customer noteCust = customerDao.getById(selectedCustomerId);
-            String orderNote = noteCust != null && noteCust.getOrderNote() != null
-                    ? noteCust.getOrderNote().trim() : "";
-            if (!orderNote.isEmpty()) catatan += "\n[CATATAN ORDER] " + orderNote;
-        }
-        trx.setCatatan(catatan);
-        long newBotolTrxId = transactionDao.insert(trx);
-        ensureCustomerSavedInContacts();
-        // JUAL masuk Antrian Delivery → dorong segera ke dashboard (jangan tunggu poll).
-        com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
-
-        // Buka struk
-        Intent r = new Intent(this, ReceiptActivity.class);
-        r.putExtra(ReceiptActivity.EXTRA_CUSTOMER_NAME, selectedCustomerName);
-        r.putExtra(ReceiptActivity.EXTRA_CUSTOMER_PHONE, selectedCustomerPhone);
-        r.putExtra(ReceiptActivity.EXTRA_CUSTOMER_ID, selectedCustomerId);
-        com.crowja.damiupos.model.Transaction savedBotolTrx = transactionDao.getById(newBotolTrxId);
-        if (savedBotolTrx != null && savedBotolTrx.getDeliveryToken() != null) {
-            r.putExtra(ReceiptActivity.EXTRA_DELIVERY_TOKEN, savedBotolTrx.getDeliveryToken());
-        }
-        if (savedBotolTrx != null && savedBotolTrx.getReceiptNo() != null) {
-            r.putExtra(ReceiptActivity.EXTRA_RECEIPT_NO, savedBotolTrx.getReceiptNo());
-        }
-        if (forwardedInboxSenderName != null) {
-            r.putExtra(ReceiptActivity.EXTRA_INBOX_SENDER_NAME, forwardedInboxSenderName);
-        }
-        r.putExtra(ReceiptActivity.EXTRA_PRODUCT_NAME, "Botol Galon Kosong");
-        r.putExtra(ReceiptActivity.EXTRA_JUMLAH, qty);
-        r.putExtra(ReceiptActivity.EXTRA_HARGA_PER_GALON, hargaBotol);
-        r.putExtra(ReceiptActivity.EXTRA_ONGKIR, 0.0);
-        r.putExtra(ReceiptActivity.EXTRA_ONGKIR_TYPE, Transaction.ONGKIR_NONE);
-        r.putExtra(ReceiptActivity.EXTRA_TOTAL_HARGA, total);
-        r.putExtra(ReceiptActivity.EXTRA_CATATAN, catatan);
-        if (pendingPayment != null) r.putExtra(ReceiptActivity.EXTRA_PAYMENT_METHOD, pendingPayment);
-        // JUAL masuk Antrian Delivery → struk dikirim ke pelanggan saat order Selesai.
-        r.putExtra(ReceiptActivity.EXTRA_DEFER_CUSTOMER_SEND, true);
-        startActivity(r);
-        finish();
     }
 
     private double parseDoubleOr(EditText et, double def) {
@@ -4391,7 +4340,8 @@ public class TransactionActivity extends AppCompatActivity {
             // Struk yang dibuka ulang dari Riwayat sudah benar karena hydrateFromTransaction
             // mengisi kedua extra ini; jalur langsung setelah simpan yang tertinggal.
             r.putExtra(ReceiptActivity.EXTRA_OWNERSHIP, ownership);
-            r.putExtra(ReceiptActivity.EXTRA_HARGA_BOTOL, hargaBotol);
+            // Botol dibeli = baris 🍶 di EXTRA_ITEMS_JSON (sudah di total) → tak ada lagi suku harga_botol × galon.
+            r.putExtra(ReceiptActivity.EXTRA_HARGA_BOTOL, 0.0);
             r.putExtra(ReceiptActivity.EXTRA_TOTAL_HARGA, totalHarga);
             String catatanStr = etCatatan.getText() != null ? etCatatan.getText().toString().trim() : "";
             r.putExtra(ReceiptActivity.EXTRA_CATATAN, catatanStr);
@@ -4410,8 +4360,8 @@ public class TransactionActivity extends AppCompatActivity {
             if (settingsDao.isPointsEnabled()) {
                 double ppa = settingsDao.getPointsPerAmount();
                 int reward = settingsDao.getPointsRewardThreshold();
-                // Exclude biaya beli botol galon dari dasar perhitungan poin
-                double thisTrxBasis = totalHarga - (hargaBotol * totalJumlah);
+                // Exclude biaya beli botol galon (baris 🍶) dari dasar perhitungan poin
+                double thisTrxBasis = totalHarga - TransactionItem.bottleValue(items);
                 if (thisTrxBasis < 0) thisTrxBasis = 0;
                 int pointsThisTrx = (int) Math.floor(thisTrxBasis / ppa);
                 // Lifetime dihitung dari penjualan saja, mengurangi porsi harga botol.
@@ -4543,6 +4493,8 @@ public class TransactionActivity extends AppCompatActivity {
                     com.crowja.damiupos.db.ProductBonusDao pbDao = new com.crowja.damiupos.db.ProductBonusDao(DatabaseHelper.getInstance(this));
                     java.util.Map<String, Integer> paidThisTrx = new java.util.LinkedHashMap<>();
                     for (TransactionItem it : s.items) {
+                        // Botol galon bukan air → tak ikut "Beli N Gratis 1".
+                        if (it.isBottle()) continue;
                         if (it.hargaPerGalon > 0 && it.productName != null && !it.productName.isEmpty()) {
                             paidThisTrx.merge(it.productName, it.jumlah, Integer::sum);
                         }
@@ -4572,12 +4524,26 @@ public class TransactionActivity extends AppCompatActivity {
                 }
             }
             trx.setItems(itemsToSave);
+            // 🍶 Kolom botol diselaraskan dengan baris BOTOL — cermin BottleLine::deriveOnSave server:
+            // jumlah_galon = galon AIR (botol saja: qty botolnya), botol_qty = Σ botol, harga_botol = harga
+            // satuannya, kepemilikan diturunkan. Tanpa baris botol: harga_botol 0 (tak ada lagi BELI × galon).
+            int bottles = TransactionItem.bottleQty(itemsToSave);
+            if (bottles > 0) {
+                trx.setBotolQty(bottles);
+                trx.setHargaBotolGalon(TransactionItem.bottleUnitPrice(itemsToSave));
+                trx.setGalonOwnership(umumSafeOwnership(TransactionItem.deriveOwnership(s.ownership, totalJumlah, bottles)));
+                if (totalJumlah <= 0) totalJumlah = bottles;
+            } else {
+                trx.setBotolQty(null);
+                trx.setHargaBotolGalon(0);
+            }
             trx.setJumlahGalon(totalJumlah);
-            // Backward-compat: put first item's product_id and price as primary
-            if (!s.items.isEmpty()) {
-                TransactionItem first = s.items.get(0);
+            // Backward-compat: put first WATER item's product_id and price as primary
+            for (TransactionItem first : s.items) {
+                if (first.isBottle()) continue;
                 trx.setProductId(first.productId);
                 trx.setHargaPerGalon(first.hargaPerGalon);
+                break;
             }
         } else if (s.totalHarga > 0) {
             // Ganti rugi KEMBALI: compute & store per-galon price based on rusak count
@@ -4769,7 +4735,7 @@ public class TransactionActivity extends AppCompatActivity {
      * menjelaskan alasan server (checkout_multi_blocker), supaya fiturnya tak "hilang" diam-diam.
      */
     private boolean splitEligible() {
-        return isJualSelected() && !isJualBotolSelected() && !promosiMode && !payoutMode
+        return isJualSelected() && !promosiMode && !payoutMode
                 && !splitBlockedForRole && selectedCustomerId > 0 && !isUmumCustomer()
                 && CheckoutPart.splittableIndexes(selectedLocations).size() >= CheckoutConstants.MIN_LEGS;
     }
@@ -4848,11 +4814,17 @@ public class TransactionActivity extends AppCompatActivity {
         refreshSplitEntry();
     }
 
-    /** Jenis air dalam urutan form (= urutan baris item penjualan). */
+    /** Jenis air dalam urutan form (= urutan baris item penjualan), ditutup baris semu 🍶 Botol Galon. */
     private List<Product> formProducts() {
         List<Product> out = new ArrayList<>();
         for (ProductEntry pe : productEntries) out.add(pe.product);
+        if (!promosiMode) out.add(CheckoutPart.bottleProduct(bottleFormPrice()));
         return out;
+    }
+
+    /** Harga botol di baris 🍶 form (default Parameter Bisnis harga_botol_galon). */
+    private double bottleFormPrice() {
+        return etBottlePrice != null ? parseDoubleOr(etBottlePrice, 0) : settingsDao.getHargaBotolGalon();
     }
 
     /**
@@ -4875,6 +4847,10 @@ public class TransactionActivity extends AppCompatActivity {
                 part.setPrice(pe.product.getId(), unitPrice(pe.product, overrides, globalRate));
                 part.setQty(pe.product.getId(), idx == carryTo ? Math.max(0, parseIntOr(pe.etQty, 0)) : 0);
             }
+            // 🍶 Botol dibeli: harga dari baris form, jumlahnya ikut lokasi yang membawa isian form.
+            part.setPrice(CheckoutPart.BOTTLE_PID, bottleFormPrice());
+            part.setQty(CheckoutPart.BOTTLE_PID, idx == carryTo && etBottleQty != null
+                    ? Math.max(0, parseIntOr(etBottleQty, 0)) : 0);
             part.assignedDeviceUuid = defaultDeviceFor(loc);
             out.add(part);
         }
@@ -4974,8 +4950,6 @@ public class TransactionActivity extends AppCompatActivity {
         cfg.otherDeviceConfirmed = splitOtherDeviceConfirmed;
         cfg.showKembali = isPinjamSelected() && !isUmumCustomer();
         cfg.held = selectedHeld;
-        cfg.beli = isBeliSelected();
-        cfg.hargaBotol = parseDoubleOr(etHargaBotol, 0);
         cfg.defaultOngkir = settingsDao.getDefaultOngkir();
         cfg.modeOn = multiLocMode;
         CheckoutSplitSheet.show(this, base, cfg, new CheckoutSplitSheet.Listener() {
@@ -4994,9 +4968,7 @@ public class TransactionActivity extends AppCompatActivity {
 
     /** Total gabungan = Σ total tiap lokasi aktif (dasar potongan saldo komisi & cashback). */
     private void updateCheckoutTotal() {
-        boolean beli = isBeliSelected();
-        double hb = beli ? parseDoubleOr(etHargaBotol, 0) : 0;
-        double total = CheckoutPart.grandTotal(checkoutParts, beli, hb);
+        double total = CheckoutPart.grandTotal(checkoutParts);
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
         tvTotalHarga.setText("Rp " + nf.format(total));
         lastJualTotal = total;
@@ -5009,8 +4981,6 @@ public class TransactionActivity extends AppCompatActivity {
         if (llCheckoutParts == null) return;
         llCheckoutParts.removeAllViews();
         if (!multiLocMode) return;
-        boolean beli = isBeliSelected();
-        double hb = beli ? parseDoubleOr(etHargaBotol, 0) : 0;
         boolean pinjam = isPinjamSelected();
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
         int colorMain = androidx.core.content.ContextCompat.getColor(this, R.color.text_primary);
@@ -5019,8 +4989,9 @@ public class TransactionActivity extends AppCompatActivity {
         int pad = (int) (4 * getResources().getDisplayMetrics().density);
         for (CheckoutPart p : CheckoutPart.active(checkoutParts)) {
             SpannableStringBuilder sb = new SpannableStringBuilder();
-            appendStyled(sb, "📍 " + p.name() + " — " + p.galon() + " galon · Rp "
-                    + nf.format(Math.round(p.total(beli, hb))), colorMain, true, 1f);
+            appendStyled(sb, "📍 " + p.name() + " — " + p.galon() + " galon"
+                    + (p.bottles() > 0 ? " + " + p.bottles() + " botol" : "") + " · Rp "
+                    + nf.format(Math.round(p.total())), colorMain, true, 1f);
             StringBuilder detail = new StringBuilder();
             for (TransactionItem it : p.toItems(products)) {
                 if (detail.length() > 0) detail.append(", ");
@@ -5124,15 +5095,15 @@ public class TransactionActivity extends AppCompatActivity {
             }
         }
         regionConfirmed = false;
-        final boolean beli = isBeliSelected();
-        final double hargaBotol = beli ? parseDoubleOr(etHargaBotol, 0) : 0;
-        if (beli && hargaBotol <= 0) {
-            etHargaBotol.setError("Harga botol harus > 0");
-            return;
-        }
         // Tiap lokasi = order sendiri → wajib berbayar (aturan yang sama dengan order tunggal/server).
         for (CheckoutPart p : legs) {
-            if (p.total(beli, hargaBotol) <= 0) {
+            if (p.bottles() > 0 && p.price(CheckoutPart.BOTTLE_PID) <= 0) {
+                Toast.makeText(this, "📍 " + p.name() + ": harga botol galon harus > 0",
+                        Toast.LENGTH_LONG).show();
+                openSplitSheet();
+                return;
+            }
+            if (p.total() <= 0) {
                 Toast.makeText(this, "📍 " + p.name() + " totalnya Rp 0 — tiap lokasi harus berbayar.",
                         Toast.LENGTH_LONG).show();
                 openSplitSheet();
@@ -5140,9 +5111,10 @@ public class TransactionActivity extends AppCompatActivity {
             }
         }
         final boolean pinjam = isPinjamSelected();
-        int totalGalon = 0, totalKembali = 0;
+        int totalGalon = 0, totalKembali = 0, totalBotol = 0;
         for (CheckoutPart p : legs) {
             totalGalon += p.galon();
+            totalBotol += p.bottles();
             if (pinjam) totalKembali += Math.max(0, p.kembali);
         }
         // Galon kembali (Σ semua lokasi) melebihi galon DIPINJAM → peringatan tegas 2×, lalu boleh lanjut.
@@ -5161,22 +5133,17 @@ public class TransactionActivity extends AppCompatActivity {
         int colorKembali = Color.parseColor("#2E7D32");
         int colorInfo = Color.parseColor("#1565C0");
         int colorSub = Color.parseColor("#616161");
-        if (beli) {
-            appendStyled(msg, "Botol Galon Dibeli: " + totalGalon + " botol\n", colorInfo, true, 1.15f);
-        } else if (isBawaSendiriSelected()) {
-            appendStyled(msg, "Botol Galon Bawa Sendiri: " + totalGalon + " botol\n", colorInfo, true, 1.15f);
-        } else {
-            appendStyled(msg, "Botol Galon Keluar (Pinjam): " + totalGalon + " botol galon\n", colorKeluar, true, 1.15f);
-        }
+        appendOwnershipLines(msg, umumSafeOwnership(TransactionItem.deriveOwnership(getSelectedOwnership(), totalGalon, totalBotol)),
+                totalGalon, totalBotol);
         appendStyled(msg, "Botol Galon Kembali: " + totalKembali + " botol galon\n\n", colorKembali, true, 1.15f);
         msg.append("Pelanggan: ").append(selectedCustomerName).append("\n");
         msg.append("Dibagi ke ").append(String.valueOf(legs.size())).append(" lokasi:\n");
         List<Product> products = formProducts();
         double total = 0;
         for (CheckoutPart p : legs) {
-            total += p.total(beli, hargaBotol);
+            total += p.total();
             appendStyled(msg, "📍 " + p.name(), colorInfo, true, 1f);
-            msg.append(": ").append(p.summary(products, beli, hargaBotol)).append("\n");
+            msg.append(": ").append(p.summary(products)).append("\n");
             StringBuilder extra = new StringBuilder();
             if (pinjam && p.kembali > 0) extra.append("↩ kembali ").append(p.kembali).append(" galon");
             if (assignDeviceEligible) {
@@ -5224,7 +5191,7 @@ public class TransactionActivity extends AppCompatActivity {
                             pendingPayment = method;
                             // Hutang LAMA ditawarkan sekali (sebelum leg mana pun lahir → hutang segar
                             // leg saudara tak ikut terhitung); pelunasannya ditautkan ke leg utama.
-                            askSettleDebt(method, () -> doSaveCheckout(snapshot, ownership, hargaBotol, pinjam));
+                            askSettleDebt(method, () -> doSaveCheckout(snapshot, ownership, pinjam));
                         }))
                 .setNegativeButton("Batal", null)
                 .show();
@@ -5238,12 +5205,11 @@ public class TransactionActivity extends AppCompatActivity {
      * gift produk, pelunasan hutang lama, SATU pencairan saldo komisi gabungan, inbox; lalu Selesaikan
      * (hanya leg perangkat ini), sinkron, dan struk GABUNGAN (ReceiptActivity EXTRA_CHECKOUT_UUID).
      */
-    private void doSaveCheckout(List<CheckoutPart> legs, String ownership, double hargaBotol, boolean pinjam) {
+    private void doSaveCheckout(List<CheckoutPart> legs, String ownership, boolean pinjam) {
         if (ownership != null && !isUmumCustomer()) {
             settingsDao.setLastGalonOwnership(ownership);
         }
         final int n = legs.size();
-        final boolean beli = Transaction.OWNERSHIP_BELI.equals(ownership);
         final boolean tertunda = tertundaRequested && tertundaResumeAtDb != null;
         final String base = CheckoutPart.baseTanggal(selectedTrxDate, trxDbFmt.format(new Date()),
                 tertunda, tertundaResumeAtDb);
@@ -5266,7 +5232,7 @@ public class TransactionActivity extends AppCompatActivity {
         completeAfterSave = false;
 
         final double[] totals = new double[n];
-        for (int k = 0; k < n; k++) totals[k] = legs.get(k).total(beli, hargaBotol);
+        for (int k = 0; k < n; k++) totals[k] = legs.get(k).total();
         // Gift produk ikut leg UTAMA (persistRow) → ongkir galon gift-nya juga di leg itu.
         if (n > 0) totals[0] += confirmedGiftOngkir(legs.get(0).ongkirType, legs.get(0).ongkirRate);
         // Saldo komisi lalu saldo cashback dibagi RAKUS per leg (tak pernah melebihi total leg-nya).
@@ -5299,8 +5265,7 @@ public class TransactionActivity extends AppCompatActivity {
                 s.ongkirType = p.ongkirType != null ? p.ongkirType : Transaction.ONGKIR_NONE;
                 s.ongkir = p.storedOngkir();
                 s.totalHarga = totals[k];
-                s.ownership = ownership;
-                s.hargaBotol = beli ? hargaBotol : 0;
+                s.ownership = ownership;   // diturunkan per leg dari baris 🍶-nya (persistRow)
                 s.kembali = pinjam ? Math.max(0, p.kembali) : 0;
                 s.tanggal = tanggal[k];
                 s.destName = p.name();
@@ -5418,7 +5383,7 @@ public class TransactionActivity extends AppCompatActivity {
             r.putExtra(ReceiptActivity.EXTRA_INBOX_SENDER_NAME, forwardedInboxSenderName);
         }
         r.putExtra(ReceiptActivity.EXTRA_OWNERSHIP, ownership);
-        r.putExtra(ReceiptActivity.EXTRA_HARGA_BOTOL, beli ? hargaBotol : 0);
+        r.putExtra(ReceiptActivity.EXTRA_HARGA_BOTOL, 0.0);   // botol = baris 🍶 tiap leg, sudah di totalnya
         r.putExtra(ReceiptActivity.EXTRA_CATATAN, checkoutNote);
         if (pendingPayment != null) r.putExtra(ReceiptActivity.EXTRA_PAYMENT_METHOD, pendingPayment);
         if (saldoSum > 0) {
@@ -5432,7 +5397,7 @@ public class TransactionActivity extends AppCompatActivity {
             int reward = settingsDao.getPointsRewardThreshold();
             double basis = 0;
             for (int k = 0; k < n; k++) {
-                double b = totals[k] - ((beli ? hargaBotol : 0) * rows[k].totalJumlah);
+                double b = totals[k] - TransactionItem.bottleValue(legs.get(k).toItems(products));
                 basis += Math.max(0, b);
             }
             int pointsThisTrx = (int) Math.floor(basis / ppa);

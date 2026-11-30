@@ -53,6 +53,23 @@ public class CheckoutStrukTextTest {
                         false, 0, true, NF));
     }
 
+    @Test public void rincianItemsBottleLinePrintsAsLineWithoutOngkirOrBotolTerm() {
+        List<TransactionItem> items = Arrays.asList(new TransactionItem(1, "Galon", 2, 6000),
+                TransactionItem.bottle(1, 45000));
+        // Ongkir per galon hanya atas 2 galon air; BELI + harga_botol tak lagi menambah suku botol.
+        assertEquals("\nGalon 2 x Rp6.000 = Rp12.000\nBotol Galon 1 x Rp45.000 = Rp45.000"
+                        + "\nOngkir Per Galon Rp2.000 x 2 = Rp4.000",
+                CheckoutStrukText.rincianItems(items, null, 0, 0, 2000, "per_galon", 61000,
+                        true, 45000, true, NF));
+    }
+
+    @Test public void rincianItemsLegacyBeliStillFoldsBottle() {
+        List<TransactionItem> items = Arrays.asList(new TransactionItem(1, "Galon", 2, 6000));
+        // Baris lama: 2 × Rp35.000 botol ada di total di luar items → bukan ongkir.
+        assertEquals("\nGalon 2 x Rp6.000 = Rp12.000",
+                CheckoutStrukText.rincianItems(items, null, 0, 0, 0, "none", 82000, true, 35000, false, NF));
+    }
+
     @Test public void rincianItemsWebFoldedOngkirAndFreeDelivery() {
         List<TransactionItem> items = Arrays.asList(new TransactionItem(1, "Galon", 1, 6000));
         // Order web: ongkir dilebur ke total tanpa kolom → sisa total jadi "Ongkir = …".

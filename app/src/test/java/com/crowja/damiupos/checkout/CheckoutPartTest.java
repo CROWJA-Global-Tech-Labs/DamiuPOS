@@ -21,7 +21,7 @@ import java.util.List;
 
 /**
  * Aturan murni satu bagian checkout multi-lokasi di HP: tiap bagian dihargai persis seperti order
- * tunggal ke lokasinya (ongkir Per Botol / Borongan / Tanpa, max(1, galon), botol BELI per leg),
+ * tunggal ke lokasinya (ongkir Per Botol / Borongan / Tanpa, max(1, galon), baris 🍶 botol per leg),
  * default ongkir dari tarif lokasi saja, gerbang wajib ongkir, pembagian rakus saldo/cashback & galon
  * kembali, tanggal dasar (tanggal mundur dinaikkan ke sekarang), dan catatan per lokasi.
  */
@@ -61,7 +61,7 @@ public class CheckoutPartTest {
         assertEquals(3, p.galon());
         assertEquals(16000, p.itemsSubtotal(), EPS);
         assertEquals(6000, p.ongkirTotal(), EPS);
-        assertEquals(22000, p.total(false, 0), EPS);
+        assertEquals(22000, p.total(), EPS);
         assertEquals(2000, p.storedOngkir(), EPS);   // kolom ongkir = TARIF, bukan total
     }
 
@@ -74,20 +74,54 @@ public class CheckoutPartTest {
     @Test public void boronganIsFlatAndNoneIsZero() {
         CheckoutPart b = part(Transaction.ONGKIR_BORONGAN, 7000, 3, 6000);
         assertEquals(7000, b.ongkirTotal(), EPS);
-        assertEquals(25000, b.total(false, 0), EPS);
+        assertEquals(25000, b.total(), EPS);
         assertEquals(7000, b.storedOngkir(), EPS);
 
         CheckoutPart n = part(Transaction.ONGKIR_NONE, 9999, 3, 6000);
         assertEquals(0, n.ongkirTotal(), EPS);
         assertEquals(0, n.storedOngkir(), EPS);     // nominal sisa tak bocor ke kolom ongkir
-        assertEquals(18000, n.total(false, 0), EPS);
+        assertEquals(18000, n.total(), EPS);
     }
 
-    @Test public void beliBottleIsChargedPerLegGalon() {
-        CheckoutPart p = part(Transaction.ONGKIR_NONE, 0, 2, 6000);
-        assertEquals(0, p.botolTotal(false, 35000), EPS);
-        assertEquals(70000, p.botolTotal(true, 35000), EPS);
-        assertEquals(82000, p.total(true, 35000), EPS);
+    @Test public void bottleLineIsPricedButNotWater() {
+        CheckoutPart p = part(Transaction.ONGKIR_PER_GALON, 2000, 2, 6000);
+        p.setQty(CheckoutPart.BOTTLE_PID, 1);
+        p.setPrice(CheckoutPart.BOTTLE_PID, 45000);
+        assertEquals(2, p.galon());                  // botol bukan galon air
+        assertEquals(1, p.bottles());
+        assertEquals(4000, p.ongkirTotal(), EPS);    // ongkir per galon hanya atas air
+        assertEquals(12000 + 45000 + 4000, p.total(), EPS);
+        List<TransactionItem> items = p.toItems(Arrays.asList(product(1, "Galon", 6000),
+                CheckoutPart.bottleProduct(45000)));
+        assertEquals(2, items.size());
+        assertTrue(items.get(1).isBottle());
+        assertEquals(TransactionItem.KIND_BOTOL, items.get(1).kind);
+        assertEquals(TransactionItem.NAME_BOTOL, items.get(1).productName);
+    }
+
+    @Test public void bottleOnlyPartIsActive() {
+        CheckoutPart p = part(Transaction.ONGKIR_NONE, 0);
+        assertFalse(p.isActive());
+        p.setQty(CheckoutPart.BOTTLE_PID, 2);
+        p.setPrice(CheckoutPart.BOTTLE_PID, 45000);
+        assertTrue(p.isActive());
+        assertEquals(0, p.galon());
+        assertEquals(90000, p.total(), EPS);
+    }
+
+    @Test public void bottleOnlyPerGalonLegHasNoOngkir() {
+        CheckoutPart p = part(Transaction.ONGKIR_PER_GALON, 2000);
+        p.setQty(CheckoutPart.BOTTLE_PID, 1);
+        p.setPrice(CheckoutPart.BOTTLE_PID, 45000);
+        assertEquals(0, p.ongkirTotal(), EPS);      // bukan tarif × max(1, 0)
+        assertEquals(0, p.storedOngkir(), EPS);     // tarif tak disimpan → edit web tak menagih per botol
+        assertEquals(45000, p.total(), EPS);
+        assertFalse(p.ongkirUnexpected());
+        CheckoutPart b = part(Transaction.ONGKIR_BORONGAN, 7000);
+        b.setQty(CheckoutPart.BOTTLE_PID, 1);
+        b.setPrice(CheckoutPart.BOTTLE_PID, 45000);
+        assertEquals(7000, b.ongkirTotal(), EPS);   // borongan tetap berlaku
+        assertEquals(7000, b.storedOngkir(), EPS);
     }
 
     @Test public void negativeInputsAreClamped() {
@@ -97,7 +131,7 @@ public class CheckoutPartTest {
         assertEquals(1, p.galon());
         assertEquals(0, p.ongkirTotal(), EPS);
         assertEquals(0, p.price(9), EPS);
-        assertEquals(6000, p.total(true, -1), EPS);
+        assertEquals(6000, p.total(), EPS);
     }
 
     // ------------------------------------------------------------------ default lokasi
@@ -202,9 +236,11 @@ public class CheckoutPartTest {
         Product a = product(1, "Galon", 6000);
         CheckoutPart p = part(Transaction.ONGKIR_PER_GALON, 2000, 1, 6000);
         assertEquals("1× Galon Rp 6.000 + ongkir Rp 2.000 = Rp 8.000",
-                p.summary(Collections.singletonList(a), false, 0));
-        assertEquals("1× Galon Rp 6.000 + ongkir Rp 2.000 + botol Rp 35.000 = Rp 43.000",
-                p.summary(Collections.singletonList(a), true, 35000));
+                p.summary(Collections.singletonList(a)));
+        p.setQty(CheckoutPart.BOTTLE_PID, 1);
+        p.setPrice(CheckoutPart.BOTTLE_PID, 35000);
+        assertEquals("1× Galon Rp 6.000, 1× Botol Galon Rp 35.000 + ongkir Rp 2.000 = Rp 43.000",
+                p.summary(Arrays.asList(a, CheckoutPart.bottleProduct(35000))));
     }
 
     // ------------------------------------------------------------------ gabungan
@@ -215,8 +251,7 @@ public class CheckoutPartTest {
         CheckoutPart kosong = part(Transaction.ONGKIR_PER_GALON, 2000);                  // 0 galon → bukan leg
         List<CheckoutPart> parts = Arrays.asList(rumah, kosong, kedai);
         assertEquals(Arrays.asList(rumah, kedai), CheckoutPart.active(parts));
-        assertEquals(28000, CheckoutPart.grandTotal(parts, false, 0), EPS);
-        assertEquals(28000 + 3 * 35000, CheckoutPart.grandTotal(parts, true, 35000), EPS);
+        assertEquals(28000, CheckoutPart.grandTotal(parts), EPS);
     }
 
     @Test public void greedyAllocationNeverExceedsLegTotals() {
@@ -278,7 +313,7 @@ public class CheckoutPartTest {
         assertEquals(1, p.kembali);
         assertEquals("dev-b", c.assignedDeviceUuid);
         assertEquals("titip", c.note);
-        assertEquals(p.total(false, 0), part(Transaction.ONGKIR_PER_GALON, 2000, 1, 6000).total(false, 0), EPS);
+        assertEquals(p.total(), part(Transaction.ONGKIR_PER_GALON, 2000, 1, 6000).total(), EPS);
     }
 
     // Gerbang rollout checkout_multi_enabled kini vonis server dari /api/me — lihat

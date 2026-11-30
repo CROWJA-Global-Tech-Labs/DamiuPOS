@@ -15,7 +15,8 @@ import java.util.Map;
  *
  * <p>Rate resolusi per item: override (reseller_rates) → fallback rate global
  * ({@link SettingsDao#getResellerKomisi()}). Transaksi botol-kosong
- * ([JUAL BOTOL KOSONG]) tidak menghasilkan komisi (bukan air minum).
+ * ([JUAL BOTOL KOSONG]) dan baris 🍶 Botol Galon (items kind=BOTOL) tidak menghasilkan komisi
+ * (bukan air minum).
  *
  * <p>Hasil termasuk breakdown per transaksi — dipakai untuk "Riwayat Komisi"
  * di detail reseller.
@@ -105,6 +106,7 @@ public final class ResellerKomisiCalculator {
             if (items != null && !items.isEmpty()) {
                 StringBuilder detail = new StringBuilder();
                 for (TransactionItem it : items) {
+                    if (it.isBottle()) continue;   // 🍶 botol galon bukan air → tanpa komisi
                     double rate = rates.containsKey(it.productId)
                             ? rates.get(it.productId) : globalRate;
                     e.komisi += it.jumlah * rate;

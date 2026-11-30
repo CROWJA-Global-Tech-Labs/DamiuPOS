@@ -20,6 +20,8 @@ public class ParsedOrder {
 
     public static final String TYPE_JUAL = "JUAL";
     public static final String TYPE_KEMBALI = "KEMBALI";
+    /** Pesanan beli botol galon — kini dibuka sebagai Jual Air dengan baris 🍶 Botol Galon terisi
+     *  (tab "Jual Botol" sudah tiada; lihat TransactionActivity.prefillItemsFromInbox). */
     public static final String TYPE_JUAL_BOTOL = "JUAL_BOTOL";
 
     public boolean isOrder;
