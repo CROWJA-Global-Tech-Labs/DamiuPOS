@@ -211,17 +211,26 @@ public final class CheckoutPart {
         return sum;
     }
 
-    /** Ongkir bagian ini: Per Botol = tarif × max(1, galon), Borongan = nominal, Tanpa = 0. */
+    /** Leg berisi botol saja (tanpa galon air) dgn ongkir Per Galon — ongkirnya Rp 0, sama dgn order tunggal & web. */
+    private boolean bottleOnlyPerGalon() {
+        return Transaction.ONGKIR_PER_GALON.equals(ongkirType) && galon() <= 0 && bottles() > 0;
+    }
+
+    /** Ongkir bagian ini: Per Botol = tarif × max(1, galon) (botol saja = 0), Borongan = nominal, Tanpa = 0. */
     public double ongkirTotal() {
         double rate = Math.max(0, ongkirRate);
-        if (Transaction.ONGKIR_PER_GALON.equals(ongkirType)) return rate * Math.max(1, galon());
+        if (Transaction.ONGKIR_PER_GALON.equals(ongkirType)) return bottleOnlyPerGalon() ? 0 : rate * Math.max(1, galon());
         if (Transaction.ONGKIR_BORONGAN.equals(ongkirType)) return rate;
         return 0;
     }
 
-    /** Nilai kolom transactions.ongkir untuk leg ini (tarif Per Botol / nominal Borongan / 0). */
+    /**
+     * Nilai kolom transactions.ongkir untuk leg ini (tarif Per Botol / nominal Borongan / 0).
+     * Botol saja Per Galon disimpan 0 — kalau tarifnya tersimpan, edit web menagih tarif × jumlah_galon (= botol).
+     */
     public double storedOngkir() {
-        return Transaction.ONGKIR_NONE.equals(ongkirType) ? 0 : Math.max(0, ongkirRate);
+        if (Transaction.ONGKIR_NONE.equals(ongkirType) || bottleOnlyPerGalon()) return 0;
+        return Math.max(0, ongkirRate);
     }
 
     /** Total leg = item (termasuk baris botol) + ongkir — rumus yang sama dengan order tunggal (dan composeOrder server). */

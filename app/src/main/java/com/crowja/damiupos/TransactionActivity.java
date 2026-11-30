@@ -3545,6 +3545,11 @@ public class TransactionActivity extends AppCompatActivity {
                     try { ongkir = Double.parseDouble(s); } catch (NumberFormatException ignored) {}
                 }
             }
+            // Botol saja + Per Galon: ongkir Rp 0 dan tarifnya tak disimpan (edit web menghitung tarif × jumlah_galon).
+            if (Transaction.ONGKIR_PER_GALON.equals(ongkirType) && totalJumlah <= 0
+                    && TransactionItem.bottleQty(items) > 0) {
+                ongkir = 0;
+            }
             if (Transaction.ONGKIR_BORONGAN.equals(ongkirType)) {
                 totalHarga = subtotal + ongkir;
             } else if (Transaction.ONGKIR_NONE.equals(ongkirType)) {

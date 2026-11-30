@@ -109,6 +109,21 @@ public class CheckoutPartTest {
         assertEquals(90000, p.total(), EPS);
     }
 
+    @Test public void bottleOnlyPerGalonLegHasNoOngkir() {
+        CheckoutPart p = part(Transaction.ONGKIR_PER_GALON, 2000);
+        p.setQty(CheckoutPart.BOTTLE_PID, 1);
+        p.setPrice(CheckoutPart.BOTTLE_PID, 45000);
+        assertEquals(0, p.ongkirTotal(), EPS);      // bukan tarif × max(1, 0)
+        assertEquals(0, p.storedOngkir(), EPS);     // tarif tak disimpan → edit web tak menagih per botol
+        assertEquals(45000, p.total(), EPS);
+        assertFalse(p.ongkirUnexpected());
+        CheckoutPart b = part(Transaction.ONGKIR_BORONGAN, 7000);
+        b.setQty(CheckoutPart.BOTTLE_PID, 1);
+        b.setPrice(CheckoutPart.BOTTLE_PID, 45000);
+        assertEquals(7000, b.ongkirTotal(), EPS);   // borongan tetap berlaku
+        assertEquals(7000, b.storedOngkir(), EPS);
+    }
+
     @Test public void negativeInputsAreClamped() {
         CheckoutPart p = part(Transaction.ONGKIR_PER_GALON, -500, 1, 6000);
         p.setQty(9, -3);
