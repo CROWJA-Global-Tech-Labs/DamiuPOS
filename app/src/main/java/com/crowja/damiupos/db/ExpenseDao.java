@@ -44,6 +44,9 @@ public class ExpenseDao {
         v.put(DatabaseHelper.COL_EXPENSE_CATEGORY, e.getCategory());
         v.put(DatabaseHelper.COL_EXPENSE_LITERS, e.getLiters());
         v.put(DatabaseHelper.COL_EXPENSE_PCS, e.getPcs());
+        // Armada hanya untuk Kendaraan; kategori lain dikosongkan (server juga membuangnya).
+        if (e.isKendaraan() && e.getArmadaId() > 0) v.put(DatabaseHelper.COL_EXPENSE_ARMADA_ID, e.getArmadaId());
+        else v.putNull(DatabaseHelper.COL_EXPENSE_ARMADA_ID);
         return v;
     }
 
@@ -274,6 +277,8 @@ public class ExpenseDao {
         if (pcsIdx >= 0) e.setPcs(c.getInt(pcsIdx));
         int byIdx = c.getColumnIndex(DatabaseHelper.COL_EXPENSE_CREATED_BY);
         if (byIdx >= 0 && !c.isNull(byIdx)) e.setCreatedByName(c.getString(byIdx));
+        int armIdx = c.getColumnIndex(DatabaseHelper.COL_EXPENSE_ARMADA_ID);
+        if (armIdx >= 0 && !c.isNull(armIdx)) e.setArmadaId(c.getLong(armIdx));
         e.setCreatedAt(c.getString(c.getColumnIndexOrThrow(DatabaseHelper.COL_EXPENSE_CREATED_AT)));
         return e;
     }

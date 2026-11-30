@@ -154,6 +154,26 @@ public class SyncSettings {
     public boolean isArmadaNonDelivery() { return "1".equals(settings.get("sync_armada_non_delivery", "0")); }
     public void setArmadaNonDelivery(boolean v) { settings.set("sync_armada_non_delivery", v ? "1" : "0"); }
     public void setArmadaName(String v) { settings.set("sync_armada_name", v != null ? v : ""); }
+    /** Id server armada terpilih (dari /api/me & pemilih armada); 0 = belum/Non Delivery. */
+    public long getArmadaId() { try { return Long.parseLong(settings.get("sync_armada_id", "0")); } catch (NumberFormatException e) { return 0L; } }
+    public void setArmadaId(long v) { settings.set("sync_armada_id", String.valueOf(Math.max(0L, v))); }
+    /** Salinan terakhir daftar armada aktif cabang (JSON array {id,name,...} dari /api/armadas) — untuk
+     *  pemilih armada di form Pengeluaran Kendaraan saat offline dan menampilkan nama armada di daftar. */
+    public String getArmadaListJson() { return settings.get("sync_armada_list", ""); }
+    public void setArmadaListJson(String v) { settings.set("sync_armada_list", v != null ? v : ""); }
+    /** Nama armada untuk id server ini dari salinan daftar; "Armada #id" bila tak dikenal, "" bila id 0. */
+    public String armadaNameFor(long id) {
+        if (id <= 0) return "";
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(getArmadaListJson());
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.optJSONObject(i);
+                if (o != null && o.optLong("id") == id) return o.optString("name", "Armada #" + id);
+            }
+        } catch (Exception ignored) {
+        }
+        return "Armada #" + id;
+    }
     /** Nama operator pasangan pada armada "kirim bersama" (kosong = mengirim sendiri). */
     public String getArmadaPartner() { return settings.get("sync_armada_partner", ""); }
     public void setArmadaPartner(String v) { settings.set("sync_armada_partner", v != null ? v : ""); }

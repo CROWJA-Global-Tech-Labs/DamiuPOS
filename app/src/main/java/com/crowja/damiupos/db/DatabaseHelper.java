@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 112;
+    private static final int DATABASE_VERSION = 113;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -467,6 +467,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_EXPENSE_LITERS = "liters";
     /** Jumlah pcs (untuk kategori SEGEL / TUTUP; 0 untuk lainnya). */
     public static final String COL_EXPENSE_PCS = "pcs";
+    /** Armada (id server) yang dibiayai — wajib untuk kategori KENDARAAN; null untuk kategori lain. */
+    public static final String COL_EXPENSE_ARMADA_ID = "armada_id";
 
     // Table reseller_rates — override komisi per reseller per jenis air minum.
     // Kalau tidak ada row untuk (customer, product) → pakai rate global Settings.
@@ -791,6 +793,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_EXPENSE_LITERS + " REAL DEFAULT 0, " +
                     COL_EXPENSE_PCS + " INTEGER DEFAULT 0, " +
                     COL_EXPENSE_CREATED_BY + " TEXT, " +
+                    COL_EXPENSE_ARMADA_ID + " INTEGER, " +
                     COL_EXPENSE_CREATED_AT + " TEXT DEFAULT (datetime('now','localtime'))" +
                     ");";
 
@@ -1846,6 +1849,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 113) {
+            // 🚚 Pengeluaran Kendaraan wajib berarmada (lihat COL_EXPENSE_ARMADA_ID). Tarik-ulang sekali di SyncEngine.pull (kunci v113).
+            tryExec(db, "ALTER TABLE " + TABLE_EXPENSES + " ADD COLUMN " + COL_EXPENSE_ARMADA_ID + " INTEGER");
         }
         if (oldVersion < 112) {
             // 🍶 Botol galon jadi baris produk (lihat COL_BOTOL_QTY). Aditif, nullable; NULL = baris lama.

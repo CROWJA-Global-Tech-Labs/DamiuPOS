@@ -26,6 +26,9 @@ import androidx.exifinterface.media.ExifInterface;
 
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.ExpenseDao;
+import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.sync.SyncApi;
+import com.crowja.damiupos.sync.SyncSettings;
 import com.crowja.damiupos.model.Expense;
 
 import java.io.File;
@@ -62,6 +65,13 @@ public class ExpenseFormActivity extends AppCompatActivity {
     private ImageView ivFoto;
     private com.google.android.material.button.MaterialButtonToggleGroup toggleKategori;
     private View tilName, tilLiter, tilPcs;
+    /** 🚚 Armada untuk kategori Kendaraan (wajib). Daftar dari salinan /api/armadas, disegarkan saat online. */
+    private com.google.android.material.textfield.TextInputLayout tilArmada;
+    private com.google.android.material.textfield.MaterialAutoCompleteTextView actArmada;
+    private final java.util.List<Long> armadaIds = new java.util.ArrayList<>();
+    private final java.util.List<String> armadaNames = new java.util.ArrayList<>();
+    private long selectedArmadaId = 0;
+    private SyncSettings syncCfg;
     private ExpenseDao expenseDao;
     private String currentPhotoPath;
     private String originalPhotoPath;   // foto nota saat form dibuka (edit) — utk deteksi penggantian
@@ -93,6 +103,14 @@ public class ExpenseFormActivity extends AppCompatActivity {
         tilName = findViewById(R.id.tilName);
         tilLiter = findViewById(R.id.tilLiter);
         tilPcs = findViewById(R.id.tilPcs);
+        tilArmada = findViewById(R.id.tilArmada);
+        actArmada = findViewById(R.id.actArmada);
+        syncCfg = new SyncSettings(new SettingsDao(DatabaseHelper.getInstance(this)));
+        selectedArmadaId = syncCfg.getArmadaId();   // bawaan: armada yang sedang dipakai HP ini
+        actArmada.setOnItemClickListener((parent, view, pos, rowId) -> {
+            if (pos >= 0 && pos < armadaIds.size()) selectedArmadaId = armadaIds.get(pos);
+            tilArmada.setError(null);
+        });
         // Input yang relevan tergantung kategori: Air Baku→liter, Segel/Tutup→pcs,
         // Umum→nama. Nama disembunyikan untuk kategori non-Umum.
         toggleKategori.addOnButtonCheckedListener((g, id, checked) -> {
@@ -119,6 +137,7 @@ public class ExpenseFormActivity extends AppCompatActivity {
                     if (e.getPcs() > 0) etPcs.setText(String.valueOf(e.getPcs()));
                 } else if (e.isKendaraan()) {
                     toggleKategori.check(R.id.btnKatKendaraan);
+                    selectedArmadaId = e.getArmadaId();
                 } else {
                     toggleKategori.check(R.id.btnKatUmum);
                 }
@@ -129,6 +148,8 @@ public class ExpenseFormActivity extends AppCompatActivity {
                 }
             }
         }
+        bindArmadaList();
+        refreshArmadaList();
         // Sinkronkan tampilan dengan kategori terpilih (default: Air Baku).
         applyCategoryUi(toggleKategori.getCheckedButtonId());
 
@@ -255,6 +276,49 @@ public class ExpenseFormActivity extends AppCompatActivity {
         tilName.setVisibility(needsName ? View.VISIBLE : View.GONE);
         tilLiter.setVisibility(airBaku ? View.VISIBLE : View.GONE);
         tilPcs.setVisibility(pcsCat ? View.VISIBLE : View.GONE);
+        tilArmada.setVisibility(checkedId == R.id.btnKatKendaraan ? View.VISIBLE : View.GONE);
+    }
+
+    /** Isi pilihan armada dari salinan daftar; armada terpasang yang sudah nonaktif tetap bisa dipilih. */
+    private void bindArmadaList() {
+        armadaIds.clear();
+        armadaNames.clear();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(syncCfg.getArmadaListJson());
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.optJSONObject(i);
+                if (o == null || o.optLong("id") <= 0) continue;
+                armadaIds.add(o.optLong("id"));
+                armadaNames.add(o.optString("name"));
+            }
+        } catch (Exception ignored) {
+        }
+        if (selectedArmadaId > 0 && !armadaIds.contains(selectedArmadaId)) {
+            armadaIds.add(selectedArmadaId);
+            armadaNames.add(syncCfg.armadaNameFor(selectedArmadaId) + " (nonaktif)");
+        }
+        actArmada.setSimpleItems(armadaNames.toArray(new String[0]));
+        int idx = armadaIds.indexOf(selectedArmadaId);
+        actArmada.setText(idx >= 0 ? armadaNames.get(idx) : "", false);
+        if (idx < 0) selectedArmadaId = 0;
+    }
+
+    /** Segarkan daftar armada dari server (diam-diam bila offline — salinan lama tetap dipakai). */
+    private void refreshArmadaList() {
+        new Thread(() -> {
+            try {
+                org.json.JSONObject r = new SyncApi(syncCfg).armadas();
+                org.json.JSONArray list = r != null ? r.optJSONArray("armadas") : null;
+                if (list == null) return;
+                syncCfg.setArmadaListJson(list.toString());
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (selectedArmadaId <= 0 && editingId <= 0) selectedArmadaId = r.optLong("current_id", 0L);
+                    bindArmadaList();
+                });
+            } catch (Exception ignored) {
+            }
+        }).start();
     }
 
     private String categoryFromToggle() {
@@ -335,6 +399,15 @@ public class ExpenseFormActivity extends AppCompatActivity {
             }
         }
 
+        // 🚚 Kendaraan wajib menyebut armadanya (bensin/servis kendaraan yang mana).
+        if (isKendaraan && selectedArmadaId <= 0) {
+            tilArmada.setError(armadaIds.isEmpty()
+                    ? "Daftar armada belum termuat. Sambungkan internet lalu buka form ini lagi."
+                    : "Pilih armada kendaraan");
+            Toast.makeText(this, "Armada wajib dipilih untuk pengeluaran Kendaraan", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         Expense e = editingId > 0 ? expenseDao.getById(editingId) : new Expense();
         if (e == null) e = new Expense();
         e.setName(name);
@@ -344,6 +417,7 @@ public class ExpenseFormActivity extends AppCompatActivity {
         e.setCategory(category);
         e.setLiters(liters);
         e.setPcs(pcs);
+        e.setArmadaId(isKendaraan ? selectedArmadaId : 0);
 
         if (editingId > 0) {
             expenseDao.update(e);

@@ -114,6 +114,7 @@ public class SyncEngine {
                     DatabaseHelper.COL_EXPENSE_CREATED_BY,
                     DatabaseHelper.COL_PHOTO_URL,
                     DatabaseHelper.COL_EXPENSE_CREATED_AT,
+                    DatabaseHelper.COL_EXPENSE_ARMADA_ID,
             }, NO_REFS),
 
             new Spec("galon_stock", DatabaseHelper.TABLE_GALON_STOCK, new String[]{
@@ -1232,6 +1233,7 @@ public class SyncEngine {
     private static final String K_REPULL_NOT_BEFORE_V110 = "sync_repull_not_before_v110";
     private static final String K_REPULL_GALON_COMMISSION_V111 = "sync_repull_galon_commission_v111";
     private static final String K_REPULL_BOTOL_QTY_V112 = "sync_repull_botol_qty_v112";
+    private static final String K_REPULL_EXPENSE_ARMADA_V113 = "sync_repull_expense_armada_v113";
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1310,6 +1312,13 @@ public class SyncEngine {
             String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 7 * 24);
             if (back != null) cfg.setCursor("transactions", back);
             settingsDao.set(K_REPULL_BOTOL_QTY_V112, "1");
+        }
+
+        // DB v113 (🚚 armada pengeluaran Kendaraan), SEKALI: tarik ulang pengeluaran dari awal supaya baris yang
+        // sudah di HP mendapat armada_id-nya (server mengisinya dari jejak armada perangkat).
+        if (!"1".equals(settingsDao.get(K_REPULL_EXPENSE_ARMADA_V113, "0"))) {
+            cfg.setCursor("expenses", "1970-01-01 00:00:00.000000");
+            settingsDao.set(K_REPULL_EXPENSE_ARMADA_V113, "1");
         }
 
         // DB v104 (harga dasar khusus reseller), SEKALI: tarik ulang pelanggan dari epoch supaya baris

@@ -120,6 +120,7 @@ public final class OnlineTasks {
                 cfg.setArmadaRequired(r.optBoolean("armada_required", false));
                 JSONObject armada = r.optJSONObject("armada");
                 cfg.setArmadaName(armada != null ? armada.optString("name", "") : "");
+                cfg.setArmadaId(armada != null ? armada.optLong("id", 0L) : 0L);
             }
             // Batas "Pesanan Terlambat" khusus perangkat ini (menit) — 0 = ikut setelan cabang.
             if (r.has("delivery_max_age_minutes")) {

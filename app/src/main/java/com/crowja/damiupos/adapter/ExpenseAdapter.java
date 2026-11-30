@@ -79,6 +79,18 @@ public class ExpenseAdapter extends RecyclerView.Adapter<ExpenseAdapter.VH> {
         } else if (e.usesPcs()) {
             dateLine += "  ·  " + e.getCategoryLabel();
             if (e.getPcs() > 0) dateLine += " " + NF.format(e.getPcs()) + " pcs";
+        } else if (e.isKendaraan()) {
+            // 🚚 Armada yang dibiayai (nama dari salinan daftar armada; dibaca sekali per adapter).
+            if (armadaCfg == null) {
+                armadaCfg = new com.crowja.damiupos.sync.SyncSettings(new com.crowja.damiupos.db.SettingsDao(
+                        com.crowja.damiupos.db.DatabaseHelper.getInstance(h.itemView.getContext())));
+            }
+            String an = armadaNameCache.get(e.getArmadaId());
+            if (an == null) {
+                an = armadaCfg.armadaNameFor(e.getArmadaId());
+                armadaNameCache.put(e.getArmadaId(), an);
+            }
+            dateLine += "  ·  🚚 " + (an.isEmpty() ? "armada belum diisi" : an);
         }
         h.tvDate.setText(dateLine);
 
@@ -86,6 +98,9 @@ public class ExpenseAdapter extends RecyclerView.Adapter<ExpenseAdapter.VH> {
             if (listener != null) listener.onExpenseClick(e);
         });
     }
+
+    private com.crowja.damiupos.sync.SyncSettings armadaCfg;
+    private final java.util.Map<Long, String> armadaNameCache = new java.util.HashMap<>();
 
     @Override
     public int getItemCount() {
