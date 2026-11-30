@@ -174,6 +174,8 @@ public class SyncEngine {
                     DatabaseHelper.COL_ONGKIR, DatabaseHelper.COL_ONGKIR_TYPE, DatabaseHelper.COL_DISKON,
                     DatabaseHelper.COL_ITEMS_JSON, DatabaseHelper.COL_GALON_OWNERSHIP,
                     DatabaseHelper.COL_HARGA_BOTOL, DatabaseHelper.COL_PAYMENT_METHOD,
+                    // 🍶 Σ botol galon dibeli (baris BOTOL di items_json) — dua arah; NULL (baris lama) tak di-push.
+                    DatabaseHelper.COL_BOTOL_QTY,
                     // Cash bon (HUTANG) — stempel pelunasan + URL foto bukti, dua arah.
                     DatabaseHelper.COL_PAYMENT_CONFIRMED_AT, DatabaseHelper.COL_PAYMENT_PROOF_URL,
                     DatabaseHelper.COL_DELIVERY_STATUS, DatabaseHelper.COL_DELIVERY_QUEUED_AT,
@@ -1229,6 +1231,7 @@ public class SyncEngine {
     private static final String K_REPULL_COMPLAINT_V107 = "sync_repull_complaint_v107";
     private static final String K_REPULL_NOT_BEFORE_V110 = "sync_repull_not_before_v110";
     private static final String K_REPULL_GALON_COMMISSION_V111 = "sync_repull_galon_commission_v111";
+    private static final String K_REPULL_BOTOL_QTY_V112 = "sync_repull_botol_qty_v112";
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1300,6 +1303,13 @@ public class SyncEngine {
             String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 30 * 24);
             if (back != null) cfg.setCursor("transactions", back);
             settingsDao.set(K_REPULL_GALON_COMMISSION_V111, "1");
+        }
+
+        // DB v112 (🍶 botol galon jadi baris produk), SEKALI: baris ber-botol yang sudah di HP mendapat botol_qty-nya.
+        if (!"1".equals(settingsDao.get(K_REPULL_BOTOL_QTY_V112, "0"))) {
+            String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 7 * 24);
+            if (back != null) cfg.setCursor("transactions", back);
+            settingsDao.set(K_REPULL_BOTOL_QTY_V112, "1");
         }
 
         // DB v104 (harga dasar khusus reseller), SEKALI: tarik ulang pelanggan dari epoch supaya baris

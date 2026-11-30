@@ -95,6 +95,9 @@ public class TransactionDao {
         values.put(DatabaseHelper.COL_GALON_OWNERSHIP,
                 trx.getGalonOwnership() != null ? trx.getGalonOwnership() : Transaction.OWNERSHIP_PINJAM);
         values.put(DatabaseHelper.COL_HARGA_BOTOL, trx.getHargaBotolGalon());
+        if (trx.getBotolQty() != null) {
+            values.put(DatabaseHelper.COL_BOTOL_QTY, Math.max(0, trx.getBotolQty()));
+        }
         if (trx.getPaymentMethod() != null) {
             values.put(DatabaseHelper.COL_PAYMENT_METHOD, trx.getPaymentMethod());
         }
@@ -1584,20 +1587,30 @@ public class TransactionDao {
         if (t == null) return 0;
 
         if (items == null || items.isEmpty()) items = t.getItems();
-        int galon = 0;
+        int galon = 0;      // galon AIR — baris 🍶 botol tak dihitung (kind ikut terbawa lewat fromJson/toJson)
+        int bottles = 0;
         double itemTotal = 0;
         if (items != null) {
             for (TransactionItem it : items) {
                 if (it == null || it.jumlah <= 0) continue;
-                galon += it.jumlah;
+                if (it.isBottle()) bottles += it.jumlah;
+                else galon += it.jumlah;
                 itemTotal += it.getSubtotal();
             }
         }
-        // Ongkir Per Galon dikalikan jumlah galon; borongan datar. Aturannya sama dgn saat transaksi
+        // Ongkir Per Galon dikalikan jumlah galon AIR; borongan datar. Aturannya sama dgn saat transaksi
         // dibuat — kalau tidak, mengoreksi jumlah galon diam-diam salah menagih ongkirnya.
         double ongkir = Transaction.ONGKIR_PER_GALON.equals(t.getOngkirType())
                 ? t.getOngkir() * galon : t.getOngkir();
-        double total = itemTotal + ongkir;
+        // Baris lama tanpa baris botol: uang botol BELI (harga_botol × galon) dilipat ke total di luar items.
+        // Pesanan "[JUAL BOTOL KOSONG]" lama (items kosong) tetap bernilai botolnya.
+        int legacyBottles = 0;
+        if (bottles <= 0 && t.legacyBottleValue() > 0) {
+            legacyBottles = galon > 0 ? galon : t.getJumlahGalon();
+            if (galon <= 0) galon = legacyBottles;
+        }
+        double total = itemTotal + ongkir
+                + (legacyBottles > 0 ? Math.max(0, t.getHargaBotolGalon()) * legacyBottles : 0);
         total -= Math.min(Math.max(0, t.getDiskon()), Math.max(0, total));   // diskon tersimpan tetap berlaku
 
         // CASH BON = pintasan "diterima Rp0". Bila paidAmount tak dikirim sama sekali (jalur lama),
@@ -1648,7 +1661,18 @@ public class TransactionDao {
 
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_ITEMS_JSON, TransactionItem.listToJson(items));
-        v.put(DatabaseHelper.COL_JUMLAH_GALON, galon);
+        // 🍶 jumlah_galon = galon air (botol saja: qty botol), kolom botol mengikuti baris BOTOL — cermin
+        // BottleLine::deriveOnSave server. Baris botol dihapus → botol_qty 0 (push membuang NULL).
+        v.put(DatabaseHelper.COL_JUMLAH_GALON, galon > 0 ? galon : bottles);
+        if (bottles > 0) {
+            v.put(DatabaseHelper.COL_BOTOL_QTY, bottles);
+            v.put(DatabaseHelper.COL_HARGA_BOTOL, TransactionItem.bottleUnitPrice(items));
+            v.put(DatabaseHelper.COL_GALON_OWNERSHIP,
+                    TransactionItem.deriveOwnership(t.getGalonOwnership(), galon, bottles));
+        } else if (t.getBotolQty() != null) {
+            v.put(DatabaseHelper.COL_BOTOL_QTY, 0);
+            v.put(DatabaseHelper.COL_HARGA_BOTOL, 0);
+        }
         v.put(DatabaseHelper.COL_TOTAL_HARGA, total);
         if (payment != null && !payment.isEmpty()) v.put(DatabaseHelper.COL_PAYMENT_METHOD, payment);
         v.put(DatabaseHelper.COL_CATATAN, note);
@@ -2030,16 +2054,29 @@ public class TransactionDao {
     }
 
     /**
+     * Ekspresi SQL galon AIR baris JUAL beralias {@code a}: jumlah_galon, kecuali pesanan botol SAJA (satu
+     * baris items, botol_qty = jumlah_galon) yang airnya 0. Baris ber-botol campuran sudah menyimpan qty air
+     * di jumlah_galon (hook simpan server &amp; HP).
+     */
+    public static String waterGalonSql(String a) {
+        return "(CASE WHEN COALESCE(" + a + "." + DatabaseHelper.COL_BOTOL_QTY + ",0) > 0"
+                + " AND " + a + "." + DatabaseHelper.COL_JUMLAH_GALON + " = " + a + "." + DatabaseHelper.COL_BOTOL_QTY
+                + " AND COALESCE(" + a + "." + DatabaseHelper.COL_ITEMS_JSON + ",'') NOT LIKE '%},{%'"
+                + " THEN 0 ELSE " + a + "." + DatabaseHelper.COL_JUMLAH_GALON + " END)";
+    }
+
+    /**
      * Total nilai penjualan (JUAL) untuk customer yang berkontribusi pada program
-     * loyalitas. Biaya beli botol galon (harga_botol * jumlah_galon) dikurangi
-     * karena menurut ketentuan, pembelian botol dan ganti rugi tidak menambah poin.
+     * loyalitas. Biaya beli botol galon dikurangi karena menurut ketentuan, pembelian
+     * botol dan ganti rugi tidak menambah poin: baris baru = harga_botol × botol_qty (baris 🍶),
+     * baris lama (botol_qty NULL) = harga_botol × jumlah_galon.
      * Transaksi KEMBALI (ganti rugi) secara otomatis sudah tidak terhitung karena
      * filter type='JUAL'.
      */
     public double getTotalJualPointsBasisByCustomer(long customerId) {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT COALESCE(SUM(" +
-                "total_harga - COALESCE(harga_botol,0) * jumlah_galon" +
+                "total_harga - COALESCE(harga_botol,0) * COALESCE(" + DatabaseHelper.COL_BOTOL_QTY + ", jumlah_galon)" +
                 "),0) FROM transactions " +
                 "WHERE type='JUAL' AND customer_id=?";
         Cursor cursor = db.rawQuery(query, new String[]{String.valueOf(customerId)});
@@ -2251,7 +2288,8 @@ public class TransactionDao {
     /** Total galon terjual hari ini — lihat {@link #getPendapatanHariIni(String)} untuk arti staffName. */
     public int getGalonTerjualHariIni(String staffName) {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
-        String query = "SELECT COALESCE(SUM(jumlah_galon),0) FROM transactions " +
+        // Galon AIR saja: pesanan 🍶 botol saja bukan galon terjual.
+        String query = "SELECT COALESCE(SUM(" + waterGalonSql("transactions") + "),0) FROM transactions " +
                 "WHERE type='JUAL' AND COALESCE(catatan,'') NOT LIKE '%[PENCAIRAN KOMISI]%' AND "
                 + WHERE_COMPLETED_JUAL + " AND "
                 + localDate("tanggal") + " = date('now','localtime')"
@@ -2302,6 +2340,7 @@ public class TransactionDao {
             java.util.List<com.crowja.damiupos.model.TransactionItem> items = t.getItems();
             if (items != null && !items.isEmpty()) {
                 for (com.crowja.damiupos.model.TransactionItem it : items) {
+                    if (it.isBottle()) continue;   // 🍶 botol galon bukan air minum
                     galon += it.jumlah;
                     revenue += it.getSubtotal();
                 }
@@ -2422,6 +2461,10 @@ public class TransactionDao {
         int hbIdx = cursor.getColumnIndex(DatabaseHelper.COL_HARGA_BOTOL);
         if (hbIdx >= 0) {
             t.setHargaBotolGalon(cursor.getDouble(hbIdx));
+        }
+        int bqIdx = cursor.getColumnIndex(DatabaseHelper.COL_BOTOL_QTY);
+        if (bqIdx >= 0 && !cursor.isNull(bqIdx)) {
+            t.setBotolQty(cursor.getInt(bqIdx));
         }
         int payIdx = cursor.getColumnIndex(DatabaseHelper.COL_PAYMENT_METHOD);
         if (payIdx >= 0) {

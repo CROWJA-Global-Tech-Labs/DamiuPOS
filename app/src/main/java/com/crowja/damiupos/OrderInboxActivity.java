@@ -661,6 +661,7 @@ public class OrderInboxActivity extends AppCompatActivity {
         if (ParsedOrder.TYPE_KEMBALI.equals(parsed.type)) {
             intent.putExtra("type", "KEMBALI");
         } else if (ParsedOrder.TYPE_JUAL_BOTOL.equals(parsed.type)) {
+            // Jual Air + baris 🍶 Botol Galon (satu checkout dengan airnya), bukan tab terpisah lagi.
             intent.putExtra("type", "JUAL_BOTOL");
         }
         // Auto-fill items → TransactionActivity match nama produk ke DB & isi jumlah otomatis.

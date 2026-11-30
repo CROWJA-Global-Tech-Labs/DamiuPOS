@@ -297,7 +297,10 @@ public final class DeliveryEditDialog {
         // Ongkir DIHITUNG ULANG seperti server: per galon = tarif × jumlah galon baru (tarif lama bila
         // kolom dikosongkan); borongan = angka yang diisi, atau nilai lama.
         double galonNew = 0;
-        for (EditRow r : liveRows) galonNew += parseNonNegOr(r.etQty.getText().toString(), 0);
+        for (EditRow r : liveRows) {
+            if (TransactionItem.isBottleName(r.name)) continue;   // 🍶 botol galon tak kena ongkir per galon
+            galonNew += parseNonNegOr(r.etQty.getText().toString(), 0);
+        }
         double ongkirTotal;
         if (isPerGalon(t)) {
             double rate = ongkirVal != null ? ongkirVal : t.getOngkir();

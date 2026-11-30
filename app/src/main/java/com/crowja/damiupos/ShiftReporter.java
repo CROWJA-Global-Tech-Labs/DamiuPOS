@@ -206,6 +206,7 @@ public final class ShiftReporter {
             List<TransactionItem> items = t.getItems();
             if (items != null && !items.isEmpty()) {
                 for (TransactionItem it : items) {
+                    if (it.isBottle()) continue;   // 🍶 botol galon yang dibeli bukan air minum
                     String name = it.productName != null && !it.productName.isEmpty()
                             ? it.productName : "Lainnya";
                     double[] v = agg.get(name);

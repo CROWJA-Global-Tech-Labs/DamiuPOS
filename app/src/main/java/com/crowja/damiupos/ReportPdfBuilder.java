@@ -145,6 +145,8 @@ public final class ReportPdfBuilder {
                 }
                 if (trx.getCatatan() != null && trx.getCatatan().contains("[JUAL BOTOL KOSONG]")) {
                     prodName = "Botol Galon Kosong";
+                } else if (com.crowja.damiupos.model.TransactionItem.onlyBottles(trx.getItems())) {
+                    prodName = com.crowja.damiupos.model.TransactionItem.NAME_BOTOL;   // 🍶 pesanan botol saja
                 }
                 String tanggal = trx.getTanggal() != null ? trx.getTanggal() : "";
                 if (tanggal.length() >= 16) tanggal = tanggal.substring(0, 16);

@@ -70,9 +70,6 @@ public final class CheckoutSplitSheet {
         public boolean showKembali;
         /** Galon DIPINJAM pelanggan — plafon default galon kembali. */
         public int held;
-        /** Kepemilikan "Di Beli" + harga botol (ikut dihitung di subtotal tiap lokasi). */
-        public boolean beli;
-        public double hargaBotol;
         /** Ongkir default Pengaturan — prefill saat operator memilih Per Botol di lokasi tanpa tarif. */
         public double defaultOngkir;
         /** Mode bagi lokasi sudah aktif → tampilkan "Matikan pembagian". */
@@ -421,8 +418,9 @@ public final class CheckoutSplitSheet {
             CheckoutPart p = pv.part;
             if (pv.tvSubtotal != null) {
                 if (p.isActive()) {
-                    pv.tvSubtotal.setText(p.galon() + " galon · Subtotal Rp "
-                            + nf.format(Math.round(p.total(cfg.beli, cfg.hargaBotol))));
+                    pv.tvSubtotal.setText(p.galon() + " galon"
+                            + (p.bottles() > 0 ? " + " + p.bottles() + " botol" : "") + " · Subtotal Rp "
+                            + nf.format(Math.round(p.total())));
                     pv.tvSubtotal.setTextColor(com.crowja.damiupos.util.ThemeColors.primary(activity));
                 } else {
                     pv.tvSubtotal.setText("Tidak ikut (0 galon)");
@@ -446,7 +444,7 @@ public final class CheckoutSplitSheet {
             }
         }
         if (tvGrandTotal != null) {
-            tvGrandTotal.setText("Rp " + nf.format(Math.round(CheckoutPart.grandTotal(parts, cfg.beli, cfg.hargaBotol))));
+            tvGrandTotal.setText("Rp " + nf.format(Math.round(CheckoutPart.grandTotal(parts))));
         }
         if (tvCount != null) tvCount.setText("Total · " + active + " lokasi · " + galon + " galon");
         if (tvHint != null) {

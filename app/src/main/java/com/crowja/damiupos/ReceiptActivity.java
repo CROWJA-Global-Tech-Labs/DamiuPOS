@@ -523,7 +523,7 @@ public class ReceiptActivity extends AppCompatActivity {
             double ppa = s.getPointsPerAmount();
             int reward = s.getPointsRewardThreshold();
             // Exclude biaya beli botol galon dari dasar perhitungan poin
-            double trxBasis = t.getTotalHarga() - (t.getHargaBotolGalon() * t.getJumlahGalon());
+            double trxBasis = t.getTotalHarga() - t.boughtBottleValue();
             if (trxBasis < 0) trxBasis = 0;
             int pointsEarned = (int) Math.floor(trxBasis / ppa);
             double lifetime = dao.getTotalJualPointsBasisByCustomer(t.getCustomerId());
@@ -580,7 +580,7 @@ public class ReceiptActivity extends AppCompatActivity {
             size = Math.max(size, t.getCheckoutSize());
             sumTotal += t.getTotalHarga();
             // Dasar poin per leg seperti order tunggal: harga botol galon dikecualikan.
-            pointsBasis += Math.max(0, t.getTotalHarga() - (t.getHargaBotolGalon() * t.getJumlahGalon()));
+            pointsBasis += Math.max(0, t.getTotalHarga() - t.boughtBottleValue());
         }
         com.crowja.damiupos.model.Transaction primary = rows.get(0);
         checkoutLegs = legs;
@@ -941,7 +941,7 @@ public class ReceiptActivity extends AppCompatActivity {
                     addCardRow(items, it.productName != null ? it.productName : "-",
                             it.jumlah + " × Rp " + nf.format(it.hargaPerGalon),
                             "Rp " + nf.format(it.getSubtotal()), dotColor);
-                    totalGalon += it.jumlah;
+                    if (!it.isBottle()) totalGalon += it.jumlah;   // 🍶 botol tak kena ongkir per galon
                 }
             } else {
                 String pname = in.getStringExtra(EXTRA_PRODUCT_NAME);
@@ -1104,7 +1104,7 @@ public class ReceiptActivity extends AppCompatActivity {
                     addCardRow(legItems, it.productName != null ? it.productName : "-",
                             it.jumlah + " × Rp " + nf.format(it.hargaPerGalon),
                             "Rp " + nf.format(it.getSubtotal()), dotColor);
-                    galon += it.jumlah;
+                    if (!it.isBottle()) galon += it.jumlah;   // 🍶 botol tak kena ongkir per galon
                 }
             } else if (l.jumlah > 0) {
                 addCardRow(legItems, l.productName != null && !l.productName.isEmpty() ? l.productName : "Air minum",
@@ -1286,6 +1286,7 @@ public class ReceiptActivity extends AppCompatActivity {
         freeIdx.add(-1);
         for (int i = 0; i < items.size(); i++) {
             TransactionItem it = items.get(i);
+            if (it.isBottle()) continue;   // 🍶 botol galon bukan air — tak bisa jadi gift
             if (it.productName != null && !it.productName.equals(gift.itemName)) {
                 labels.add("➕ Tambah gratis (tukar): " + gift.qty + " pcs " + it.productName);
                 swapIdx.add(i);
@@ -1294,7 +1295,7 @@ public class ReceiptActivity extends AppCompatActivity {
         }
         for (int i = 0; i < items.size(); i++) {
             TransactionItem it = items.get(i);
-            if (it.jumlah >= gift.qty) {
+            if (!it.isBottle() && it.jumlah >= gift.qty) {
                 labels.add("🏷️ Gratiskan " + gift.qty + " pcs dari " + it.productName
                         + " (total −Rp " + NumberFormat.getInstance(new Locale("id", "ID")).format(Math.round(gift.qty * it.hargaPerGalon)) + ")");
                 swapIdx.add(-1);
@@ -1308,8 +1309,7 @@ public class ReceiptActivity extends AppCompatActivity {
                     int swap = swapIdx.get(which);
                     int free = freeIdx.get(which);
                     double total = baseTotal;
-                    int galon = 0;
-                    for (TransactionItem it : items) galon += it.jumlah;
+                    int galon = TransactionItem.waterQty(items);   // galon AIR (baris 🍶 botol tak dihitung)
 
                     if (free >= 0) {
                         // Gratiskan: baris dipecah jadi sisa berbayar + baris Rp 0. Galon tidak
@@ -1685,7 +1685,7 @@ public class ReceiptActivity extends AppCompatActivity {
                 sb.append(leftRight(
                         "  " + it.jumlah + " x Rp " + nf.format(it.hargaPerGalon),
                         "Rp " + nf.format(it.getSubtotal()))).append("\n");
-                totalGalon += it.jumlah;
+                if (!it.isBottle()) totalGalon += it.jumlah;   // 🍶 botol tak kena ongkir per galon
             }
         } else {
             // Legacy single-product fallback (dilewati untuk kunjungan tanpa barang: jumlah 0)

@@ -427,7 +427,7 @@ public class CustomerDao {
     public Customer getById(long id) {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COALESCE(SUM(CASE WHEN t.type='JUAL' THEN t.jumlah_galon ELSE 0 END),0) AS galon_total_ordered, " +
                 "MIN(CASE WHEN t.type='JUAL' THEN t.tanggal END) AS first_jual, " +
@@ -516,7 +516,7 @@ public class CustomerDao {
 
     /** Kolom agregat pelanggan dari LEFT JOIN transactions LOKAL — dipakai bersama beberapa query. */
     private static final String AGG_COLS =
-            "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+            "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
             "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
             "COALESCE(SUM(CASE WHEN t.type='JUAL' THEN t.jumlah_galon ELSE 0 END),0) AS galon_total_ordered, " +
             "MIN(CASE WHEN t.type='JUAL' THEN t.tanggal END) AS first_jual, " +
@@ -706,7 +706,7 @@ public class CustomerDao {
     public List<Customer> getVisitCandidates() {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COALESCE(SUM(CASE WHEN t.type='JUAL' THEN t.jumlah_galon ELSE 0 END),0) AS galon_total_ordered, " +
                 "COUNT(t._id) AS total_trx, " +
@@ -1315,7 +1315,7 @@ public class CustomerDao {
             args.add(createdTo);
         }
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COALESCE(SUM(CASE WHEN t.type='JUAL' THEN t.jumlah_galon ELSE 0 END),0) AS galon_total_ordered, " +
                 "MIN(CASE WHEN t.type='JUAL' THEN t.tanggal END) AS first_jual, " +
@@ -1383,7 +1383,7 @@ public class CustomerDao {
             args.add(createdTo);
         }
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COALESCE(SUM(CASE WHEN t.type='JUAL' THEN t.jumlah_galon ELSE 0 END),0) AS galon_total_ordered, " +
                 "MIN(CASE WHEN t.type='JUAL' THEN t.tanggal END) AS first_jual, " +
@@ -1443,7 +1443,7 @@ public class CustomerDao {
         List<Customer> list = new ArrayList<>();
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COUNT(CASE WHEN t.type='JUAL' THEN 1 END) AS total_trx " +
                 "FROM customers c " +
@@ -1591,7 +1591,7 @@ public class CustomerDao {
         // Exclude the special "Umum" walk-in customer — they have no phone
         // and shouldn't be followed up.
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COUNT(t._id) AS total_trx, " +
                 "MAX(CASE WHEN t.type='JUAL' THEN t.tanggal END) AS last_jual, " +
@@ -2530,13 +2530,14 @@ public class CustomerDao {
         List<Customer> list = new ArrayList<>();
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT c.*, " +
-                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN t.jumlah_galon ELSE 0 END),0) AS galon_keluar, " +
+                "COALESCE(SUM(CASE WHEN t.type='JUAL' AND COALESCE(t.galon_ownership,'PINJAM')='PINJAM' THEN MAX(0, t.jumlah_galon - COALESCE(t.botol_qty,0)) ELSE 0 END),0) AS galon_keluar, " +
                 "COALESCE(SUM(CASE WHEN t.type='KEMBALI' THEN t.jumlah_galon ELSE 0 END),0) AS galon_kembali, " +
                 "COUNT(t._id) AS total_trx, " +
                 // Galon basis komisi: transaksi JUAL yg di-afiliasikan ke reseller
                 // ini (reseller_id) maupun pembelian langsung tanpa afiliasi
                 // (customer_id). Subquery agar tidak terikat join customer_id.
-                "COALESCE((SELECT SUM(t2." + DatabaseHelper.COL_JUMLAH_GALON + ") " +
+                // 🍶 Galon AIR saja — pesanan botol saja tak menghasilkan komisi (bukan air minum).
+                "COALESCE((SELECT SUM(" + TransactionDao.waterGalonSql("t2") + ") " +
                 "    FROM " + DatabaseHelper.TABLE_TRANSACTIONS + " t2 " +
                 "    WHERE t2." + DatabaseHelper.COL_TYPE + "='JUAL' " +
                 "      AND (t2." + DatabaseHelper.COL_TRX_RESELLER_ID + " = c._id " +

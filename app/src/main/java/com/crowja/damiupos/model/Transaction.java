@@ -87,7 +87,9 @@ public class Transaction {
     private double diskon;
     private String ongkirType = ONGKIR_PER_GALON;
     private String galonOwnership = OWNERSHIP_PINJAM;
-    private double hargaBotolGalon; // harga beli botol galon saat ownership=BELI
+    private double hargaBotolGalon; // harga satuan botol galon dibeli (baris lama: BELI × semua galon)
+    /** Σ qty baris botol galon di items (kolom botol_qty). null = baris lama — lihat {@link #bottleQty()}. */
+    private Integer botolQty;
     private String paymentMethod;   // TUNAI | QRIS | TRANSFER (untuk JUAL)
     private String paymentConfirmedAt; // stempel waktu pelunasan cash bon (HUTANG) dikonfirmasi — null/kosong = belum lunas
     private String paymentProofUrl;    // URL foto bukti pelunasan cash bon yang sudah diunggah
@@ -315,6 +317,8 @@ public class Transaction {
 
     public double getHargaBotolGalon() { return hargaBotolGalon; }
     public void setHargaBotolGalon(double v) { this.hargaBotolGalon = v; }
+    public Integer getBotolQty() { return botolQty; }
+    public void setBotolQty(Integer v) { this.botolQty = v; }
 
     public String getPaymentMethod() { return paymentMethod; }
     public void setPaymentMethod(String v) { this.paymentMethod = v; }
@@ -584,6 +588,57 @@ public class Transaction {
     }
 
     public List<TransactionItem> getItems() { return items; }
+
+    /** Pesanan bergaya baru: botol yang dibeli tercatat sebagai baris BOTOL di items. */
+    public boolean hasBottleLine() {
+        return TransactionItem.bottleQty(items) > 0;
+    }
+
+    /**
+     * Botol galon yang DIBELI di baris ini — cermin Transaction::bottleQty server. Baris baru: baris botol
+     * di items (atau botol_qty). Baris lama (botol_qty NULL, tanpa baris botol): BELI + harga_botol &gt; 0
+     * berarti SEMUA galon dibeli.
+     */
+    public int bottleQty() {
+        if (!TYPE_JUAL.equals(type)) return 0;
+        int fromItems = TransactionItem.bottleQty(items);
+        if (fromItems > 0) return fromItems;
+        if (botolQty != null) return Math.max(0, botolQty);
+        return OWNERSHIP_BELI.equals(galonOwnership) && hargaBotolGalon > 0 ? jumlahGalon : 0;
+    }
+
+    /**
+     * Uang botol yang DILIPAT ke total di luar items (baris lama: harga_botol × jumlah_galon). Baris baru
+     * selalu 0 — uang botolnya ada di baris BOTOL items sendiri.
+     */
+    public double legacyBottleValue() {
+        if (!TYPE_JUAL.equals(type) || hasBottleLine() || botolQty != null) return 0;
+        return OWNERSHIP_BELI.equals(galonOwnership) ? Math.max(0, hargaBotolGalon) * jumlahGalon : 0;
+    }
+
+    /**
+     * Uang botol galon yang dikecualikan dari dasar poin loyalitas: baris 🍶 di items (baris baru), atau
+     * harga_botol × jumlah_galon (baris lama — rumus lama apa adanya).
+     */
+    public double boughtBottleValue() {
+        if (hasBottleLine()) return TransactionItem.bottleValue(items);
+        if (botolQty != null) return Math.max(0, hargaBotolGalon) * Math.max(0, botolQty);
+        return hargaBotolGalon * jumlahGalon;
+    }
+
+    /**
+     * Galon AIR baris ini (tanpa botol). jumlah_galon baris ber-botol sudah = qty air (hook simpan server
+     * dan TransactionActivity); hanya pesanan botol saja yang jumlah_galon-nya = qty botol → 0 air.
+     */
+    public int waterGalon() {
+        if (hasBottleLine()) {
+            return TransactionItem.onlyBottles(items) ? 0 : jumlahGalon;
+        }
+        // Baris botol-saja lama ([JUAL BOTOL KOSONG], items kosong) bukan air.
+        if (catatan != null && catatan.contains("[JUAL BOTOL KOSONG]")) return 0;
+        return jumlahGalon;
+    }
+
     public void setItems(List<TransactionItem> items) {
         this.items = items != null ? items : new ArrayList<>();
     }
