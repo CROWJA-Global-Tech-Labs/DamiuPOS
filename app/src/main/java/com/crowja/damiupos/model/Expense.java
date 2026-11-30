@@ -91,4 +91,9 @@ public class Expense {
     private String createdByName;
     public String getCreatedByName() { return createdByName; }
     public void setCreatedByName(String v) { this.createdByName = v; }
+
+    /** Armada (id server) yang dibiayai — wajib untuk Kendaraan, 0 = belum/tidak ada. */
+    private long armadaId;
+    public long getArmadaId() { return armadaId; }
+    public void setArmadaId(long v) { this.armadaId = v; }
 }

@@ -99,6 +99,7 @@ final class ArmadaPicker {
                 loading = false;
                 if (a.isFinishing() || a.isDestroyed()) return;
                 JSONArray list = resF != null ? resF.optJSONArray("armadas") : null;
+                if (list != null) cfg.setArmadaListJson(list.toString());   // untuk form Pengeluaran Kendaraan
                 if (list == null) {
                     Toast.makeText(a, "Daftar armada gagal dimuat. Periksa koneksi.", Toast.LENGTH_LONG).show();
                     if (onCancel != null) onCancel.run();
@@ -218,6 +219,7 @@ final class ArmadaPicker {
                 JSONObject r = new SyncApi(cfg).selectArmada(armada.optLong("id"), staffUuid, partnerUuid);
                 cfg.setMaxLoad(r.optInt("max_load", armada.optInt("capacity")));
                 cfg.setArmadaName(armada.optString("name"));
+                cfg.setArmadaId(armada.optLong("id"));
                 cfg.setArmadaNonDelivery(armada.optLong("id") == 0L);
                 cfg.setArmadaPartner(partnerUuid != null && !partnerUuid.isEmpty() && partnerName != null ? partnerName : "");
                 cfg.setArmadaRequired(false);

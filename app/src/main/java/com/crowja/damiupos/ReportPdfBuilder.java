@@ -75,6 +75,15 @@ public final class ReportPdfBuilder {
                     ? expenseDao.getByDateRange(startDate, endDate)
                     : Collections.emptyList();
             if (transactions.isEmpty() && expenses.isEmpty()) return null;
+            // 🚚 Pengeluaran Kendaraan: sebut armadanya di kolom nama (hanya untuk PDF ini, tak disimpan).
+            com.crowja.damiupos.sync.SyncSettings armadaCfg = null;
+            for (Expense e : expenses) {
+                if (!e.isKendaraan()) continue;
+                if (armadaCfg == null) armadaCfg = new com.crowja.damiupos.sync.SyncSettings(
+                        new com.crowja.damiupos.db.SettingsDao(com.crowja.damiupos.db.DatabaseHelper.getInstance(ctx)));
+                String an = armadaCfg.armadaNameFor(e.getArmadaId());
+                e.setName((e.getName() != null ? e.getName() : "Kendaraan") + " · " + (an.isEmpty() ? "armada belum diisi" : an));
+            }
 
             PdfDocument pdf = new PdfDocument();
             Paint pTitle = new Paint();
