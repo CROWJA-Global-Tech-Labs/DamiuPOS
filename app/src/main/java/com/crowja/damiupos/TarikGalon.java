@@ -174,6 +174,17 @@ public final class TarikGalon {
         wrap.setPadding(pad, 0, pad, 0);
         wrap.addView(etQty, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 💰 Admin menetapkan komisi per galon untuk yang menyelesaikan (diingat untuk berikutnya).
+        final EditText etKomisi = com.crowja.damiupos.util.GalonCommission.operatorIsAdmin(act) ? com.crowja.damiupos.util.GalonCommission.newInput(act) : null;
+        if (etKomisi != null) {
+            TextView kl = new TextView(act);
+            kl.setText("Komisi per galon (Rp) — dibayar ke staf yang menyelesaikan");
+            kl.setTextSize(12);
+            wrap.addView(kl, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            wrap.addView(etKomisi, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
 
         // Checkbox hapus HANYA untuk admin — staf lain tak pernah melihatnya sama sekali, bukan
         // sekadar dinonaktifkan (menyembunyikan lebih jujur daripada menunjukkan opsi yang ditolak).
@@ -217,6 +228,8 @@ public final class TarikGalon {
                         return;
                     }
                     boolean deleteAfter = cbDelete != null && cbDelete.isChecked();
+                    final Double komisi = etKomisi != null ? com.crowja.damiupos.util.GalonCommission.parse(etKomisi) : null;
+                    if (komisi != null) com.crowja.damiupos.util.GalonCommission.remember(act, komisi);
                     // 0 galon hanya masuk akal kalau sekalian menghapus pelanggan — kalau tidak,
                     // tak ada yang terjadi sama sekali dan itu memang harus diblokir.
                     if (qty < 1 && !deleteAfter) { etQty.setError("Minimal 1 galon"); return; }
@@ -229,14 +242,14 @@ public final class TarikGalon {
                                         + qty + ". Saldo pelanggan bisa jadi minus. Lanjutkan?")
                                 .setPositiveButton("Lanjutkan", (d2, w2) -> {
                                     dialog.dismiss();
-                                    confirmThenSave(act, tdao, cdao, cust, qty, promoRemaining, deleteAfter, onSaved);
+                                    confirmThenSave(act, tdao, cdao, cust, qty, promoRemaining, deleteAfter, komisi, onSaved);
                                 })
                                 .setNegativeButton("Batal", null)
                                 .show();
                         return;
                     }
                     dialog.dismiss();
-                    confirmThenSave(act, tdao, cdao, cust, qty, promoRemaining, deleteAfter, onSaved);
+                    confirmThenSave(act, tdao, cdao, cust, qty, promoRemaining, deleteAfter, komisi, onSaved);
                 }));
         dialog.show();
     }
@@ -245,9 +258,9 @@ public final class TarikGalon {
      *  (tarik + hapus) dalam satu klik pantas dijaga ekstra, meski checkbox-nya sendiri sudah
      *  eksplisit dicentang. Cermin nada peringatan confirmDelete() di Detail Pelanggan. */
     private static void confirmThenSave(Activity act, TransactionDao tdao, CustomerDao cdao, Customer cust,
-                                        int qty, int promoRemaining, boolean deleteAfter, Runnable onSaved) {
+                                        int qty, int promoRemaining, boolean deleteAfter, Double komisi, Runnable onSaved) {
         if (!deleteAfter) {
-            save(act, tdao, cdao, cust, qty, promoRemaining, false, onSaved);
+            save(act, tdao, cdao, cust, qty, promoRemaining, false, komisi, onSaved);
             return;
         }
         new AlertDialog.Builder(act)
@@ -256,7 +269,7 @@ public final class TarikGalon {
                         + (cust.getName() != null ? cust.getName() : "pelanggan ini")
                         + "\" akan DIHAPUS PERMANEN beserta riwayat transaksinya. Yakin?")
                 .setPositiveButton("YA, HAPUS", (d, w) ->
-                        save(act, tdao, cdao, cust, qty, promoRemaining, true, onSaved))
+                        save(act, tdao, cdao, cust, qty, promoRemaining, true, komisi, onSaved))
                 .setNegativeButton("Batal", null)
                 .show();
     }
@@ -269,11 +282,11 @@ public final class TarikGalon {
      * Dipecah dua baris bila penarikan melampaui sisa promo — alasan lengkapnya di docblock kelas.
      */
     private static void save(Activity act, TransactionDao tdao, CustomerDao cdao, Customer cust, int qty,
-                             int promoRemaining, boolean deleteAfter, Runnable onSaved) {
+                             int promoRemaining, boolean deleteAfter, Double komisi, Runnable onSaved) {
         new Thread(() -> {
             int promoPart = Math.max(0, Math.min(qty, promoRemaining));
             int plainPart = qty - promoPart;
-            int written = write(tdao, cust, qty, promoRemaining);
+            int written = write(tdao, cust, qty, promoRemaining, null, komisi);
 
             // qty 0 memang tak menulis transaksi apa pun — sah selama sekalian menghapus
             // pelanggan (satu-satunya alasan UI mengizinkan 0 lolos validasi di atas).
@@ -349,25 +362,30 @@ public final class TarikGalon {
      *                       mengantrikan KEMBALI yang ditugaskan sebagai PENDING.
      */
     static int write(TransactionDao tdao, Customer cust, int qty, int promoRemaining, String assignedDevice) {
+        return write(tdao, cust, qty, promoRemaining, assignedDevice, null);
+    }
+
+    /** @param komisi komisi per galon pilihan ADMIN (null = staf biasa; server mengisi dari Pengaturan Gaji). */
+    static int write(TransactionDao tdao, Customer cust, int qty, int promoRemaining, String assignedDevice, Double komisi) {
         int promoPart = Math.max(0, Math.min(qty, promoRemaining));
         int plainPart = qty - promoPart;
         int written = 0;
         if (promoPart > 0) {
             written += insert(tdao, cust, promoPart,
-                    MARKER_PROMO + " " + promoPart + " galon ditarik dari pelanggan promosi", assignedDevice) ? promoPart : 0;
+                    MARKER_PROMO + " " + promoPart + " galon ditarik dari pelanggan promosi", assignedDevice, komisi) ? promoPart : 0;
         }
         if (plainPart > 0) {
             written += insert(tdao, cust, plainPart,
-                    MARKER + " " + plainPart + " galon ditarik dari pelanggan", assignedDevice) ? plainPart : 0;
+                    MARKER + " " + plainPart + " galon ditarik dari pelanggan", assignedDevice, komisi) ? plainPart : 0;
         }
         return written;
     }
 
     private static boolean insert(TransactionDao tdao, Customer cust, int qty, String note) {
-        return insert(tdao, cust, qty, note, null);
+        return insert(tdao, cust, qty, note, null, null);
     }
 
-    private static boolean insert(TransactionDao tdao, Customer cust, int qty, String note, String assignedDevice) {
+    private static boolean insert(TransactionDao tdao, Customer cust, int qty, String note, String assignedDevice, Double komisi) {
         Transaction k = new Transaction();
         if (assignedDevice != null && !assignedDevice.trim().isEmpty()) k.setAssignedDeviceUuid(assignedDevice.trim());
         k.setCustomerId(cust.getId());
@@ -375,6 +393,7 @@ public final class TarikGalon {
         k.setJumlahGalon(qty);
         k.setTotalHarga(0);
         k.setCatatan(note);
+        if (komisi != null) k.setGalonCommission(komisi);
         return tdao.insert(k) > 0;
     }
 }

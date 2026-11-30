@@ -141,6 +141,10 @@ public class TransactionActivity extends AppCompatActivity {
     private TextInputLayout tilOngkir, tilJumlahKembali, tilHargaBotol;
     private View ongkirModeContainer, cardCustomer, cardItems, cardOwnership, gantiRugiContainer, returnModeContainer;
     private View cardJualBotol, cardDate, cardReseller, cardKembali;
+    /** 💰 Komisi per galon galon kembali — hanya untuk ADMIN (util.GalonCommission). */
+    private View tilKomisiGalon;
+    private android.widget.EditText etKomisiGalon;
+    private boolean komisiAdmin;
     // "Perangkat yang ditugaskan" (staf/marketing/SPV): picker perangkat penangan transaksi (default =
     // perangkat ini). assignUuids paralel dengan item spinner; indeks 0 = null (perangkat sendiri).
     private View cardAssignDevice;
@@ -401,6 +405,10 @@ public class TransactionActivity extends AppCompatActivity {
         llItems = findViewById(R.id.llItems);
         tvEmptyItems = findViewById(R.id.tvEmptyItems);
         gantiRugiContainer = findViewById(R.id.gantiRugiContainer);
+        tilKomisiGalon = findViewById(R.id.tilKomisiGalon);
+        etKomisiGalon = findViewById(R.id.etKomisiGalon);
+        komisiAdmin = com.crowja.damiupos.util.GalonCommission.operatorIsAdmin(this);
+        if (komisiAdmin && etKomisiGalon != null) com.crowja.damiupos.util.GalonCommission.prefill(this, etKomisiGalon);
         returnModeContainer = findViewById(R.id.returnModeContainer);
         toggleReturnMode = findViewById(R.id.toggleReturnMode);
         etHargaGantiRugi = findViewById(R.id.etHargaGantiRugi);
@@ -1082,6 +1090,9 @@ public class TransactionActivity extends AppCompatActivity {
         // Reseller afiliasi hanya relevan untuk transaksi JUAL air.
         if (cardReseller != null) {
             cardReseller.setVisibility(isJual ? View.VISIBLE : View.GONE);
+        }
+        if (tilKomisiGalon != null) {
+            tilKomisiGalon.setVisibility(komisiAdmin && !isJual && !isJualBotol ? View.VISIBLE : View.GONE);
         }
         // ⚡ Tandai Prioritas: JUAL air saja (cermin doSave() yang hanya menstempelnya untuk isJual).
         // Reset centang saat disembunyikan — checkbox TETAP hidup di memori walau View-nya GONE, jadi
@@ -4506,6 +4517,12 @@ public class TransactionActivity extends AppCompatActivity {
         } else if (Transaction.TYPE_KEMBALI.equals(trx.getType()) && assignDeviceEligible) {
             // Ambil galon ditugaskan ke perangkat lain → tugas AMBIL GALON di antreannya (TransactionDao.insert).
             trx.setAssignedDeviceUuid(s.assignedDeviceUuid);
+        }
+        if (Transaction.TYPE_KEMBALI.equals(trx.getType()) && komisiAdmin && etKomisiGalon != null) {
+            // 💰 Admin menetapkan komisi per galon (dibekukan di transaksi); nilainya diingat untuk berikutnya.
+            double komisi = com.crowja.damiupos.util.GalonCommission.parse(etKomisiGalon);
+            trx.setGalonCommission(komisi);
+            com.crowja.damiupos.util.GalonCommission.remember(this, komisi);
         }
         double hargaGR = 0;
         int rusak = 0;

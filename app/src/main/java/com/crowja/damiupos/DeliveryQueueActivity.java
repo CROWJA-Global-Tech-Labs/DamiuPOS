@@ -3757,8 +3757,16 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     *  dipasang di kaki kartu antrian yang sama dengan {@link #bindOrderNote}, di KEEMPAT
     *  adapter yang memakai item_other_device_compact.xml. */
    static void bindPickupOnlyBadge(TextView tv, boolean pickupOnly) {
+      bindPickupOnlyBadge(tv, pickupOnly, 0);
+   }
+
+   /** Sama, plus komisi per galon tugas ini (💰, dibayar ke yang menyelesaikan) bila > 0. */
+   static void bindPickupOnlyBadge(TextView tv, boolean pickupOnly, double commissionPerGalon) {
       if (tv != null) {
          tv.setVisibility(pickupOnly ? View.VISIBLE : View.GONE);
+         tv.setText(commissionPerGalon > 0
+               ? "↩ AMBIL SAJA · 💰 " + com.crowja.damiupos.util.GalonCommission.rupiah(commissionPerGalon) + "/galon"
+               : "↩ AMBIL SAJA");
       }
    }
 
@@ -16838,7 +16846,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          h.tvMeta.setText(meta.toString());
          double ongkir = q.optDouble("ongkir", (double)0.0F);
          h.tvOngkir.setVisibility(ongkir > (double)0.0F ? 0 : 8);
-         DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, q.optBoolean("pickup_only", false));
+         DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, q.optBoolean("pickup_only", false),
+               q.optDouble("galon_commission", 0));
          DeliveryQueueActivity.this.bindOtherDeviceChips(h.productChips, this.str(q, "items"), q);
          DeliveryQueueActivity.bindLocationLine(h.tvAdminArea, DeliveryQueueActivity.queueLocationLine(c, q, jarakOther));
 
@@ -17131,7 +17140,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             DeliveryQueueActivity.this.bindProductChips(h.productChips, t);
             DeliveryQueueActivity.this.bindDeadlineBadge(h.tvDeadline, t);   // ⏰ batas antar, baris sendiri
             h.tvOngkir.setVisibility(t.getOngkir() > (double)0.0F ? 0 : 8);
-            DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, DeliveryQueueActivity.isPickupOnly(t));
+            DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, DeliveryQueueActivity.isPickupOnly(t), t.commissionPerGalon());
             Customer cust = t.getCustomerId() > 0L ? DeliveryQueueActivity.this.customerDao.getById(t.getCustomerId()) : null;
             if (cust != null && cust.hasOpenIssue()) {
                String note = cust.getIssueNote();
@@ -17399,7 +17408,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          meta.append(DeliveryQueueActivity.orderedSuffix(t) + sourceWaSuffix(t.getSourceWa()));
          h.tvMeta.setText(meta.toString());
          h.tvOngkir.setVisibility(t.getOngkir() > (double)0.0F ? 0 : 8);
-         DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, DeliveryQueueActivity.isPickupOnly(t));
+         DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, DeliveryQueueActivity.isPickupOnly(t), t.commissionPerGalon());
          DeliveryQueueActivity.this.bindProductChips(h.productChips, t);
          Customer custAA = t.getCustomerId() > 0L ? DeliveryQueueActivity.this.customerDao.getById(t.getCustomerId()) : null;
          DeliveryQueueActivity.bindLocationLine(h.tvAdminArea,

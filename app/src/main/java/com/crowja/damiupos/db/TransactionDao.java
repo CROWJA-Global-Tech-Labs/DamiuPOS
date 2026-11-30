@@ -84,6 +84,10 @@ public class TransactionDao {
             values.put(DatabaseHelper.COL_GALON_TYPE_SOURCE, "staff");
             if (trx.getGalonSpec() != null) values.put(DatabaseHelper.COL_GALON_SPEC, trx.getGalonSpec());
         }
+        // 💰 Komisi galon kembali yang diisi ADMIN (KEMBALI berdiri sendiri). Null = server yang menetapkan.
+        if (Transaction.TYPE_KEMBALI.equals(trx.getType()) && trx.getGalonCommission() != null) {
+            values.put(DatabaseHelper.COL_GALON_COMMISSION, Math.max(0, trx.getGalonCommission()));
+        }
         values.put(DatabaseHelper.COL_ONGKIR, trx.getOngkir());
         values.put(DatabaseHelper.COL_DISKON, trx.getDiskon());
         values.put(DatabaseHelper.COL_ONGKIR_TYPE,
@@ -1092,6 +1096,9 @@ public class TransactionDao {
         t.setGalonType(getStr(c, DatabaseHelper.COL_GALON_TYPE));
         t.setGalonTypeSource(getStr(c, DatabaseHelper.COL_GALON_TYPE_SOURCE));
         t.setGalonSpec(getStr(c, DatabaseHelper.COL_GALON_SPEC));
+        int gc = c.getColumnIndex(DatabaseHelper.COL_GALON_COMMISSION);
+        t.setGalonCommission(gc >= 0 && !c.isNull(gc) ? c.getDouble(gc) : null);
+        t.setGalonCommissionSource(getStr(c, DatabaseHelper.COL_GALON_COMMISSION_SOURCE));
     }
 
     /**
