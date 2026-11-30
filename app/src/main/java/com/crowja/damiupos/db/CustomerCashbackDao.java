@@ -15,7 +15,7 @@ import java.util.UUID;
  * MAUPUN HP ini). Saldo = Σcredit − Σusage, dipagari 0. Kalau saldo disimpan sebagai satu angka,
  * dua perangkat yang memotong bersamaan akan saling menimpa lewat LWW dan uang pelanggan hilang;
  * dengan buku besar, dua baris pemakaian itu justru menjumlah dengan benar setelah sync.
- * Cermin persis {@code App\Support\RefundBalance} di server.
+ * Cermin persis {@code App\Support\CashbackBalance} di server.
  *
  * <p>Baris yang ditulis di sini ditandai kotor ({@code synced=0}) → ikut push berikutnya.
  */

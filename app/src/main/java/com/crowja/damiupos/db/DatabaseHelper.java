@@ -1024,7 +1024,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     // CASHBACK pelanggan — buku besar saldo cashback: 'credit' (diberikan, ditulis web) dan
     // 'usage' (dipotong saat pelanggan beli lagi; ditulis web ATAU HP). Saldo = Σcredit − Σusage,
     // TIDAK pernah disimpan sebagai kolom angka: dua perangkat yang memotong bersamaan akan saling
-    // menimpa. Branch-wide dua-arah, cermin customer_refunds di server (App\Support\RefundBalance).
+    // menimpa. Branch-wide dua-arah, cermin customer_refunds di server (App\Support\CashbackBalance).
     public static final String TABLE_CUSTOMER_REFUNDS = "customer_refunds";
     public static final String COL_CASHBACK_CUSTOMER_ID = "customer_id";   // local ref → customers._id
     public static final String COL_CASHBACK_KIND = "kind";                 // credit | usage

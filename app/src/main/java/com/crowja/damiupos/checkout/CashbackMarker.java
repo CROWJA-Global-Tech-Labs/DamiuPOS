@@ -23,10 +23,13 @@ public final class CashbackMarker {
 
     private static final Pattern AMOUNT = Pattern.compile("\\[(?:" + TAG_ALTERNATION + ") Rp ([0-9.]+)\\]");
 
+    /** Awal penanda yang ditulis — harfiah supaya SyncParityTest web bisa mencocokkannya. */
+    public static final String WRITE_PREFIX = "[CASHBACK Rp ";
+
     /** Penanda untuk ditulis ke catatan transaksi baru. */
     public static String format(double amount) {
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
-        return "[" + TAG + " Rp " + nf.format(Math.round(amount)) + "]";
+        return WRITE_PREFIX + nf.format(Math.round(amount)) + "]";
     }
 
     /** Nominal penanda cashback (baru atau lama) di catatan; 0 bila tak ada. */
