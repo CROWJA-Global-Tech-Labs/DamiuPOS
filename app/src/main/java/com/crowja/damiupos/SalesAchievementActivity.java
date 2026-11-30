@@ -408,6 +408,12 @@ public class SalesAchievementActivity extends AppCompatActivity {
 
         boolean empty = rows.isEmpty();
         tvStaffHeader.setVisibility(empty ? View.GONE : View.VISIBLE);
+        // Target dinilai atas periode gaji (bisa beda dari rentang terpilih, mis. "Hari Ini") — sebutkan.
+        boolean anyTarget = false;
+        for (JSONObject r : rows) if (r.optJSONObject("target") != null) { anyTarget = true; break; }
+        JSONObject tp = res.optJSONObject("target_period");
+        tvStaffHeader.setText(anyTarget && tp != null
+                ? "Per Karyawan  ·  Target " + tp.optString("label", "") : "Per Karyawan");
         tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty) {
             // Periode cut-off yang BARU MULAI wajar kosong (hari pertama periode belum ada
@@ -534,6 +540,21 @@ public class SalesAchievementActivity extends AppCompatActivity {
                 h.barShare.setLayoutParams(lp);
             });
 
+            // Target periode gaji: Target · Berjalan · Kurang (Lebih bila sudah tercapai).
+            JSONObject t = r.optJSONObject("target");
+            if (t != null && t.optInt("target", 0) > 0) {
+                h.tvTargetValue.setText(num(t.optInt("target", 0)));
+                h.tvRunValue.setText(trimNum(t.optDouble("actual", 0)));
+                double lack = t.optDouble("target", 0) - t.optDouble("actual", 0);
+                boolean done = t.optBoolean("achieved", false) || lack <= 0;
+                h.tvShortLabel.setText(done ? "Lebih" : "Kurang");
+                h.tvShortValue.setText(trimNum(Math.abs(lack)));
+                h.tvShortValue.setTextColor(done ? 0xFF2E7D32 : 0xFFC62828);
+                h.rowTarget.setVisibility(View.VISIBLE);
+            } else {
+                h.rowTarget.setVisibility(View.GONE);
+            }
+
             JSONArray prods = r.optJSONArray("products");
             if (prods != null && prods.length() > 0) {
                 StringBuilder sb = new StringBuilder();
@@ -565,7 +586,8 @@ public class SalesAchievementActivity extends AppCompatActivity {
 
         class VH extends RecyclerView.ViewHolder {
             TextView tvRank, tvName, tvGalon, tvMeta, tvProducts;
-            View barShare;
+            TextView tvTargetValue, tvRunValue, tvShortValue, tvShortLabel;
+            View barShare, rowTarget;
 
             VH(View v) {
                 super(v);
@@ -575,6 +597,11 @@ public class SalesAchievementActivity extends AppCompatActivity {
                 tvMeta = v.findViewById(R.id.tvMeta);
                 tvProducts = v.findViewById(R.id.tvProducts);
                 barShare = v.findViewById(R.id.barShare);
+                rowTarget = v.findViewById(R.id.rowTarget);
+                tvTargetValue = v.findViewById(R.id.tvTargetValue);
+                tvRunValue = v.findViewById(R.id.tvRunValue);
+                tvShortValue = v.findViewById(R.id.tvShortValue);
+                tvShortLabel = v.findViewById(R.id.tvShortLabel);
             }
         }
     }
