@@ -365,7 +365,7 @@ public class SyncSettings {
     public void markCustomerRepulled()   { settings.set(K_REPULL_CUSTOMERS, "1"); }
 
     /**
-     * Tarik-ulang PENUH buku besar Hutang/Refund dari epoch, SEKALI per versi kunci — lalu
+     * Tarik-ulang PENUH buku besar Hutang/Cashback dari epoch, SEKALI per versi kunci — lalu
      * {@code SyncEngine.pruneStaleRows} membuang baris lokal yang ternyata TAK ADA di server.
      *
      * <p>Kenapa perlu: saldo = Σdebt − Σpayment, jadi SATU baris yang beda saja membuat angkanya

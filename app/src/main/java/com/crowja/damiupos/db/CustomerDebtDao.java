@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * HUTANG pelanggan (sisi perangkat) — piutang depot, kebalikan {@link CustomerRefundDao}.
+ * HUTANG pelanggan (sisi perangkat) — piutang depot, kebalikan {@link CustomerCashbackDao}.
  *
  * <p>Bentuknya BUKU BESAR, bukan kolom saldo: baris {@code debt} (pelanggan berhutang — lahir dari
  * penjualan berbayar "HUTANG" atau dicatat manual) dan baris {@code payment} (pelunasan, boleh

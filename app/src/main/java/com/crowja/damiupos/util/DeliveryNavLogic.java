@@ -18,7 +18,7 @@ import java.util.Map;
  *   <li>URL rute Google Maps (dir_action=navigate, batas 10 titik, koordinat desimal polos);</li>
  *   <li>perhentian AKTIF = perhentian rit pertama (urutan rit) yang masih menunggu diantar;</li>
  *   <li>teks uang "Rp 45.000" + label tagihan (Tagih / Lunas / Hutang tidak ditagih), dengan
- *       potongan saldo refund & hutang lama di pintu ({@link DoorMoney}).</li>
+ *       potongan saldo cashback & hutang lama di pintu ({@link DoorMoney}).</li>
  * </ul>
  */
 public final class DeliveryNavLogic {
@@ -235,35 +235,35 @@ public final class DeliveryNavLogic {
 
     /**
      * Uang di PINTU sebuah order — angka yang sama dengan popup Detail/Preview antrean
-     * ("Dari saldo refund" / "Total setelah refund" / "Hutang sebelumnya"), bukan total_harga kotor
-     * saja: saldo refund yang sudah memotong order ini TIDAK ditagih lagi, hutang LAMA yang ditagih di
+     * ("Dari saldo cashback" / "Total setelah cashback" / "Hutang sebelumnya"), bukan total_harga kotor
+     * saja: saldo cashback yang sudah memotong order ini TIDAK ditagih lagi, hutang LAMA yang ditagih di
      * pintu ini ikut ditagih.
      */
     public static final class DoorMoney {
         /** total_harga (kotor). */
         public final double total;
-        /** Saldo refund yang memotong order ini (buku besar customer_refunds). */
-        public final double refundUsed;
+        /** Saldo cashback yang memotong order ini (buku besar customer_refunds). */
+        public final double cashbackUsed;
         /** Hutang LAMA pelanggan (di luar order ini & hutang segar leg saudara checkout). */
         public final double oldDebt;
         /** Hutang lama ditagih di pintu INI (order tunggal: selalu; leg checkout: hanya pintu tagihnya). */
         public final boolean debtHere;
 
-        public DoorMoney(double total, double refundUsed, double oldDebt, boolean debtHere) {
+        public DoorMoney(double total, double cashbackUsed, double oldDebt, boolean debtHere) {
             this.total = finite(total);
-            this.refundUsed = Math.max(0, finite(refundUsed));
+            this.cashbackUsed = Math.max(0, finite(cashbackUsed));
             this.oldDebt = Math.max(0, finite(oldDebt));
             this.debtHere = debtHere;
         }
 
-        /** Tanpa potongan refund & tanpa hutang lama. */
+        /** Tanpa potongan cashback & tanpa hutang lama. */
         public static DoorMoney plain(double total) {
             return new DoorMoney(total, 0, 0, true);
         }
 
-        /** Penjualan setelah dipotong saldo refund (≥ 0) — "Total setelah refund" antrean / "Sisa dibayar" struk. */
-        public double saleAfterRefund() {
-            return Math.max(0, total - refundUsed);
+        /** Penjualan setelah dipotong saldo cashback (≥ 0) — "Total setelah cashback" antrean / "Sisa dibayar" struk. */
+        public double saleAfterCashback() {
+            return Math.max(0, total - cashbackUsed);
         }
 
         /** Hutang lama yang DITAGIH di pintu ini (pintu lain leg checkout → 0). */
@@ -300,20 +300,20 @@ public final class DeliveryNavLogic {
     public static String collectSummary(DoorMoney m, String debtDay) {
         double debt = m.debtDue();
         if (Math.round(debt) <= 0) return "";
-        double sale = m.saleAfterRefund();
+        double sale = m.saleAfterCashback();
         String day = debtDay != null && !debtDay.trim().isEmpty() ? debtDay.trim() : "lama";
         if (Math.round(sale) <= 0) return "💰 Tagih hutang " + day + " " + rupiah(debt);
         return "💰 Tagih " + rupiah(sale + debt) + " (pesanan " + rupiah(sale) + " + hutang " + day + " " + rupiah(debt) + ")";
     }
 
     /**
-     * Rupiah yang DITAGIH kurir di pintu ini: penjualan setelah refund (hanya bila memang ditagih
+     * Rupiah yang DITAGIH kurir di pintu ini: penjualan setelah cashback (hanya bila memang ditagih
      * sekarang) + hutang lama pintu ini. HUTANG / CASH BON → 0: pelanggan tak membayar sekarang.
      */
     public static double dueAtDoor(PayKind kind, DoorMoney m) {
         switch (kind) {
             case COLLECT:
-                return m.saleAfterRefund() + m.debtDue();
+                return m.saleAfterCashback() + m.debtDue();
             case PAID:
             case FREE:
                 return m.debtDue();
@@ -325,7 +325,7 @@ public final class DeliveryNavLogic {
     }
 
     /**
-     * Jenis untuk WARNA baris uang: tagihan yang habis tertutup saldo refund tampil sebagai lunas,
+     * Jenis untuk WARNA baris uang: tagihan yang habis tertutup saldo cashback tampil sebagai lunas,
      * order lunas/gratis yang masih membawa hutang lama tampil sebagai tagihan.
      */
     public static PayKind displayKind(PayKind kind, DoorMoney m) {
@@ -345,7 +345,7 @@ public final class DeliveryNavLogic {
     }
 
     /**
-     * Sama, dengan potongan saldo refund & hutang lama: angkanya = yang DITAGIH di pintu
+     * Sama, dengan potongan saldo cashback & hutang lama: angkanya = yang DITAGIH di pintu
      * ({@link #dueAtDoor}); rinciannya di {@link #payHint(PayKind, DoorMoney)}.
      */
     public static String payLine(PayKind kind, DoorMoney money, String methodLabel) {
@@ -362,7 +362,7 @@ public final class DeliveryNavLogic {
                 return Math.round(due) > 0 ? rupiah(due) + " · hutang lama" : "Tanpa tagihan";
             case COLLECT:
             default:
-                if (Math.round(due) <= 0) return "Lunas (saldo refund)";
+                if (Math.round(due) <= 0) return "Lunas (saldo cashback)";
                 return rupiah(due) + (m.isEmpty() ? "" : " · " + m);
         }
     }
@@ -374,22 +374,22 @@ public final class DeliveryNavLogic {
 
     /**
      * Sama, plus rincian bila angkanya bukan total_harga polos: "Total pesanan Rp 45.000 − saldo
-     * refund Rp 20.000" dan/atau "+ hutang lama Rp 15.000" — supaya cocok dengan popup Tandai Selesai.
+     * cashback Rp 20.000" dan/atau "+ hutang lama Rp 15.000" — supaya cocok dengan popup Tandai Selesai.
      */
     public static String payHint(PayKind kind, DoorMoney money) {
         double due = dueAtDoor(kind, money);
         double debt = money.debtDue();
-        boolean refunded = Math.round(money.refundUsed) > 0;
+        boolean hasCashback = Math.round(money.cashbackUsed) > 0;
         switch (kind) {
             case COLLECT: {
                 if (Math.round(due) <= 0) {
-                    return "Sudah tertutup saldo refund " + rupiah(Math.min(money.refundUsed, money.total))
+                    return "Sudah tertutup saldo cashback " + rupiah(Math.min(money.cashbackUsed, money.total))
                             + " — jangan ditagih.";
                 }
                 StringBuilder sb = new StringBuilder("Tagih ").append(rupiah(due)).append(" dari pelanggan.");
-                if (refunded) {
+                if (hasCashback) {
                     sb.append("\nTotal pesanan ").append(rupiah(money.total))
-                            .append(" − saldo refund ").append(rupiah(Math.min(money.refundUsed, money.total)));
+                            .append(" − saldo cashback ").append(rupiah(Math.min(money.cashbackUsed, money.total)));
                 }
                 if (Math.round(debt) > 0) {
                     sb.append("\n+ hutang lama ").append(rupiah(debt));
@@ -402,7 +402,7 @@ public final class DeliveryNavLogic {
                         : "Sudah dibayar — jangan ditagih lagi.";
             case HUTANG:
             case CASH_BON:
-                return rupiah(money.saleAfterRefund()) + " dicatat hutang pelanggan — jangan ditagih sekarang.";
+                return rupiah(money.saleAfterCashback()) + " dicatat hutang pelanggan — jangan ditagih sekarang.";
             case FREE:
             default:
                 return Math.round(debt) > 0 ? "Tagih hutang lama " + rupiah(debt) + "." : "";

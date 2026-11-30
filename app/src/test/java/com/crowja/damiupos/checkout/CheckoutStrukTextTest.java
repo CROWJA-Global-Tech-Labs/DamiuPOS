@@ -102,14 +102,14 @@ public class CheckoutStrukTextTest {
         CheckoutStrukText.Leg a = leg(1, "Rumah", "A", 1, 6000, 2000, "TUNAI");
         CheckoutStrukText.Leg b = leg(2, "Kedai", "B", 2, 6000, 1500, "TUNAI");
         a.debtPaid = 10000;      // "Sekalian Lunasi Hutang" — ditagih di pintu leg utama
-        b.refundUsed = 5000;     // saldo refund dialokasikan ke leg 2
+        b.cashbackUsed = 5000;     // saldo cashback dialokasikan ke leg 2
         CheckoutStrukText.Footer f = new CheckoutStrukText.Footer();
         f.debtOriginLabel = "Pembelian Sebelumnya DMU-OLD";
         String text = CheckoutStrukText.compose(Arrays.asList(a, b), 2, f);
         assertTrue(text, text.contains("\nSisa Pembayaran (Pembelian Sebelumnya DMU-OLD): Rp10.000"));
         // Ada potongan / pelunasan hutang → label bayar tak dilebur ke *Total* (sama dengan order tunggal).
         assertTrue(text, text.contains("\n*Total: Rp33.000*\n"));
-        assertTrue(text, text.contains("\nDipotong saldo refund: -Rp5.000"));
+        assertTrue(text, text.contains("\nDipotong saldo cashback: -Rp5.000"));
         assertTrue(text, text.contains("\n*Sisa dibayar: Rp28.000*\n"));
         assertTrue(text, text.contains("\nBayar per lokasi: Rumah Rp18.000 · Kedai Rp10.000"));
         assertEquals(18000, a.doorAmount(), 0.001);

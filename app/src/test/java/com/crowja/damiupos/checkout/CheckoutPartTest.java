@@ -22,7 +22,7 @@ import java.util.List;
 /**
  * Aturan murni satu bagian checkout multi-lokasi di HP: tiap bagian dihargai persis seperti order
  * tunggal ke lokasinya (ongkir Per Botol / Borongan / Tanpa, max(1, galon), botol BELI per leg),
- * default ongkir dari tarif lokasi saja, gerbang wajib ongkir, pembagian rakus saldo/refund & galon
+ * default ongkir dari tarif lokasi saja, gerbang wajib ongkir, pembagian rakus saldo/cashback & galon
  * kembali, tanggal dasar (tanggal mundur dinaikkan ke sekarang), dan catatan per lokasi.
  */
 public class CheckoutPartTest {
@@ -227,10 +227,10 @@ public class CheckoutPartTest {
         assertArrayEquals(new double[]{0, 0}, CheckoutPart.allocate(-5, totals), EPS);
         assertEquals(0, CheckoutPart.allocate(100, null).length);
 
-        // Refund dibagi SESUDAH saldo komisi: plafon = total leg − saldo leg.
+        // Cashback dibagi SESUDAH saldo komisi: plafon = total leg − saldo leg.
         double[] saldo = CheckoutPart.allocate(10000, totals);
-        double[] refund = CheckoutPart.allocate(20000, new double[]{totals[0] - saldo[0], totals[1] - saldo[1]});
-        assertArrayEquals(new double[]{0, 13000}, refund, EPS);
+        double[] cashback = CheckoutPart.allocate(20000, new double[]{totals[0] - saldo[0], totals[1] - saldo[1]});
+        assertArrayEquals(new double[]{0, 13000}, cashback, EPS);
     }
 
     @Test public void defaultKembaliCappedByHeldGalon() {

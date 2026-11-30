@@ -176,14 +176,14 @@ public class DeliveryNavLogicTest {
         assertEquals("", DeliveryNavLogic.payHint(PayKind.FREE, 0));
     }
 
-    // ---------------------------------------------------------------- uang di pintu (refund & hutang lama)
+    // ---------------------------------------------------------------- uang di pintu (cashback & hutang lama)
 
-    @Test public void refundSaldoIsNotCollectedAgain() {
-        // Rp 45.000 dengan saldo refund Rp 20.000 → antrean "Total setelah refund: Rp 25.000".
+    @Test public void cashbackSaldoIsNotCollectedAgain() {
+        // Rp 45.000 dengan saldo cashback Rp 20.000 → antrean "Total setelah cashback: Rp 25.000".
         DeliveryNavLogic.DoorMoney m = new DeliveryNavLogic.DoorMoney(45000, 20000, 0, true);
         assertEquals(25000, DeliveryNavLogic.dueAtDoor(PayKind.COLLECT, m), 0.001);
         assertEquals("Rp 25.000 · Tunai", DeliveryNavLogic.payLine(PayKind.COLLECT, m, "Tunai"));
-        assertEquals("Tagih Rp 25.000 dari pelanggan.\nTotal pesanan Rp 45.000 − saldo refund Rp 20.000",
+        assertEquals("Tagih Rp 25.000 dari pelanggan.\nTotal pesanan Rp 45.000 − saldo cashback Rp 20.000",
                 DeliveryNavLogic.payHint(PayKind.COLLECT, m));
         assertEquals(PayKind.COLLECT, DeliveryNavLogic.displayKind(PayKind.COLLECT, m));
     }
@@ -196,10 +196,10 @@ public class DeliveryNavLogicTest {
                 DeliveryNavLogic.payHint(PayKind.COLLECT, m));
     }
 
-    @Test public void refundAndOldDebtTogether() {
+    @Test public void cashbackAndOldDebtTogether() {
         DeliveryNavLogic.DoorMoney m = new DeliveryNavLogic.DoorMoney(45000, 20000, 15000, true);
         assertEquals(40000, DeliveryNavLogic.dueAtDoor(PayKind.COLLECT, m), 0.001);
-        assertEquals("Tagih Rp 40.000 dari pelanggan.\nTotal pesanan Rp 45.000 − saldo refund Rp 20.000"
+        assertEquals("Tagih Rp 40.000 dari pelanggan.\nTotal pesanan Rp 45.000 − saldo cashback Rp 20.000"
                 + "\n+ hutang lama Rp 15.000", DeliveryNavLogic.payHint(PayKind.COLLECT, m));
     }
 
@@ -210,11 +210,11 @@ public class DeliveryNavLogicTest {
         assertEquals("Tagih Rp 45.000 dari pelanggan.", DeliveryNavLogic.payHint(PayKind.COLLECT, m));
     }
 
-    @Test public void orderFullyCoveredByRefundShowsAsPaid() {
+    @Test public void orderFullyCoveredByCashbackShowsAsPaid() {
         DeliveryNavLogic.DoorMoney m = new DeliveryNavLogic.DoorMoney(45000, 50000, 0, true);
         assertEquals(0, DeliveryNavLogic.dueAtDoor(PayKind.COLLECT, m), 0.001);
-        assertEquals("Lunas (saldo refund)", DeliveryNavLogic.payLine(PayKind.COLLECT, m, "Tunai"));
-        assertEquals("Sudah tertutup saldo refund Rp 45.000 — jangan ditagih.",
+        assertEquals("Lunas (saldo cashback)", DeliveryNavLogic.payLine(PayKind.COLLECT, m, "Tunai"));
+        assertEquals("Sudah tertutup saldo cashback Rp 45.000 — jangan ditagih.",
                 DeliveryNavLogic.payHint(PayKind.COLLECT, m));
         assertEquals(PayKind.PAID, DeliveryNavLogic.displayKind(PayKind.COLLECT, m));
     }
@@ -253,7 +253,7 @@ public class DeliveryNavLogicTest {
         // Angka rusak dari DB tak boleh jadi "NaN".
         DeliveryNavLogic.DoorMoney bad = new DeliveryNavLogic.DoorMoney(Double.NaN, Double.NaN, -5, true);
         assertEquals(0, bad.total, 0.001);
-        assertEquals(0, bad.refundUsed, 0.001);
+        assertEquals(0, bad.cashbackUsed, 0.001);
         assertEquals(0, bad.oldDebt, 0.001);
     }
 

@@ -282,15 +282,15 @@ public class TransactionActivity extends AppCompatActivity {
     // --- Gunakan Saldo Komisi (muncul saat pelanggan = reseller, mode JUAL) ---
     private View cardUseSaldo, layoutSaldoPotong, layoutSaldoBreakdown;
     private com.google.android.material.checkbox.MaterialCheckBox cbUseSaldo;
-    // --- Potong Saldo Refund (semua pelanggan) ---
-    private com.google.android.material.card.MaterialCardView cardUseRefund;
-    private com.google.android.material.checkbox.MaterialCheckBox cbUseRefund;
-    private TextView tvSaldoRefund;
-    private View layoutRefundPotong;
-    private com.google.android.material.textfield.TextInputEditText etRefundDipotong;
-    private View layoutRefundBreakdown;
-    private TextView tvDipotongRefund;
-    private double refundSaldo;   // saldo refund pelanggan terpilih
+    // --- Potong Saldo Cashback (semua pelanggan) ---
+    private com.google.android.material.card.MaterialCardView cardUseCashback;
+    private com.google.android.material.checkbox.MaterialCheckBox cbUseCashback;
+    private TextView tvSaldoCashback;
+    private View layoutCashbackPotong;
+    private com.google.android.material.textfield.TextInputEditText etCashbackDipotong;
+    private View layoutCashbackBreakdown;
+    private TextView tvDipotongCashback;
+    private double cashbackSaldo;   // saldo cashback pelanggan terpilih
     private TextView tvSaldoKomisi, tvSisaBayar, tvDipotongSaldo;
     private TextInputEditText etSaldoDipotong;
     private double resellerSaldo = 0;   // saldo komisi pelanggan reseller terpilih
@@ -596,7 +596,7 @@ public class TransactionActivity extends AppCompatActivity {
         etHargaBotolJual.addTextChangedListener(calcWatcher);
 
         setupUseSaldoCard();
-        setupUseRefundCard();
+        setupUseCashbackCard();
         setupPrioritasCard();
 
         etOngkir.addTextChangedListener(new TextWatcher() {
@@ -1738,25 +1738,25 @@ public class TransactionActivity extends AppCompatActivity {
                 }
             }
         }
-        // Kartu "Potong Saldo Refund": SEMUA pelanggan (mode JUAL) yang punya saldo refund.
-        // Auto-tercentang — refund memang dimaksudkan langsung memotong pembelian berikutnya;
+        // Kartu "Potong Saldo Cashback": SEMUA pelanggan (mode JUAL) yang punya saldo cashback.
+        // Auto-tercentang — cashback memang dimaksudkan langsung memotong pembelian berikutnya;
         // operator tetap bisa melepasnya bila pelanggan minta saldonya disimpan dulu.
-        refundSaldo = 0;
-        if (cardUseRefund != null) {
+        cashbackSaldo = 0;
+        if (cardUseCashback != null) {
             if (!payoutMode && isJualSelected() && selectedCustomerId > 0) {
-                refundSaldo = new com.crowja.damiupos.db.CustomerRefundDao(DatabaseHelper.getInstance(this))
+                cashbackSaldo = new com.crowja.damiupos.db.CustomerCashbackDao(DatabaseHelper.getInstance(this))
                         .balanceFor(selectedCustomerId);
             }
-            if (refundSaldo > 0) {
+            if (cashbackSaldo > 0) {
                 NumberFormat nfr = NumberFormat.getInstance(new Locale("id", "ID"));
-                tvSaldoRefund.setText("Saldo refund tersedia: Rp " + nfr.format(Math.round(refundSaldo))
+                tvSaldoCashback.setText("Saldo cashback tersedia: Rp " + nfr.format(Math.round(cashbackSaldo))
                         + " — otomatis dipotong dari tagihan ini.");
-                cardUseRefund.setVisibility(View.VISIBLE);
-                if (cbUseRefund != null && !cbUseRefund.isChecked()) cbUseRefund.setChecked(true);
+                cardUseCashback.setVisibility(View.VISIBLE);
+                if (cbUseCashback != null && !cbUseCashback.isChecked()) cbUseCashback.setChecked(true);
             } else {
-                if (cbUseRefund != null) cbUseRefund.setChecked(false);
-                if (etRefundDipotong != null) etRefundDipotong.setText("");
-                cardUseRefund.setVisibility(View.GONE);
+                if (cbUseCashback != null) cbUseCashback.setChecked(false);
+                if (etCashbackDipotong != null) etCashbackDipotong.setText("");
+                cardUseCashback.setVisibility(View.GONE);
             }
         }
 
@@ -1785,40 +1785,40 @@ public class TransactionActivity extends AppCompatActivity {
         updateResellerLabel();
     }
 
-    /** Kartu "Potong Saldo Refund" — cermin kartu saldo komisi, tapi berlaku untuk SEMUA
+    /** Kartu "Potong Saldo Cashback" — cermin kartu saldo komisi, tapi berlaku untuk SEMUA
      *  pelanggan dan tercentang otomatis saat pelanggan bersaldo dipilih. */
-    private void setupUseRefundCard() {
-        cardUseRefund = findViewById(R.id.cardUseRefund);
-        cbUseRefund = findViewById(R.id.cbUseRefund);
-        tvSaldoRefund = findViewById(R.id.tvSaldoRefund);
-        layoutRefundPotong = findViewById(R.id.layoutRefundPotong);
-        etRefundDipotong = findViewById(R.id.etRefundDipotong);
-        layoutRefundBreakdown = findViewById(R.id.layoutRefundBreakdown);
-        tvDipotongRefund = findViewById(R.id.tvDipotongRefund);
-        if (cbUseRefund == null) return;
+    private void setupUseCashbackCard() {
+        cardUseCashback = findViewById(R.id.cardUseCashback);
+        cbUseCashback = findViewById(R.id.cbUseCashback);
+        tvSaldoCashback = findViewById(R.id.tvSaldoCashback);
+        layoutCashbackPotong = findViewById(R.id.layoutCashbackPotong);
+        etCashbackDipotong = findViewById(R.id.etCashbackDipotong);
+        layoutCashbackBreakdown = findViewById(R.id.layoutCashbackBreakdown);
+        tvDipotongCashback = findViewById(R.id.tvDipotongCashback);
+        if (cbUseCashback == null) return;
 
-        cbUseRefund.setOnCheckedChangeListener((b, checked) -> {
-            layoutRefundPotong.setVisibility(checked ? View.VISIBLE : View.GONE);
-            if (checked && etRefundDipotong.length() == 0) {
-                long prefill = Math.max(0, (long) Math.round(Math.min(lastJualTotal, refundSaldo)));
-                etRefundDipotong.setText(String.valueOf(prefill));
+        cbUseCashback.setOnCheckedChangeListener((b, checked) -> {
+            layoutCashbackPotong.setVisibility(checked ? View.VISIBLE : View.GONE);
+            if (checked && etCashbackDipotong.length() == 0) {
+                long prefill = Math.max(0, (long) Math.round(Math.min(lastJualTotal, cashbackSaldo)));
+                etCashbackDipotong.setText(String.valueOf(prefill));
             }
             updateSisaBayar();
         });
-        etRefundDipotong.addTextChangedListener(new TextWatcher() {
+        etCashbackDipotong.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable s) { updateSisaBayar(); }
         });
     }
 
-    /** Rupiah yang benar-benar dipotong dari saldo REFUND — SISA total sesudah saldo komisi,
+    /** Rupiah yang benar-benar dipotong dari saldo CASHBACK — SISA total sesudah saldo komisi,
      *  supaya dua potongan tak pernah menjumlah melebihi tagihan. */
-    private double refundDipotong() {
-        if (cbUseRefund == null || !cbUseRefund.isChecked()) return 0;
-        double v = parseDoubleOr(etRefundDipotong, 0);
+    private double cashbackDipotong() {
+        if (cbUseCashback == null || !cbUseCashback.isChecked()) return 0;
+        double v = parseDoubleOr(etCashbackDipotong, 0);
         if (v < 0) v = 0;
-        if (v > refundSaldo) v = refundSaldo;
+        if (v > cashbackSaldo) v = cashbackSaldo;
         double sisa = Math.max(0, lastJualTotal - saldoDipotong());
         if (v > sisa) v = sisa;
         return v;
@@ -1836,19 +1836,19 @@ public class TransactionActivity extends AppCompatActivity {
 
     private void updateSisaBayar() {
         if (layoutSaldoBreakdown == null) return;
-        // Rincian potongan (saldo komisi &/atau saldo refund) ditampilkan di DALAM kartu Total.
+        // Rincian potongan (saldo komisi &/atau saldo cashback) ditampilkan di DALAM kartu Total.
         boolean pakaiSaldo = cbUseSaldo != null && cbUseSaldo.isChecked();
         double dipotong = pakaiSaldo ? saldoDipotong() : 0;
-        double dipotongRefund = refundDipotong();
-        double sisa = Math.max(0, lastJualTotal - dipotong - dipotongRefund);
+        double dipotongCashback = cashbackDipotong();
+        double sisa = Math.max(0, lastJualTotal - dipotong - dipotongCashback);
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
         if (tvDipotongSaldo != null) tvDipotongSaldo.setText("− Rp " + nf.format(Math.round(dipotong)));
-        if (tvDipotongRefund != null) tvDipotongRefund.setText("− Rp " + nf.format(Math.round(dipotongRefund)));
+        if (tvDipotongCashback != null) tvDipotongCashback.setText("− Rp " + nf.format(Math.round(dipotongCashback)));
         if (tvSisaBayar != null) tvSisaBayar.setText("Rp " + nf.format(Math.round(sisa)));
-        if (layoutRefundBreakdown != null) {
-            layoutRefundBreakdown.setVisibility(dipotongRefund > 0 ? View.VISIBLE : View.GONE);
+        if (layoutCashbackBreakdown != null) {
+            layoutCashbackBreakdown.setVisibility(dipotongCashback > 0 ? View.VISIBLE : View.GONE);
         }
-        layoutSaldoBreakdown.setVisibility((pakaiSaldo || dipotongRefund > 0) ? View.VISIBLE : View.GONE);
+        layoutSaldoBreakdown.setVisibility((pakaiSaldo || dipotongCashback > 0) ? View.VISIBLE : View.GONE);
     }
 
     // --- Items UI ---
@@ -4176,7 +4176,7 @@ public class TransactionActivity extends AppCompatActivity {
         /** Checkout: nama tujuan SELALU ditulis (order tunggal hanya bila berkoordinat). */
         boolean destAlways;
         String assignedDeviceUuid;
-        double saldoUsed, refundUsed;
+        double saldoUsed, cashbackUsed;
         double diskon;
         String note = "";
     }
@@ -4252,9 +4252,9 @@ public class TransactionActivity extends AppCompatActivity {
         spec.destLat = selectedDestLat;
         spec.destLng = selectedDestLng;
         spec.assignedDeviceUuid = selectedAssignUuid();
-        // Pelanggan reseller membayar sebagian/seluruh order dari saldo komisinya / saldo refund.
+        // Pelanggan reseller membayar sebagian/seluruh order dari saldo komisinya / saldo cashback.
         spec.saldoUsed = isJual ? saldoDipotong() : 0;
-        spec.refundUsed = isJual ? refundDipotong() : 0;
+        spec.cashbackUsed = isJual ? cashbackDipotong() : 0;
         spec.note = etCatatan.getText() != null ? etCatatan.getText().toString().trim() : "";
         SavedRow saved = persistRow(spec, null);
         long newTrxId = saved.id;
@@ -4263,7 +4263,7 @@ public class TransactionActivity extends AppCompatActivity {
         double hargaGR = saved.hargaGR;
         int rusak = saved.rusak;
         double saldoUsed = spec.saldoUsed;
-        double refundUsed = spec.refundUsed;
+        double cashbackUsed = spec.cashbackUsed;
         boolean isFirstRepeatOrder = saved.firstRepeat;
         List<TransactionItem> productBonusGranted = saved.bonusGranted;
 
@@ -4401,10 +4401,10 @@ public class TransactionActivity extends AppCompatActivity {
                 r.putExtra(ReceiptActivity.EXTRA_SALDO_DIPOTONG, saldoUsed);
                 r.putExtra(ReceiptActivity.EXTRA_SALDO_AFTER, Math.max(0, resellerSaldo - saldoUsed));
             }
-            // Potongan SALDO REFUND → struk (foto & teks WA) menampilkan "Dari saldo refund" +
+            // Potongan SALDO CASHBACK → struk (foto & teks WA) menampilkan "Dari saldo cashback" +
             // "Sisa dibayar". Nilainya yang BENAR-BENAR tercatat di buku besar (sudah di-cap DAO).
-            if (refundUsed > 0) {
-                r.putExtra(ReceiptActivity.EXTRA_REFUND_DIPOTONG, refundUsed);
+            if (cashbackUsed > 0) {
+                r.putExtra(ReceiptActivity.EXTRA_CASHBACK_DIPOTONG, cashbackUsed);
             }
 
             if (settingsDao.isPointsEnabled()) {
@@ -4475,9 +4475,9 @@ public class TransactionActivity extends AppCompatActivity {
 
     /**
      * Tulis SATU baris transaksi beserta efek per-barisnya: bonus "Beli N Gratis 1" (+ buku besarnya),
-     * gift produk (leg utama saja), penanda catatan ([PROMOSI]/[SALDO KOMISI]/[REFUND]/[CATATAN ORDER]/
+     * gift produk (leg utama saja), penanda catatan ([PROMOSI]/[SALDO KOMISI]/[CASHBACK]/[CATATAN ORDER]/
      * jadwal tertunda), prioritas (termasuk order kembali pertama), insert, galon kembali berpasangan,
-     * pemakaian saldo refund, dan piutang HUTANG — semuanya ditautkan ke baris INI.
+     * pemakaian saldo cashback, dan piutang HUTANG — semuanya ditautkan ke baris INI.
      *
      * <p>Order tunggal: {@code ctx} null — perilakunya sama persis dengan doSave sebelum pemisahan ini.
      * Leg checkout: {@code ctx} menstempel trio checkout_uuid/seq/size, memakai keputusan order kembali
@@ -4605,13 +4605,12 @@ public class TransactionActivity extends AppCompatActivity {
             String marker = "[SALDO KOMISI Rp " + nfm.format(Math.round(saldoUsed)) + "]";
             catatan = catatan.isEmpty() ? marker : (marker + " " + catatan);
         }
-        // Saldo REFUND dipakai membayar order ini. Seperti saldo komisi, TOTAL TIDAK dikurangi:
-        // refund adalah cara BAYAR, bukan diskon — kalau total dipotong, omzet & bonus penjualan
-        // ikut mengecil dan refund terhitung dua kali.
-        double refundUsed = s.refundUsed;
-        if (refundUsed > 0) {
-            NumberFormat nfr = NumberFormat.getInstance(new Locale("id", "ID"));
-            String marker = "[REFUND Rp " + nfr.format(Math.round(refundUsed)) + "]";
+        // Saldo CASHBACK dipakai membayar order ini. Seperti saldo komisi, TOTAL TIDAK dikurangi:
+        // cashback adalah cara BAYAR, bukan diskon — kalau total dipotong, omzet & bonus penjualan
+        // ikut mengecil dan cashback terhitung dua kali.
+        double cashbackUsed = s.cashbackUsed;
+        if (cashbackUsed > 0) {
+            String marker = com.crowja.damiupos.checkout.CashbackMarker.format(cashbackUsed);
             catatan = catatan.isEmpty() ? marker : (marker + " " + catatan);
         }
         // Catatan Order pelanggan (instruksi pengiriman tetap, mis. "titip satpam") — otomatis
@@ -4717,17 +4716,17 @@ public class TransactionActivity extends AppCompatActivity {
                 pbDao.insert(selectedCustomerId, g.productName, g.jumlah, newTrxId);
             }
         }
-        // Saldo refund terpakai → tulis baris 'usage' di buku besar (dibatasi ulang oleh DAO),
+        // Saldo cashback terpakai → tulis baris 'usage' di buku besar (dibatasi ulang oleh DAO),
         // ditautkan ke uuid transaksi ini supaya jejaknya jelas di web & perangkat lain.
-        if (refundUsed > 0) {
-            new com.crowja.damiupos.db.CustomerRefundDao(DatabaseHelper.getInstance(this))
-                    .spend(selectedCustomerId, refundUsed, transactionDao.getSyncUuidById(newTrxId),
+        if (cashbackUsed > 0) {
+            new com.crowja.damiupos.db.CustomerCashbackDao(DatabaseHelper.getInstance(this))
+                    .spend(selectedCustomerId, cashbackUsed, transactionDao.getSyncUuidById(newTrxId),
                             settingsDao.getCurrentUserName());
         }
 
         // Dibayar HUTANG → catat piutangnya di buku besar. Penjualannya TETAP tercatat penuh
         // (galonnya sudah keluar, jadi omzet & bonus dihitung seperti biasa); yang belum masuk
-        // hanyalah UANGNYA. total_harga SENGAJA tak dikurangi — sama seperti refund, mengurangi
+        // hanyalah UANGNYA. total_harga SENGAJA tak dikurangi — sama seperti cashback, mengurangi
         // total akan menyusutkan omzet sekaligus menghitung hutangnya dua kali. Leg checkout: satu
         // piutang per leg (receipt_no-nya sendiri, checkout_uuid ikut tercatat oleh DAO) — ditagih
         // di pintu leg itu, bukan sebagai "hutang lama" di pintu leg saudaranya.
@@ -4993,7 +4992,7 @@ public class TransactionActivity extends AppCompatActivity {
         });
     }
 
-    /** Total gabungan = Σ total tiap lokasi aktif (dasar potongan saldo komisi & refund). */
+    /** Total gabungan = Σ total tiap lokasi aktif (dasar potongan saldo komisi & cashback). */
     private void updateCheckoutTotal() {
         boolean beli = isBeliSelected();
         double hb = beli ? parseDoubleOr(etHargaBotol, 0) : 0;
@@ -5235,7 +5234,7 @@ public class TransactionActivity extends AppCompatActivity {
      * Simpan checkout: N leg JUAL dalam SATU transaksi DB (semua atau tidak sama sekali), uuid/seq/size
      * bersama, tanggal leg = dasar + (seq−1) detik (dasar = max(tanggal terpilih, sekarang), tertunda =
      * jadwal lanjut). Per leg (persistRow): harga & ongkir lokasinya, perangkatnya, KEMBALI-nya, bonus,
-     * penanda & pemakaian saldo/refund bagiannya, piutang HUTANG-nya. Sekali per checkout (leg utama):
+     * penanda & pemakaian saldo/cashback bagiannya, piutang HUTANG-nya. Sekali per checkout (leg utama):
      * gift produk, pelunasan hutang lama, SATU pencairan saldo komisi gabungan, inbox; lalu Selesaikan
      * (hanya leg perangkat ini), sinkron, dan struk GABUNGAN (ReceiptActivity EXTRA_CHECKOUT_UUID).
      */
@@ -5270,15 +5269,15 @@ public class TransactionActivity extends AppCompatActivity {
         for (int k = 0; k < n; k++) totals[k] = legs.get(k).total(beli, hargaBotol);
         // Gift produk ikut leg UTAMA (persistRow) → ongkir galon gift-nya juga di leg itu.
         if (n > 0) totals[0] += confirmedGiftOngkir(legs.get(0).ongkirType, legs.get(0).ongkirRate);
-        // Saldo komisi lalu saldo refund dibagi RAKUS per leg (tak pernah melebihi total leg-nya).
+        // Saldo komisi lalu saldo cashback dibagi RAKUS per leg (tak pernah melebihi total leg-nya).
         final double[] saldo = CheckoutPart.allocate(saldoDipotong(), totals);
-        final double[] refundCaps = new double[n];
-        for (int k = 0; k < n; k++) refundCaps[k] = totals[k] - saldo[k];
-        final double[] refund = CheckoutPart.allocate(refundDipotong(), refundCaps);
-        double saldoSum = 0, refundSum = 0;
+        final double[] cashbackCaps = new double[n];
+        for (int k = 0; k < n; k++) cashbackCaps[k] = totals[k] - saldo[k];
+        final double[] cashback = CheckoutPart.allocate(cashbackDipotong(), cashbackCaps);
+        double saldoSum = 0, cashbackSum = 0;
         for (int k = 0; k < n; k++) {
             saldoSum += saldo[k];
-            refundSum += refund[k];
+            cashbackSum += cashback[k];
         }
         final String checkoutNote = etCatatan.getText() != null ? etCatatan.getText().toString().trim() : "";
         final List<Product> products = formProducts();
@@ -5310,7 +5309,7 @@ public class TransactionActivity extends AppCompatActivity {
                 s.destAlways = true;
                 s.assignedDeviceUuid = p.assignedDeviceUuid;
                 s.saldoUsed = saldo[k];
-                s.refundUsed = refund[k];
+                s.cashbackUsed = cashback[k];
                 s.note = CheckoutPart.legNote(checkoutNote, p.note);
                 rows[k] = persistRow(s, new CheckoutCtx(checkoutUuid, k + 1, n, firstRepeat));
             }
@@ -5426,7 +5425,7 @@ public class TransactionActivity extends AppCompatActivity {
             r.putExtra(ReceiptActivity.EXTRA_SALDO_DIPOTONG, saldoSum);
             r.putExtra(ReceiptActivity.EXTRA_SALDO_AFTER, Math.max(0, resellerSaldo - saldoSum));
         }
-        if (refundSum > 0) r.putExtra(ReceiptActivity.EXTRA_REFUND_DIPOTONG, refundSum);
+        if (cashbackSum > 0) r.putExtra(ReceiptActivity.EXTRA_CASHBACK_DIPOTONG, cashbackSum);
         if (settingsDao.isPointsEnabled()) {
             // Poin atas dasar GABUNGAN (satu checkout = satu pembelian), dihitung seperti order tunggal.
             double ppa = settingsDao.getPointsPerAmount();

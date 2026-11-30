@@ -596,7 +596,7 @@ public class CustomerDao {
 
     /**
      * {@code _id} SELURUH salinan lokal orang yang sama (grup dedup {@link #dedupKey}), base selalu
-     * ikut. Dipakai buku besar HUTANG & REFUND supaya angkanya di HP identik dengan dashboard.
+     * ikut. Dipakai buku besar HUTANG & CASHBACK supaya angkanya di HP identik dengan dashboard.
      *
      * <p>Web menjumlah hutang lintas SELURUH grup dedup
      * ({@code CustomerController::mergedUuidsFor} → {@code DebtBalance::for}); tanpa ini HP hanya
