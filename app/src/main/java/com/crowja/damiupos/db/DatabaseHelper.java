@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 110;
+    private static final int DATABASE_VERSION = 111;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -349,6 +349,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_GALON_TYPE = "galon_type";
     public static final String COL_GALON_TYPE_SOURCE = "galon_type_source";
     public static final String COL_GALON_SPEC = "galon_spec";
+    /** Komisi per galon tugas galon kembali berdiri sendiri, DIBEKUKAN saat dibuat. HP admin mengisinya
+     *  (input "Komisi per galon"); NULL = server mengisi (cron/agen/tarif buatan-sendiri staf). Sumbernya
+     *  (cron/agent/admin/self) pull-only. Dibayar ke yang menyelesaikan lewat slip gaji web. */
+    public static final String COL_GALON_COMMISSION = "galon_commission";
+    public static final String COL_GALON_COMMISSION_SOURCE = "galon_commission_source";
     /** Token acak per-order untuk link lacak publik web ({base}/track/{token}).
      *  Pelanggan memantau progres + lokasi kurir langsung. Disinkron ke server. */
     public static final String COL_DELIVERY_TOKEN = "delivery_token";
@@ -723,6 +728,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_GALON_TYPE + " TEXT, " +
                     COL_GALON_TYPE_SOURCE + " TEXT, " +
                     COL_GALON_SPEC + " TEXT, " +
+                    COL_GALON_COMMISSION + " REAL, " +
+                    COL_GALON_COMMISSION_SOURCE + " TEXT, " +
                     COL_CHECKOUT_UUID + " TEXT, " +
                     COL_CHECKOUT_SEQ + " INTEGER, " +
                     COL_CHECKOUT_SIZE + " INTEGER, " +
@@ -1835,6 +1842,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 111) {
+            // 💰 Komisi galon kembali (lihat COL_GALON_COMMISSION). Tarik-ulang sekali di SyncEngine.pull (kunci v111).
+            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_GALON_COMMISSION + " REAL");
+            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_GALON_COMMISSION_SOURCE + " TEXT");
         }
         if (oldVersion < 110) {
             // ⏳ Kirim mulai (jadwal permintaan pelanggan), pull-only. Baris lama terisi lewat tarik-ulang

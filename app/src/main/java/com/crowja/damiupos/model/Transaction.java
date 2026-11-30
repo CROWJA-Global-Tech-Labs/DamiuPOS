@@ -249,6 +249,17 @@ public class Transaction {
     public String getDeliveryNotBeforeReason() { return deliveryNotBeforeReason; }
     public void setDeliveryNotBeforeReason(String v) { this.deliveryNotBeforeReason = v; }
 
+    /** 💰 Komisi per galon tugas galon kembali (dibekukan saat dibuat); null = belum ditetapkan (server mengisi). */
+    private Double galonCommission;
+    /** Asal tarifnya (cron/agent/admin/self) — pull-only. */
+    private String galonCommissionSource;
+    public Double getGalonCommission() { return galonCommission; }
+    public void setGalonCommission(Double v) { this.galonCommission = v; }
+    public String getGalonCommissionSource() { return galonCommissionSource; }
+    public void setGalonCommissionSource(String v) { this.galonCommissionSource = v; }
+    /** Komisi per galon > 0 untuk ditampilkan ke kurir (0 = tak ada). */
+    public double commissionPerGalon() { return galonCommission != null && galonCommission > 0 ? galonCommission : 0; }
+
     /** Jadwal kirim-mulai masih di depan (belum waktunya diantar)? */
     public boolean isBeforeNotBefore(long nowMs) {
         if (deliveryNotBefore == null || deliveryNotBefore.trim().isEmpty() || "null".equals(deliveryNotBefore)) return false;

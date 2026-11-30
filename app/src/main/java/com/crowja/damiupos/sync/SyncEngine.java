@@ -228,6 +228,9 @@ public class SyncEngine {
                     // 🚰 Jenis galon (Keran/Non-keran/Aqua/Bebas/Campur) — server-authoritative, pola sama:
                     // server men-skip-nya dari push; staf mengubahnya lewat SyncApi.setGalonType.
                     DatabaseHelper.COL_GALON_TYPE, DatabaseHelper.COL_GALON_TYPE_SOURCE, DatabaseHelper.COL_GALON_SPEC,
+                    // 💰 Komisi galon kembali per galon — DUA ARAH: HP admin mengisinya saat membuat, server
+                    // membekukannya. NULL tak pernah di-push. Sumbernya ditarik terpisah (pull-only, di bawah).
+                    DatabaseHelper.COL_GALON_COMMISSION,
                     DatabaseHelper.COL_TANGGAL, DatabaseHelper.COL_CATATAN,
                     // BUKTI SELESAI: hanya URL yang disinkron — photo_path lokal-saja (pola persis
                     // attendance/expenses: path tak pernah meninggalkan perangkat).
@@ -1225,6 +1228,7 @@ public class SyncEngine {
     private static final String K_REPULL_DEADLINE_V106 = "sync_repull_deadline_v106";
     private static final String K_REPULL_COMPLAINT_V107 = "sync_repull_complaint_v107";
     private static final String K_REPULL_NOT_BEFORE_V110 = "sync_repull_not_before_v110";
+    private static final String K_REPULL_GALON_COMMISSION_V111 = "sync_repull_galon_commission_v111";
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1289,6 +1293,13 @@ public class SyncEngine {
             String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 7 * 24);
             if (back != null) cfg.setCursor("transactions", back);
             settingsDao.set(K_REPULL_NOT_BEFORE_V110, "1");
+        }
+
+        // DB v111 (💰 komisi galon kembali), SEKALI: tugas ambil galon yang sudah di HP mendapat komisinya.
+        if (!"1".equals(settingsDao.get(K_REPULL_GALON_COMMISSION_V111, "0"))) {
+            String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 30 * 24);
+            if (back != null) cfg.setCursor("transactions", back);
+            settingsDao.set(K_REPULL_GALON_COMMISSION_V111, "1");
         }
 
         // DB v104 (harga dasar khusus reseller), SEKALI: tarik ulang pelanggan dari epoch supaya baris
@@ -1633,6 +1644,11 @@ public class SyncEngine {
                         ? localIdForUuid(db, ref.refTable, refUuid) : 0;
                 v.put(ref.localCol, refLocal);
             }
+            // Sumber komisi galon kembali (cron/agent/admin/self) — pull-only, sengaja di luar dataCols supaya tak di-push.
+            if ("transactions".equals(s.entity) && obj.has(DatabaseHelper.COL_GALON_COMMISSION_SOURCE)) {
+                v.put(DatabaseHelper.COL_GALON_COMMISSION_SOURCE, obj.isNull(DatabaseHelper.COL_GALON_COMMISSION_SOURCE)
+                        ? null : obj.optString(DatabaseHelper.COL_GALON_COMMISSION_SOURCE, null));
+            }
             // A staff (users) row created on the web carries no PIN — it's never synced. The local
             // pin column is NOT NULL, so without this the INSERT fails silently and the karyawan
             // never appears. Seed an empty PIN on first insert; the staff sets it on first login.
@@ -1943,7 +1959,9 @@ public class SyncEngine {
      */
     private static final Set<String> KEEP_LOCAL_WHEN_ABSENT = new java.util.HashSet<>(java.util.Arrays.asList(
             DatabaseHelper.COL_CHECKOUT_UUID, DatabaseHelper.COL_CHECKOUT_SEQ,
-            DatabaseHelper.COL_CHECKOUT_SIZE, DatabaseHelper.COL_DEBT_CHECKOUT_UUID));
+            DatabaseHelper.COL_CHECKOUT_SIZE, DatabaseHelper.COL_DEBT_CHECKOUT_UUID,
+            // Server lama (belum bermigrasi) tak mengirim kunci ini — jangan hapus nilai yang diisi admin di HP.
+            DatabaseHelper.COL_GALON_COMMISSION));
 
     /** agg_jual_orders (jumlah ORDER JUAL, checkout N leg = 1) → srv_jual_orders HANYA bila server
      *  mengirimnya: kunci absen (server lama) membiarkan kolom NULL = "belum diketahui", bukan 0 —

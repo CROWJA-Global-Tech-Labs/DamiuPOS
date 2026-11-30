@@ -372,6 +372,17 @@ public class VisitListActivity extends AppCompatActivity {
             public void onNothingSelected(android.widget.AdapterView<?> p) {
             }
         });
+        // 💰 Admin menetapkan komisi per galon untuk yang menyelesaikan (diingat untuk berikutnya).
+        final android.widget.EditText etKomisi = com.crowja.damiupos.util.GalonCommission.operatorIsAdmin(this) ? com.crowja.damiupos.util.GalonCommission.newInput(this) : null;
+        if (etKomisi != null) {
+            TextView kl = new TextView(this);
+            kl.setText("Komisi per galon (Rp) — dibayar ke staf yang menyelesaikan");
+            kl.setTextColor(0xFF455A64);
+            kl.setTextSize(13);
+            kl.setPadding(0, pad, 0, 4);
+            box.addView(kl);
+            box.addView(etKomisi);
+        }
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(box);
 
@@ -381,7 +392,7 @@ public class VisitListActivity extends AppCompatActivity {
                 .setView(sv)
                 .setPositiveButton("BUAT GALON KEMBALI", (d, w) ->
                         runBulkPull(plans, fTotal, targets.get(sp.getSelectedItemPosition()),
-                                String.valueOf(sp.getSelectedItem())))
+                                String.valueOf(sp.getSelectedItem()), komisiOf(etKomisi)))
                 .setNegativeButton("Batal", null);
         if (!zero.isEmpty()) {
             b.setNeutralButton("Tetap buatkan", (d, w) -> {
@@ -393,14 +404,22 @@ public class VisitListActivity extends AppCompatActivity {
         b.show();
     }
 
-    private void runBulkPull(List<PullPlan> plans, int expected, String assignTo, String assignLabel) {
+    /** Nilai komisi admin (diingat), atau null untuk staf biasa. */
+    private Double komisiOf(android.widget.EditText et) {
+        if (et == null) return null;
+        double v = com.crowja.damiupos.util.GalonCommission.parse(et);
+        com.crowja.damiupos.util.GalonCommission.remember(this, v);
+        return v;
+    }
+
+    private void runBulkPull(List<PullPlan> plans, int expected, String assignTo, String assignLabel, Double komisi) {
         final com.crowja.damiupos.db.TransactionDao tdao =
                 new com.crowja.damiupos.db.TransactionDao(DatabaseHelper.getInstance(this));
         new Thread(() -> {
             int galon = 0, people = 0;
             List<String> failed = new ArrayList<>();
             for (PullPlan p : plans) {
-                int w = TarikGalon.write(tdao, p.cust, p.qty, p.promoRemaining, assignTo);
+                int w = TarikGalon.write(tdao, p.cust, p.qty, p.promoRemaining, assignTo, komisi);
                 if (w > 0) { galon += w; people++; }
                 if (w < p.qty) failed.add(safe(p.cust.getName()));
             }

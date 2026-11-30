@@ -307,7 +307,8 @@ public class TransactionAdapter extends RecyclerView.Adapter<TransactionAdapter.
                 } else {
                     tvTypeIcon.setBackgroundResource(R.drawable.bg_type_kembali);
                     tvTypeIcon.setText("\u2193"); // arrow down
-                    tvType.setText("Kembali");
+                    String komisi = com.crowja.damiupos.util.GalonCommission.label(trx);
+                    tvType.setText(komisi != null ? "Kembali · " + komisi : "Kembali");
                     tvType.setTextColor(colorGreen);
                     tvGalonCount.setTextColor(colorGreen);
                 }
