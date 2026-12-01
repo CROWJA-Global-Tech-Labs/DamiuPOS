@@ -127,6 +127,10 @@ public class User {
      *  Mode single-user (uid<=0) tetap boleh — itu owner (di-handle pemanggil). */
     public boolean canDeleteCustomer() { return isAdmin(); }
 
+    /** AJUKAN koreksi "Galon Dipinjam" (perlu persetujuan email laporan / diterima otomatis 24 jam):
+     *  Staf, SPV, Marketing. Admin tak perlu — ia mengoreksi langsung. */
+    public boolean canRequestPinjamCorrection() { return isStaf() || isSpv() || isMarketing(); }
+
     /** Edit TERBATAS transaksi (staf operator di konter): hanya metode pembayaran (JUAL) & jumlah
      *  galon pada transaksi KEMBALI — memperbaiki salah input tanpa bisa mengubah nominal/omzet.
      *  Staf, SPV, Admin (operasional konter); BUKAN Marketing (tak menangani transaksi) / Viewer. */
