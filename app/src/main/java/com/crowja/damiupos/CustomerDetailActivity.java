@@ -420,6 +420,17 @@ public class CustomerDetailActivity extends AppCompatActivity {
         return u == null || u.canDeleteCustomer();
     }
 
+    /** Staf/SPV/Marketing: boleh MENGAJUKAN koreksi galon dipinjam (bukan untuk "Umum"). */
+    private boolean canRequestPinjamCorrection() {
+        if (currentCustomer == null || CustomerDao.UMUM_NAME.equalsIgnoreCase(
+                currentCustomer.getName() != null ? currentCustomer.getName().trim() : "")) {
+            return false;
+        }
+        com.crowja.damiupos.model.User u = new com.crowja.damiupos.db.UserDao(dbHelper)
+                .getById(settingsDao.getCurrentUserId());
+        return u != null && u.canRequestPinjamCorrection();
+    }
+
     private boolean canShowHandoff() {
         if (currentCustomer == null || currentCustomer.isHandedOver()) return false;
         if (CustomerDao.UMUM_NAME.equalsIgnoreCase(
@@ -547,7 +558,13 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private void showKoreksiPinjamDialog() {
         if (currentCustomer == null) return;
         if (!canDeleteCustomer()) {
-            Toast.makeText(this, "Koreksi galon dipinjam hanya untuk admin/owner", Toast.LENGTH_SHORT).show();
+            if (canRequestPinjamCorrection()) {
+                KoreksiPinjamDialog.show(this, customerDao.getSyncUuidById(customerId),
+                        currentCustomer.getName() != null ? currentCustomer.getName() : "pelanggan",
+                        currentCustomer.getSaldoGalon());
+            } else {
+                Toast.makeText(this, "Peran Anda tidak boleh mengoreksi galon dipinjam", Toast.LENGTH_SHORT).show();
+            }
             return;
         }
         Customer own = customerDao.getById(customerId);
@@ -1081,9 +1098,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
 
         // Satu angka jelas: "Galon Dipinjam" = galon yang masih dipinjam pelanggan (belum kembali).
         tvSaldoGalon.setText(String.valueOf(customer.getSaldoGalon()));
-        // Admin/owner: ketuk kartu untuk koreksi (showKoreksiPinjamDialog) — beri tanda ✏️ supaya terlihat.
+        // Ketuk kartu untuk koreksi (admin langsung, staf mengajukan) — beri tanda ✏️ supaya terlihat.
         ((TextView) findViewById(R.id.tvSaldoGalonLabel))
-                .setText(canDeleteCustomer() ? "Galon Dipinjam  ✏️ Koreksi" : "Galon Dipinjam");
+                .setText(canDeleteCustomer() || canRequestPinjamCorrection()
+                        ? "Galon Dipinjam  ✏️ Koreksi" : "Galon Dipinjam");
 
         renderHutang();
         renderGifts();

@@ -217,6 +217,16 @@ public class SyncApi {
     }
 
     /**
+     * Ajukan jumlah galon AKTUAL yang dipinjam pelanggan (+alasan). Server mengirimnya ke email
+     * laporan; diterima otomatis 24 jam kemudian bila tak ditindak, lalu tersinkron balik. Balas
+     * {@code {"ok":true,"emailed":true,"message":"..."}}, 409 {@code {"server_qty":n,"message":"..."}}
+     * bila angka di HP basi, atau 422. Branch-scoped by the token.
+     */
+    public JSONObject proposeGalonCorrection(JSONObject body) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/galon-corrections", body, cfg.getToken());
+    }
+
+    /**
      * Ajukan VOID sebuah transaksi antrian delivery (+alasan wajib). Server membuat permintaan
      * PENDING dan mengirim link persetujuan ke email izin void; transaksi baru dibatalkan
      * (soft-delete + pasangan KEMBALI) setelah super admin menyetujui, lalu tombstone tersinkron
