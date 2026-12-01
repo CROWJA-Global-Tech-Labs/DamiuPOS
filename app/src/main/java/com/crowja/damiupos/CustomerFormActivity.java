@@ -149,6 +149,9 @@ public class CustomerFormActivity extends AppCompatActivity {
         final com.google.android.material.checkbox.MaterialCheckBox cbWajib;
         final TextView tvHitungOngkir;
         final TextInputEditText etOngkir;
+        final TextInputEditText etNote;
+        /** Catatan penyelesaian saat form dibuka (null = belum pernah ada). */
+        String note;
         final com.google.android.material.button.MaterialButton btnOngkirDefault;
         final android.widget.ProgressBar pb;
         final android.widget.LinearLayout llFoto;
@@ -173,6 +176,7 @@ public class CustomerFormActivity extends AppCompatActivity {
             view = v;
             etName = v.findViewById(R.id.etLokasiNama);
             tilName = v.findViewById(R.id.tilLokasiNama);
+            etNote = v.findViewById(R.id.etCatatanSelesaiRow);
             tvCoord = v.findViewById(R.id.tvLokasiKoordinat);
             btnGps = v.findViewById(R.id.btnLokasiSaatIni);
             btnPeta = v.findViewById(R.id.btnPilihPetaRow);
@@ -649,6 +653,8 @@ public class CustomerFormActivity extends AppCompatActivity {
             row.lng = loc.lng;
             row.id = loc.id;
             row.ongkir = loc.ongkir;
+            row.note = loc.completionNote;
+            row.etNote.setText(loc.completionNote);
             if (loc.photos != null) row.photos.addAll(loc.photos);
             // Lokasi TERSIMPAN: hormati nilai aslinya (jangan paksa ke default — pelanggan yang
             // sengaja bebas ongkir tak boleh diam-diam berubah saat formnya dibuka/diedit).
@@ -1287,6 +1293,8 @@ public class CustomerFormActivity extends AppCompatActivity {
             Customer.Location loc = new Customer.Location(resolved.get(i), r.lat, r.lng, r.cbWajib.isChecked());
             loc.id = r.id;
             loc.ongkir = rowOngkir(r);
+            String note = r.etNote.getText() != null ? r.etNote.getText().toString().trim() : "";
+            loc.completionNote = note.isEmpty() && r.note == null ? null : note;
             loc.photos.addAll(r.photos);
             loc.photo = r.photos.isEmpty() ? null : r.photos.get(0);
             // Harga khusus lokasi: kolom berisi angka → masuk peta; kosong → tak ada (ikut harga

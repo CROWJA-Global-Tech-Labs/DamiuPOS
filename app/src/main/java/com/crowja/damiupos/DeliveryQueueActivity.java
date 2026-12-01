@@ -91,6 +91,7 @@ import com.crowja.damiupos.db.TransactionDao;
 import com.crowja.damiupos.db.UserDao;
 import com.crowja.damiupos.map.LiveDeviceOverlay;
 import com.crowja.damiupos.model.Customer;
+import com.crowja.damiupos.util.CompletionNote;
 import com.crowja.damiupos.model.Product;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.model.TransactionItem;
@@ -9486,6 +9487,51 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return;
       }
       Customer c = t.getCustomerId() > 0L ? this.customerDao.getById(t.getCustomerId()) : null;
+      String note = this.completionNoteFor(t, c);
+      if (note.isEmpty()) {
+         this.completeGates(t, c);
+      } else {
+         this.showCompletionNote(t, note, () -> this.completeGates(t, c));
+      }
+   }
+
+   private String completionNoteFor(Transaction t, Customer c) {
+      if (c == null || "Umum".equals(c.getName())) return "";
+      return CompletionNote.resolve(c, this.customerDao.getCompletionNoteCopies(c.getPhone()),
+            t.getDeliveryDestName(), t.getDeliveryDestLat(), t.getDeliveryDestLng());
+   }
+
+   /**
+    * Catatan penyelesaian lokasi tujuan (diisi di form pelanggan web/HP). Konfirmasi DUA KALI: ketukan pertama
+    * mengokang tombol (jeda singkat supaya ketuk ganda tak meloloskannya), ketukan kedua melanjutkan alur Selesai.
+    */
+   private void showCompletionNote(Transaction t, String note, Runnable proceed) {
+      AlertDialog dlg = (new AlertDialog.Builder(this))
+            .setTitle("📌 Catatan Penyelesaian — " + safe(t.getCustomerName()))
+            .setMessage(note)
+            .setPositiveButton("SELESAI", (DialogInterface.OnClickListener) null)
+            .setNegativeButton("Batal", (DialogInterface.OnClickListener) null)
+            .create();
+      dlg.setOnShowListener((shown) -> {
+         android.widget.Button ok = dlg.getButton(-1);
+         boolean[] armed = new boolean[1];
+         ok.setOnClickListener((v) -> {
+            if (!armed[0]) {
+               armed[0] = true;
+               ok.setEnabled(false);
+               ok.setText("KETUK SEKALI LAGI UNTUK KONFIRMASI");
+               ok.postDelayed(() -> ok.setEnabled(true), 600L);
+               return;
+            }
+            dlg.dismiss();
+            proceed.run();
+         });
+      });
+      dlg.show();
+   }
+
+   /** Gerbang data pelanggan (masalah, foto, koordinat) lalu konfirmasi Selesai. */
+   private void completeGates(Transaction t, Customer c) {
       if (c != null && !"Umum".equals(c.getName())) {
          if (c.hasOpenIssue() && (new SettingsDao(DatabaseHelper.getInstance(this))).isBlockDeliveryOnIssueEnabled()) {
             this.showIssueBlockThenComplete(t, c);

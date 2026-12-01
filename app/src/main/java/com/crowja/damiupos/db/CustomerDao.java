@@ -445,6 +445,26 @@ public class CustomerDao {
         return customer;
     }
 
+    /** Lokasi semua salinan pelanggan bernomor sama yang punya catatan penyelesaian (terbaru diedit dulu) —
+     *  dipakai {@link com.crowja.damiupos.util.CompletionNote} bila salinan milik order belum pernah mengisinya. */
+    public java.util.List<java.util.List<Customer.Location>> getCompletionNoteCopies(String phone) {
+        java.util.List<java.util.List<Customer.Location>> out = new ArrayList<>();
+        String key = canonicalPhone(phone);
+        if (key.isEmpty()) return out;
+        Cursor cursor = dbHelper.getReadableDatabase().rawQuery(
+                "SELECT " + DatabaseHelper.COL_PHONE + ", " + DatabaseHelper.COL_LOCATIONS
+                        + " FROM " + DatabaseHelper.TABLE_CUSTOMERS
+                        + " WHERE " + DatabaseHelper.COL_LOCATIONS + " LIKE '%completion_note%'"
+                        + " ORDER BY " + DatabaseHelper.COL_EDITED_AT + " DESC", null);
+        while (cursor.moveToNext()) {
+            if (!key.equals(canonicalPhone(cursor.getString(0)))) continue;
+            java.util.List<Customer.Location> list = parseLocations(cursor.getString(1));
+            if (list != null) out.add(list);
+        }
+        cursor.close();
+        return out;
+    }
+
     /**
      * Satu pelanggan DENGAN agregat gabungan lintas-perangkat (jumlah transaksi/galon/konsumsi
      * dijumlah dari SEMUA salinan orang ini di cabang) + label perangkat asal — supaya Detail
@@ -2138,6 +2158,7 @@ public class CustomerDao {
                         }
                     }
                     o.put("prices", prices);
+                    if (l.completionNote != null) o.put("completion_note", l.completionNote);
                     // Round-trip foto per-lokasi apa adanya — kalau di-drop, edit pelanggan (web ATAU
                     // HP, keduanya bisa mengubah koleksi sekarang) akan menghapus foto lokasi saat
                     // push balik.
@@ -2198,6 +2219,7 @@ public class CustomerDao {
                 }
                 String id = o.isNull("id") ? "" : o.optString("id", "").trim();
                 if (!id.isEmpty() && !"null".equalsIgnoreCase(id)) loc.id = id;
+                if (!o.isNull("completion_note")) loc.completionNote = o.optString("completion_note", "").trim();
                 // Harga per lokasi {product_uuid: harga}; nilai kosong/non-angka/negatif diabaikan
                 // (= ikut harga pelanggan), cermin Customer::normalizePriceMap di server.
                 org.json.JSONObject pricesObj = o.optJSONObject("prices");

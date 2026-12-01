@@ -262,6 +262,23 @@
                 android:orientation="vertical" />
         </LinearLayout>
 
+        <!-- Catatan penyelesaian lokasi (customers.locations[].completion_note), tersinkron dua arah. -->
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.Dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="📌 Catatan penyelesaian (opsional)"
+            app:helperText="Muncul sebagai popup saat pesanan ke lokasi ini ditandai Selesai">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etCatatanSelesaiRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textMultiLine|textCapSentences"
+                android:maxLength="500" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <!-- Koleksi foto lokasi (maks 5): thumbnail bisa dihapus (✕) + tombol "+ Foto" mengambil
              foto baru & mengunggahnya. Diisi/dirender dari kode (jumlah foto berubah-ubah). -->
         <TextView

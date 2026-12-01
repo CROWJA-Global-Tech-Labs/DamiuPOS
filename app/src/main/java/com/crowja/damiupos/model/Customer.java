@@ -23,6 +23,10 @@ public class Customer {
          *  nilainya sendiri). Dulu kunci ini tak dikenal HP sama sekali, sehingga setiap edit pelanggan
          *  di HP menghapus tarif semua lokasinya di server. */
         public Double ongkir;
+        /** Catatan penyelesaian lokasi ({@code locations[].completion_note}, cermin web): popup konfirmasi dua kali
+         *  saat pesanan ke lokasi ini ditandai Selesai. null = belum pernah diisi (kunci tak dikirim), "" = sengaja
+         *  dihapus. */
+        public String completionNote;
         /** Foto UTAMA lokasi (URL server, kadang path lokal) = photos.get(0). null = pakai foto rumah
          *  pelanggan untuk lokasi utama. Di-round-trip apa adanya saat push supaya foto per-lokasi
          *  web tidak terhapus. Dipertahankan sebagai cermin tunggal untuk pembaca lama. */
