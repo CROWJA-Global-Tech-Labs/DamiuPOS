@@ -11503,6 +11503,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       SyncScheduler.syncNow(this.getApplicationContext());
       this.loadData();
       Toast.makeText(this, "Order selesai • " + formatDuration(ms), 0).show();
+      this.promptStoppedGalonZero(t);
       if (notifyUnpaid) {
          this.sendCashBonNoticeWa(t, proofPath);
       }
@@ -11518,6 +11519,42 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          this.tryWizardAdvance();
       }
 
+   }
+
+   /**
+    * Galon Kembali selesai tapi pelanggan yang SUDAH berhenti langganan masih tercatat memegang galon:
+    * popup tegas yang harus diklik DUA kali, lalu galon dipinjamnya dikoreksi ke 0 (tersinkron).
+    * Cermin web {@code StopGalonZero}.
+    */
+   private void promptStoppedGalonZero(Transaction t) {
+      if (t == null || !"KEMBALI".equals(t.getType()) || t.getCustomerId() <= 0 || this.customerDao == null) return;
+      final long cid = t.getCustomerId();
+      final int held = this.customerDao.stoppedGalonHeld(cid);
+      if (held <= 0) return;
+      final String name = safe(t.getCustomerName());
+      final AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle("⚠️ Pelanggan ini sudah tidak punya galon")
+            .setMessage(name + " sudah ditandai BERHENTI LANGGANAN dan Galon Kembali sudah selesai, tetapi buku masih mencatat "
+                  + held + " galon dipinjam.\n\nKetuk \"Koreksi ke 0\" DUA kali untuk menegaskan: galon dipinjam dikoreksi "
+                  + "menjadi 0 dan pelanggan ditandai berhenti langganan.")
+            .setCancelable(false)
+            .setNegativeButton("Nanti saja", null)
+            .setPositiveButton("Koreksi ke 0 (1/2)", null)
+            .create();
+      d.show();
+      final int[] taps = {0};
+      d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+         taps[0]++;
+         if (taps[0] < 2) {
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setText("Yakin? Ketuk lagi (2/2)");
+            return;
+         }
+         int n = this.customerDao.zeroGalonForStopped(cid);
+         SyncScheduler.syncNow(this.getApplicationContext());
+         this.loadData();
+         Toast.makeText(this, name + ": galon dipinjam " + n + " dikoreksi menjadi 0.", 1).show();
+         d.dismiss();
+      });
    }
 
    /**
