@@ -303,6 +303,39 @@ public class CustomerDao {
                 DatabaseHelper.COL_ID + "=?", new String[]{String.valueOf(customerId)});
     }
 
+    /**
+     * Pelanggan ini ditandai BERHENTI LANGGANAN (server menulis alasan "Berhenti langganan — ..." di
+     * followup_exclude_reason lewat WaOptOut, tersinkron ke HP) dan masih tercatat memegang galon?
+     * Mengembalikan galon yang tercatat (saldo gabungan orangnya), 0 bila tak berlaku.
+     */
+    public int stoppedGalonHeld(long customerId) {
+        SQLiteDatabase db = dbHelper.getReadableDatabase();
+        String reason = null;
+        try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_FOLLOWUP_EXCLUDE_REASON
+                + " FROM " + DatabaseHelper.TABLE_CUSTOMERS + " WHERE " + DatabaseHelper.COL_ID + "=? AND "
+                + DatabaseHelper.COL_FOLLOWUP_EXCLUDED_AT + " IS NOT NULL",
+                new String[]{String.valueOf(customerId)})) {
+            if (c.moveToFirst()) reason = c.getString(0);
+        }
+        if (reason == null || !reason.startsWith("Berhenti langganan")) return 0;
+        Customer merged = getByIdMerged(customerId);
+        return merged == null ? 0 : Math.max(0, merged.getSaldoGalon());
+    }
+
+    /**
+     * Setel galon dipinjam orang ini ke 0 (offset di salinan ini = offset lama − saldo gabungan),
+     * tersinkron seperti koreksi web. Penanda berhenti langganan sudah ada (syarat stoppedGalonHeld).
+     * @return galon yang dikoreksi
+     */
+    public int zeroGalonForStopped(long customerId) {
+        int held = stoppedGalonHeld(customerId);
+        Customer own = getById(customerId);
+        if (held > 0 && own != null) {
+            updateGalonPinjamAdjust(customerId, own.getGalonPinjamAdjust() - held);
+        }
+        return held;
+    }
+
     public long insert(Customer customer) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues values = new ContentValues();
