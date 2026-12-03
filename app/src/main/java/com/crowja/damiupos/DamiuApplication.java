@@ -62,10 +62,12 @@ public class DamiuApplication extends Application {
             @Override public void onActivityStarted(@NonNull Activity a) {
                 // Poll permintaan "Ambil Alih butuh persetujuan" hanya selama app di depan.
                 com.crowja.damiupos.util.ClaimApprovalPrompter.onActivityStarted();
+                com.crowja.damiupos.util.AllocationOfferPrompter.onActivityStarted();
             }
             @Override public void onActivityResumed(@NonNull Activity a) {
                 currentActivity = new WeakReference<>(a);
                 com.crowja.damiupos.util.ClaimApprovalPrompter.onActivityResumed(a);
+                com.crowja.damiupos.util.AllocationOfferPrompter.onActivityResumed(a);
                 // Pembaruan Wajib di layar MANA PUN yang dibuka (hormati Tunda 1 jam).
                 com.crowja.damiupos.sync.VersionUpdater.maybePrompt(a);
                 // 📢 Popup login/logout staf yang tertunda → tampil di layar pertama sesudah login/logout.
@@ -76,10 +78,12 @@ public class DamiuApplication extends Application {
             }
             @Override public void onActivityStopped(@NonNull Activity a) {
                 com.crowja.damiupos.util.ClaimApprovalPrompter.onActivityStopped();
+                com.crowja.damiupos.util.AllocationOfferPrompter.onActivityStopped();
             }
             @Override public void onActivitySaveInstanceState(@NonNull Activity a, @NonNull Bundle b) {}
             @Override public void onActivityDestroyed(@NonNull Activity a) {
                 com.crowja.damiupos.util.ClaimApprovalPrompter.onActivityDestroyed(a);
+                com.crowja.damiupos.util.AllocationOfferPrompter.onActivityDestroyed(a);
             }
         });
     }
