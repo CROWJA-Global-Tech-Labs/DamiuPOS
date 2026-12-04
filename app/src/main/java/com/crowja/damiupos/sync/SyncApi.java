@@ -311,6 +311,26 @@ public class SyncApi {
     }
 
     /**
+     * Tawaran alokasi otomatis yang menunggu jawaban perangkat ini ("Tanya dulu sebelum dialokasikan"):
+     * {@code {ok, offers:[{id, transaction_uuid, customer_name, address, items:[{name,qty}], galon, total,
+     * expires_at, window_minutes}], server_time}}. Dipoll {@link com.crowja.damiupos.util.AllocationOfferPrompter}.
+     */
+    public JSONObject allocationOffers() throws Exception {
+        return get(cfg.getBaseUrl() + "/api/delivery/allocation-offers", cfg.getToken());
+    }
+
+    /**
+     * Jawab tawaran. {@code accept=true} wajib {@code confirmed=true} (klik "Ya" KEDUA); 422 = tawaran sudah
+     * kedaluwarsa / dijawab / order sudah diambil.
+     */
+    public JSONObject respondAllocationOffer(long id, boolean accept, boolean confirmed) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("accept", accept);
+        if (accept) body.put("confirmed", confirmed);
+        return post(cfg.getBaseUrl() + "/api/delivery/allocation-offers/" + id + "/respond", body, cfg.getToken());
+    }
+
+    /**
      * POST yang tahu popup "di luar wilayah": mengiklankan {@code region_confirm_supported}; bila server membalas 409
      * {@code needs_region_confirm}, tampilkan konfirmasi ({@link RegionConfirm}) lalu ulangi dengan
      * {@code confirm_out_of_region=true}. Batal → {@link SyncException} 499 berpesan "Dibatalkan" (bukan 409, jadi
