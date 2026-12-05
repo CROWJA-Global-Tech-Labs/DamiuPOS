@@ -105,6 +105,7 @@ import com.crowja.damiupos.sync.VersionUpdater;
 import com.crowja.damiupos.util.BitmapUtils;
 import com.crowja.damiupos.util.CompassArrowView;
 import com.crowja.damiupos.util.DeliveryNavLogic;
+import com.crowja.damiupos.util.DoorSettlement;
 import com.crowja.damiupos.util.DeliveryProofPolicy;
 import com.crowja.damiupos.util.OrderChatEntry;
 import com.crowja.damiupos.util.RemoteCompleteLogic;
@@ -10267,15 +10268,25 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       double total = t.getTotalHarga();
       String pm = t.getPaymentMethod() != null ? t.getPaymentMethod().trim() : "";
-      if (total <= 0 || t.isMarkedLunas() || this.isCashBon(t) || "HUTANG".equalsIgnoreCase(pm)) {
+      // Saldo cashback / komisi yang sudah membayar order ini TIDAK ditagih lagi: tagihan pesanan =
+      // saleDue, bukan total_harga (kasus Pak Agus: total 10.000, cashback 6.000 → tagih 4.000).
+      DatabaseHelper dbh = DatabaseHelper.getInstance(this);
+      final double cashback = cashbackUsedFor(dbh, t);
+      final double saldoKomisi = DoorSettlement.saldoKomisiUsed(t.getCatatan());
+      final double prepaid = cashback + saldoKomisi;
+      final double saleDue = DoorSettlement.saleDue(total, cashback, saldoKomisi);
+      // Hutang LAMA yang ditagih di pintu ini: satu langkah "Terima Rp X" melunasi pesanan + hutangnya.
+      final PriorDebt pdoor = priorDebtFor(dbh, t);
+      final double prior = pdoor.here() ? pdoor.amount : 0.0;
+      // Habis dibayar saldo tapi masih ada hutang lama di pintu ini → popup TETAP dibuka, supaya uang
+      // hutang lama yang diterima kurir tercatat (kartu & PIP menyuruh menagihnya).
+      if (!DoorSettlement.quickPayOpens(saleDue, prior) || t.isMarkedLunas() || this.isCashBon(t)
+            || "HUTANG".equalsIgnoreCase(pm)) {
          this.doComplete(t, revokeCredit);
          return;
       }
-      // Hutang LAMA yang ditagih di pintu ini: satu langkah "Terima Rp X" melunasi pesanan + hutangnya.
-      final PriorDebt pdoor = priorDebtFor(DatabaseHelper.getInstance(this), t);
-      final double prior = pdoor.here() ? pdoor.amount : 0.0;
-      final double collect = total + prior;
-      final String debtDay = debtDayLabel(DatabaseHelper.getInstance(this), t);
+      final double collect = saleDue + prior;
+      final String debtDay = debtDayLabel(dbh, t);
       float dn = this.getResources().getDisplayMetrics().density;
       int pad = (int)(20.0F * dn);
       int gap = (int)(8.0F * dn);
@@ -10321,10 +10332,14 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       sv.addView(box);
       AlertDialog dlg = (new AlertDialog.Builder(this))
             .setTitle("💰 Pembayaran — " + safe(t.getCustomerName()))
-            .setMessage(prior > 0.0
-                  ? DeliveryNavLogic.collectSummary(new DeliveryNavLogic.DoorMoney(total, 0, prior, true), debtDay)
+            .setMessage((prior > 0.0
+                  ? DeliveryNavLogic.collectSummary(new DeliveryNavLogic.DoorMoney(total, prepaid, prior, true,
+                              DoorSettlement.prepaidLabel(cashback, saldoKomisi)), debtDay)
                         + (pm.isEmpty() ? "" : " · " + pm)
-                  : "Tagihan pesanan: " + this.rp(total) + (pm.isEmpty() ? "" : " · " + pm))
+                  : "Tagihan pesanan: " + this.rp(saleDue) + (pm.isEmpty() ? "" : " · " + pm))
+                  + (prepaid > 0.0
+                        ? "\nTotal " + this.rp(total) + DoorSettlement.prepaidLines(total, cashback, saldoKomisi)
+                        : ""))
             .setView(sv)
             .setPositiveButton(prior > 0.0 ? "TERIMA " + this.rp(collect) : "SELESAI", (DialogInterface.OnClickListener)null)
             .setNegativeButton("Batal", (DialogInterface.OnClickListener)null)
@@ -10357,16 +10372,17 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                return;
             }
          }
-         // Nominal sama dengan tagihan & bukan kasbon → tak ada yang perlu dicatat ulang.
-         if (isBon || Math.round(paid) != Math.round(total)) {
+         // Nominal pas sisa penjualan, tanpa hutang lama di pintu & bukan kasbon → tak ada yang dicatat ulang.
+         // Ada hutang lama → selalu dicatat (pelunasan / penanda), sama dengan DeliveryFinalize di web.
+         if (DoorSettlement.quickPayNeedsAdjustment(saleDue, prior, isBon ? 0.0 : paid, isBon)) {
             String by = (new SettingsDao(DatabaseHelper.getInstance(this))).getCurrentUserName();
             this.dao.applyDeliveryAdjustment(t.getId(), null, returnQty, pm, isBon, paid, why, by);
          }
          // Pesanan + SEMUA hutang lama lunas sekaligus → pelanggan otomatis dikabari "Lunas, terima kasih".
-         double toOld = !isBon && prior > 0.0 ? Math.min(Math.max(0.0, paid - total), prior) : 0.0;
+         double toOld = !isBon && prior > 0.0 ? Math.min(Math.max(0.0, paid - saleDue), prior) : 0.0;
          if (toOld > 0.0 && t.getCustomerId() > 0L
                && Math.round(new CustomerDebtDao(DatabaseHelper.getInstance(this)).balanceFor(t.getCustomerId())) <= 0L) {
-            this.lunasNotice.put(t.getId(), new double[]{total, toOld, paid});
+            this.lunasNotice.put(t.getId(), new double[]{saleDue, toOld, paid});
          }
          dlg.dismiss();
          Transaction fresh = this.dao.getById(t.getId());
@@ -10405,8 +10421,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (kind != DeliveryNavLogic.PayKind.COLLECT) return "";
       DatabaseHelper db = DatabaseHelper.getInstance(this);
       PriorDebt pd = priorDebtFor(db, t);
-      DeliveryNavLogic.DoorMoney m = new DeliveryNavLogic.DoorMoney(t.getTotalHarga(), cashbackUsedFor(db, t), pd.amount, pd.here());
-      return DeliveryNavLogic.collectSummary(m, debtDayLabel(db, t));
+      return DeliveryNavLogic.collectSummary(doorMoneyFor(db, t, pd), debtDayLabel(db, t));
    }
 
    /** "8 Nov" — tanggal hutang terbaru pelanggan di luar order ini; "" untuk leg checkout / tak ada. */
@@ -10643,20 +10658,23 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * ditagihnya dan "Total harus diterima" = penjualan lokasi ini saja.</p>
     */
    private String debtSummaryText(Transaction t) {
-      PriorDebt pd = priorDebtFor(DatabaseHelper.getInstance(this), t);
+      DatabaseHelper db = DatabaseHelper.getInstance(this);
+      PriorDebt pd = priorDebtFor(db, t);
       double prior = pd.amount;
       if (prior <= (double)0.0F) {
          return "";
       }
+      // Penjualan yang ditagih = setelah saldo cashback/komisi (sama dengan popup Pembayaran).
+      double sale = saleDueFor(db, t);
       // 🧺 Hutang lama ditagih di SATU pintu (DebtBalance::priorForDoor). Pintu lain: tagihannya
       // hanya penjualan lokasi ini — kurir diberi tahu di mana hutang lamanya ditagih.
       if (!pd.here()) {
          // Leg pintu tagih tak ada di HP ini (dirutekan ke HP lain / di-void) → kalimat bersyarat.
          return "\n" + CheckoutStrukText.oldDebtElsewhereLine(pd.door, this.rp(prior))
-               + "\nTotal harus diterima: " + this.rp(t.getTotalHarga());
+               + "\nTotal harus diterima: " + this.rp(sale);
       }
       return "\nHutang sebelumnya: " + this.rp(prior)
-            + "\nTotal harus diterima: " + this.rp(t.getTotalHarga() + prior);
+            + "\nTotal harus diterima: " + this.rp(sale + prior);
    }
 
    /**
@@ -10734,7 +10752,30 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    /**
-    * Baris "Dari saldo cashback" + "Total setelah cashback" untuk popup "Tandai Selesai" & "Detail
+    * Bagian order yang SUDAH dibayar sebelum kurir datang: saldo cashback (buku besar) + saldo komisi
+    * (penanda catatan). Bukan diskon — total_harga tetap — tapi tak boleh ditagih lagi di pintu.
+    */
+   static double prepaidFor(DatabaseHelper db, Transaction t) {
+      if (t == null) return 0.0;
+      return cashbackUsedFor(db, t) + DoorSettlement.saldoKomisiUsed(t.getCatatan());
+   }
+
+   /** Penjualan yang masih ditagih di pintu (total − saldo terpakai) — lihat {@link DoorSettlement}. */
+   static double saleDueFor(DatabaseHelper db, Transaction t) {
+      if (t == null) return 0.0;
+      return DoorSettlement.saleDue(t.getTotalHarga(), prepaidFor(db, t), 0);
+   }
+
+   /** Uang di pintu (saldo terpakai + nama saldonya + hutang lama) — satu sumber untuk kartu, popup & PIP. */
+   static DeliveryNavLogic.DoorMoney doorMoneyFor(DatabaseHelper db, Transaction t, PriorDebt pd) {
+      double cashback = cashbackUsedFor(db, t);
+      double saldoKomisi = t != null ? DoorSettlement.saldoKomisiUsed(t.getCatatan()) : 0.0;
+      return new DeliveryNavLogic.DoorMoney(t != null ? t.getTotalHarga() : 0.0, cashback + saldoKomisi,
+            pd.amount, pd.here(), DoorSettlement.prepaidLabel(cashback, saldoKomisi));
+   }
+
+   /**
+    * Baris "Dipotong saldo cashback/komisi" + "Sisa dibayar" untuk popup "Tandai Selesai" & "Detail
     * Order": order ini dibayar SEBAGIAN dari saldo cashback pelanggan, jadi Total harga jual sendirian
     * membesar-besarkan apa yang sebenarnya masih harus diterima kurir.
     *
@@ -10747,13 +10788,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private String cashbackSummaryText(Transaction t) {
       if (t == null || t.getId() <= 0L) {
          return "";
-      } else {
-         double used = cashbackUsedFor(DatabaseHelper.getInstance(this), t);
-         return used <= (double)0.0F
-               ? ""
-               : "\nDari saldo cashback: " + this.rp(used)
-                     + "\nTotal setelah cashback: " + this.rp(Math.max((double)0.0F, t.getTotalHarga() - used));
       }
+      // Saldo komisi reseller ikut: tanpanya "Total harus diterima" (debtSummaryText) tak bisa dicocokkan.
+      // Kata-katanya sama dengan struk WA ("Dipotong saldo cashback" / "Sisa dibayar").
+      return DoorSettlement.prepaidLines(t.getTotalHarga(), cashbackUsedFor(DatabaseHelper.getInstance(this), t),
+            DoorSettlement.saldoKomisiUsed(t.getCatatan()));
    }
 
    private void showAdjustDialog(Transaction t, boolean revokeCredit) {
@@ -10881,6 +10920,23 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          tvDoor.setPadding(0, 0, 0, gap);
          box.addView(tvDoor);
       }
+      // Saldo cashback / komisi yang sudah membayar order ini tak ditagih lagi: "Jumlah Dibayar"
+      // dibandingkan dengan penjualan − saldo ini (cermin TransactionDao.applyDeliveryAdjustment).
+      final double adjCashback = cashbackUsedFor(DatabaseHelper.getInstance(this), t);
+      final double adjSaldoKomisi = DoorSettlement.saldoKomisiUsed(t.getCatatan());
+      final double adjPrepaid = adjCashback + adjSaldoKomisi;
+      if (adjPrepaid > 0.0) {
+         TextView tvPrepaid = new TextView(this);
+         tvPrepaid.setText(("💳 Total " + this.rp(t.getTotalHarga())
+               + DoorSettlement.prepaidLines(t.getTotalHarga(), adjCashback, adjSaldoKomisi)).trim()
+               + "\nBagian saldo sudah dibayar — tidak ditagih lagi.");
+         tvPrepaid.setTextColor(-15368131);
+         tvPrepaid.setPadding(0, 0, 0, gap);
+         box.addView(tvPrepaid);
+      }
+      final double initialDue = DoorSettlement.saleDue(t.getTotalHarga(), adjPrepaid, 0) + priorDebt;
+      // Tagihan pintu TERKINI (ikut koreksi item) — "0 = Cash Bon" hanya berlaku bila memang ada tagihan.
+      final double[] liveDue = {initialDue};
 
       TextView lblPaid = new TextView(this);
       lblPaid.setText("Jumlah Dibayar (Rp)");
@@ -10931,7 +10987,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          // Baris lama BELI tanpa baris botol: uang botol (harga_botol × galon) di luar items — sama dgn applyDeliveryAdjustment.
          double legacyBotol = bottlesNow <= 0 && t.legacyBottleValue() > 0 ? Math.max(0, t.getHargaBotolGalon()) * galonNow : 0;
          double liveTotal = itemTotal + ongkirNow + legacyBotol;
-         double due = liveTotal + priorDebt;
+         // Penjualan yang DITAGIH = total terkini − saldo yang sudah membayarnya (≥ 0).
+         double liveSale = DoorSettlement.saleDue(liveTotal, adjPrepaid, 0);
+         double due = liveSale + priorDebt;
+         liveDue[0] = due;
 
          // KOSONG = tak ada uang diterima → tampilkan peringatan hutangnya, JANGAN diam-diam
          // dianggap lunas. Teks yang tak terbaca TAPI tidak kosong (mis. baru mengetik ".")
@@ -10950,17 +11009,17 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
          double owed = Math.max((double)0.0F, due - paid);
          if (owed > (double)0.0F) {
-            owedHint.setText(priorDebt > (double)0.0F ? "⚠ Tagihan " + this.rp(due) + " (penjualan " + this.rp(liveTotal) + " + hutang lama " + this.rp(priorDebt) + ") — sisa " + this.rp(owed) + " akan tercatat sebagai hutang pelanggan." : "⚠ Sisa " + this.rp(owed) + " akan tercatat sebagai hutang pelanggan.");
+            owedHint.setText(priorDebt > (double)0.0F ? "⚠ Tagihan " + this.rp(due) + " (penjualan " + this.rp(liveSale) + " + hutang lama " + this.rp(priorDebt) + ") — sisa " + this.rp(owed) + " akan tercatat sebagai hutang pelanggan." : "⚠ Sisa " + this.rp(owed) + " akan tercatat sebagai hutang pelanggan.");
             owedHint.setTextColor(-4645860);
             owedHint.setVisibility(0);
          } else if (priorDebt > (double)0.0F) {
             owedHint.setText("✅ Hutang lama " + this.rp(priorDebt) + " ikut LUNAS dengan pembayaran ini.");
             owedHint.setTextColor(-15368131);
             owedHint.setVisibility(0);
-         } else if (debtElsewhere && oldDebt > (double)0.0F && paid > liveTotal) {
+         } else if (debtElsewhere && oldDebt > (double)0.0F && paid > liveSale) {
             // 🧺 Pelunasan SUKARELA di pintu yang bukan pintu tagih — dibatasi hutang lama sebenarnya,
             // sama dengan TransactionDao.applyDeliveryAdjustment ($oldDebtCap di web).
-            double toOld = Math.min(paid - liveTotal, oldDebt);
+            double toOld = Math.min(paid - liveSale, oldDebt);
             owedHint.setText("✅ " + this.rp(toOld) + " dicatat sebagai pelunasan hutang lama"
                   + (toOld >= oldDebt ? " (LUNAS)." : " (sisa " + this.rp(oldDebt - toOld) + " "
                         + debtDoor.where() + ")."));
@@ -10972,7 +11031,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       };
       updateHintHolder[0] = updateHint;
-      paidIn.setText(String.valueOf(Math.round(t.getTotalHarga() + priorDebt)));
+      paidIn.setText(String.valueOf(Math.round(initialDue)));
       TextWatcher watcher = new TextWatcher() {
          public void beforeTextChanged(CharSequence s, int a, int b, int c) {
          }
@@ -11043,7 +11102,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          } else {
             paidIn.setEnabled(true);
             Object prev = paidIn.getTag();
-            paidIn.setText(prev != null ? String.valueOf(prev) : String.valueOf(Math.round(t.getTotalHarga() + priorDebt)));
+            paidIn.setText(prev != null ? String.valueOf(prev) : String.valueOf(Math.round(liveDue[0])));
          }
 
       });
@@ -11066,7 +11125,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   return;   // kosong/tak terbaca ditangani saat fokus lepas, lihat di bawah
                }
 
-               if (val <= (double)0.0F && !bon.isChecked()) {
+               if (val <= (double)0.0F && !bon.isChecked() && liveDue[0] > 0.0) {
                   bon.setChecked(true);
                }
             }
@@ -11078,7 +11137,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // kolomnya (Cash Bon menyetel 0 + disable) sehingga kurir tak bisa melanjutkan mengetik.
       paidIn.setOnFocusChangeListener((v, hasFocus) -> {
          if (!hasFocus && paidIn.isEnabled() && paidIn.getText().toString().trim().isEmpty()
-               && !bon.isChecked()) {
+               && !bon.isChecked() && liveDue[0] > 0.0) {
             bon.setChecked(true);
          }
 
@@ -11148,7 +11207,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             // memicu listener fokus di atas, jadi keadaan "kosong = tak ada uang diterima"
             // ditegakkan sekali lagi di sini. setChecked berjalan sinkron, jadi isBon & isi kolom
             // di bawah sudah mencerminkan Cash Bon.
-            if (paidIn.isEnabled() && paidIn.getText().toString().trim().isEmpty() && !bon.isChecked()) {
+            if (paidIn.isEnabled() && paidIn.getText().toString().trim().isEmpty() && !bon.isChecked()
+                  && liveDue[0] > 0.0) {
                bon.setChecked(true);
             }
 
@@ -11622,8 +11682,21 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       int kembali = this.dao.getReturnedGalonForSale(t.getCustomerId(), t.getTanggal());
       sb.append("\nGalon kosong kami terima: ").append(kembali).append(" galon");
 
-      long pesanan = Math.round(t.getTotalHarga());
-      sb.append("\nNominal pesanan ini: Rp").append(nf.format(pesanan));
+      // Bagian yang sudah dibayar dari saldo cashback/komisi bukan hutang: yang belum dibayar = saleDue.
+      DatabaseHelper dbu = DatabaseHelper.getInstance(this);
+      double prepaid = prepaidFor(dbu, t);
+      long pesanan = Math.round(saleDueFor(dbu, t));
+      if (Math.round(prepaid) > 0L) {
+         // Kata-kata sama dengan struk WA: "Dipotong saldo cashback/komisi" + "Sisa dibayar".
+         double cb = cashbackUsedFor(dbu, t);
+         double sk = DoorSettlement.saldoKomisiUsed(t.getCatatan());
+         sb.append("\nNominal pesanan ini: Rp").append(nf.format(Math.round(t.getTotalHarga())));
+         if (Math.round(cb) > 0L) sb.append("\nDipotong saldo cashback: -Rp").append(nf.format(Math.round(cb)));
+         if (Math.round(sk) > 0L) sb.append("\nDipotong saldo komisi: -Rp").append(nf.format(Math.round(sk)));
+         sb.append("\nSisa dibayar: Rp").append(nf.format(pesanan));
+      } else {
+         sb.append("\nNominal pesanan ini: Rp").append(nf.format(pesanan));
+      }
       // Total HANYA dicantumkan bila ada sisa SEBELUM pesanan ini, dan selalu dengan rinciannya supaya
       // pelanggan bisa mencocokkan sendiri. Angka buku besar HP bisa tertinggal dari server (pembayaran
       // lama belum tersinkron, atau hutang pesanan ini belum tercatat lokal) sehingga "total" bisa
@@ -12323,7 +12396,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          sb.append("Pembayaran: ").append(pay).append('\n');
       }
 
-      // Dari saldo cashback + Total setelah cashback — sama persis dengan yang tampil di popup Tandai Selesai.
+      // Dipotong saldo cashback/komisi + Sisa dibayar — sama persis dengan yang tampil di popup Tandai Selesai.
       String cashbackLines = this.cashbackSummaryText(t);
       if (!cashbackLines.isEmpty()) {
          sb.append(cashbackLines.startsWith("\n") ? cashbackLines.substring(1) : cashbackLines).append('\n');
@@ -15163,8 +15236,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    /**
     * Badge "Detail Transaksi" untuk antrean SENDIRI — produk (slug+warna, {@link #chipLabel}/
     * {@link #chipColor}, sama persis dengan kapsul kartu antrean {@link #bindProductChips}) lalu
-    * Kembali, metode bayar, dan Total. Hutang/cashback SENGAJA tidak ikut jadi badge (angkanya bisa
-    * panjang & butuh konteks kalimat) — tetap teks di {@code PreviewData.detailExtra}.
+    * Kembali, metode bayar, dan Total (+ SISA bila sebagian dibayar saldo). Rincian hutang/saldo
+    * SENGAJA tidak jadi badge (butuh konteks kalimat) — tetap teks di {@code PreviewData.detailExtra}.
     */
    private List<Chip> buildQueueDetailChips(Transaction t) {
       List<Chip> chips = new ArrayList<>();
@@ -15180,7 +15253,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       String pay = t.getPaymentMethodLabel();
       String payLabel = bon ? "CASH BON" : (pay != null && !pay.isEmpty() ? pay.toUpperCase(Locale.US) : null);
       int totalBg = bon ? 0xFFDC2626 : 0xFF0369A1;
-      chips.add(new Chip("TOTAL " + this.rp(t.getTotalHarga()) + (payLabel != null ? " · " + payLabel : ""), totalBg));
+      // Sebagian sudah dibayar saldo cashback/komisi → SISA (yang diterima kurir) ikut di badge yang sama,
+      // supaya kurir tak menagih/mengetik total kotor (kasus Pak Agus: TOTAL 10.000, SISA 4.000).
+      DatabaseHelper db = DatabaseHelper.getInstance(this);
+      String sisa = Math.round(prepaidFor(db, t)) > 0L ? " · SISA " + this.rp(saleDueFor(db, t)) : "";
+      chips.add(new Chip("TOTAL " + this.rp(t.getTotalHarga()) + sisa + (payLabel != null ? " · " + payLabel : ""), totalBg));
       return chips;
    }
 
@@ -15213,9 +15290,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             colorByLabel.putIfAbsent(key, (Integer) r[3]);
          }
       }
+      // "Berapa yang harus terkumpul": bagian yang sudah dibayar saldo cashback/komisi tak ditagih lagi.
+      DatabaseHelper sdb = DatabaseHelper.getInstance(this);
       double total = 0;
       for (Transaction t : stops) {
-         if (t != null) total += t.getTotalHarga();
+         if (t != null) total += saleDueFor(sdb, t);
       }
       if (qtyByLabel.isEmpty() && total <= 0) {
          scroll.setVisibility(View.GONE);

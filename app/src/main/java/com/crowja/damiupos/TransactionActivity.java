@@ -4688,8 +4688,9 @@ public class TransactionActivity extends AppCompatActivity {
         }
         // Saldo cashback terpakai → tulis baris 'usage' di buku besar (dibatasi ulang oleh DAO),
         // ditautkan ke uuid transaksi ini supaya jejaknya jelas di web & perangkat lain.
+        double cashbackSpent = 0;
         if (cashbackUsed > 0) {
-            new com.crowja.damiupos.db.CustomerCashbackDao(DatabaseHelper.getInstance(this))
+            cashbackSpent = new com.crowja.damiupos.db.CustomerCashbackDao(DatabaseHelper.getInstance(this))
                     .spend(selectedCustomerId, cashbackUsed, transactionDao.getSyncUuidById(newTrxId),
                             settingsDao.getCurrentUserName());
         }
@@ -4700,10 +4701,12 @@ public class TransactionActivity extends AppCompatActivity {
         // total akan menyusutkan omzet sekaligus menghitung hutangnya dua kali. Leg checkout: satu
         // piutang per leg (receipt_no-nya sendiri, checkout_uuid ikut tercatat oleh DAO) — ditagih
         // di pintu leg itu, bukan sebagai "hutang lama" di pintu leg saudaranya.
+        // Piutangnya = bagian yang BELUM dibayar saldo cashback / saldo komisi (cermin DoorSettlement).
+        double hutangDue = com.crowja.damiupos.util.DoorSettlement.saleDue(trx.getTotalHarga(), cashbackSpent, saldoUsed);
         if (isJual && Transaction.PAY_HUTANG.equals(pendingPayment)
-                && selectedCustomerId > 0 && trx.getTotalHarga() > 0) {
+                && selectedCustomerId > 0 && hutangDue > 0) {
             new com.crowja.damiupos.db.CustomerDebtDao(DatabaseHelper.getInstance(this))
-                    .charge(selectedCustomerId, trx.getTotalHarga(), "Penjualan dibayar nanti",
+                    .charge(selectedCustomerId, hutangDue, "Penjualan dibayar nanti",
                             transactionDao.getSyncUuidById(newTrxId), settingsDao.getCurrentUserName());
         }
 

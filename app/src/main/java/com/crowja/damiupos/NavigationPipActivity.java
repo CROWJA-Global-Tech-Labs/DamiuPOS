@@ -958,9 +958,9 @@ public class NavigationPipActivity extends AppCompatActivity {
      * Preview antrean (cashbackSummaryText / debtSummaryText), jadi kurir tak melihat dua angka berbeda.
      */
     private static void loadDoorMoney(DatabaseHelper db, Transaction t, Snapshot s) {
-        double cashback = DeliveryQueueActivity.cashbackUsedFor(db, t);
         DeliveryQueueActivity.PriorDebt pd = DeliveryQueueActivity.priorDebtFor(db, t);
-        s.money = new DoorMoney(t.getTotalHarga(), cashback, pd.amount, pd.here());
+        // Saldo cashback + saldo komisi, dengan nama saldonya (order reseller: "saldo komisi").
+        s.money = DeliveryQueueActivity.doorMoneyFor(db, t, pd);
         if (pd.amount > 0 && !pd.here() && pd.door != null) {
             s.debtElsewhere = CheckoutStrukText.oldDebtElsewhereLine(pd.door, DeliveryNavLogic.rupiah(pd.amount));
         }

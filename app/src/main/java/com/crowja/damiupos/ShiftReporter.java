@@ -154,7 +154,10 @@ public final class ShiftReporter {
         appendWaterProducts(sb, transactions, nf);
 
         // Rincian pembayaran per metode (Tunai/QRIS/Transfer).
-        appendPaymentMethods(sb, transactions, nf);
+        // Saldo cashback / komisi yang membayar sebagian order bukan uang yang dipegang kurir.
+        com.crowja.damiupos.db.CustomerCashbackDao cashbackDao = new com.crowja.damiupos.db.CustomerCashbackDao(dbHelper);
+        appendPaymentMethods(sb, transactions, nf, t -> cashbackDao.usedForTransaction(trxDao.getSyncUuidById(t.getId()))
+                + com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(t.getCatatan()));
 
         // Rincian tiap pengeluaran (pengeluaran) hari ini.
         appendExpenses(sb, expenses, nf);
@@ -236,16 +239,24 @@ public final class ShiftReporter {
         }
     }
 
-    /** Rincian pendapatan JUAL per metode pembayaran. */
-    private static void appendPaymentMethods(StringBuilder sb, List<Transaction> transactions,
-                                             NumberFormat nf) {
-        double tunai = 0, qris = 0, transfer = 0, hutang = 0, lainnya = 0;
+    /**
+     * Rincian pendapatan JUAL per metode pembayaran. Bagian yang dibayar saldo cashback/komisi punya
+     * embernya sendiri: total_harga tetap omzet, tapi uangnya tak diterima kurir — mencampurnya ke Tunai
+     * membuat setoran seolah kurang (Pak Agus: total 10.000, cashback 6.000 → tunai cuma 4.000).
+     *
+     * @param prepaidOf saldo cashback + komisi yang sudah membayar transaksi
+     */
+    static void appendPaymentMethods(StringBuilder sb, List<Transaction> transactions,
+                                     NumberFormat nf, java.util.function.ToDoubleFunction<Transaction> prepaidOf) {
+        double tunai = 0, qris = 0, transfer = 0, hutang = 0, lainnya = 0, saldo = 0;
         for (Transaction t : transactions) {
             if (!Transaction.TYPE_JUAL.equals(t.getType())) continue;
             // Belum diantar (PENDING) atau ditunda (TERTUNDA) → belum "terjual" — cocok dgn sum[] di atas.
             String ds = t.getDeliveryStatus();
             if (ds != null && !Transaction.DELIVERY_DONE.equals(ds)) continue;
-            double amt = t.getTotalHarga();
+            double paidBySaldo = Math.min(Math.max(0, prepaidOf.applyAsDouble(t)), Math.max(0, t.getTotalHarga()));
+            saldo += paidBySaldo;
+            double amt = t.getTotalHarga() - paidBySaldo;
             String pm = t.getPaymentMethod();
             if (Transaction.PAY_TUNAI.equals(pm)) tunai += amt;
             else if (Transaction.PAY_QRIS.equals(pm)) qris += amt;
@@ -268,6 +279,9 @@ public final class ShiftReporter {
         }
         if (lainnya > 0) {
             sb.append("Tidak dicatat: Rp ").append(nf.format(lainnya)).append("\n");
+        }
+        if (saldo > 0) {
+            sb.append("Dibayar saldo cashback/komisi: Rp ").append(nf.format(saldo)).append("\n");
         }
     }
 
