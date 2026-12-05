@@ -1716,6 +1716,15 @@ public class CustomerDetailActivity extends AppCompatActivity {
             double ongkir = t.optDouble("ongkir", 0);
             if (ongkir > 0) sb.append("Ongkir: ").append(rupiah(ongkir)).append('\n');
             sb.append("Total: ").append(rupiah(t.optDouble("total", 0))).append('\n');
+            // Bagian yang dibayar saldo cashback/komisi (cara bayar, bukan diskon) — sama dengan struk WA &
+            // Detail Transaksi web. Pakai angka server bila dikirim, selain itu buku besar lokal + penanda.
+            double cbUsed = t.has("cashback_used") ? t.optDouble("cashback_used", 0)
+                    : new com.crowja.damiupos.db.CustomerCashbackDao(com.crowja.damiupos.db.DatabaseHelper.getInstance(this))
+                            .usedForTransaction(str(t, "uuid"));
+            double skUsed = t.has("saldo_used") ? t.optDouble("saldo_used", 0)
+                    : com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(str(t, "catatan"));
+            String prepaidLines = com.crowja.damiupos.util.DoorSettlement.prepaidLines(t.optDouble("total", 0), cbUsed, skUsed);
+            if (!prepaidLines.isEmpty()) sb.append(prepaidLines.substring(1)).append('\n');
             String pay = payLabel(str(t, "payment_method"));
             if (!pay.isEmpty()) sb.append("Pembayaran: ").append(pay).append(t.optBoolean("payment_confirmed", false) ? " · LUNAS" : "").append('\n');
         }
@@ -1841,7 +1850,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
             b.setNeutralButton("Buka Struk", (d, w) -> startActivity(new android.content.Intent(this, ReceiptActivity.class)
                     .putExtra("transaction_id", localId)));
             Transaction lt = transactionDao.getById(localId);
-            if (lt != null && "JUAL".equals(lt.getType()) && lt.getTotalHarga() > 0
+            // Hanya bila masih ada yang belum dibayar saldo cashback/komisi — order lunas oleh saldo
+            // jangan dilabeli HUTANG Rp 0 (laporan shift akan menghitungnya sebagai Hutang).
+            if (lt != null && "JUAL".equals(lt.getType())
+                    && DeliveryQueueActivity.saleDueFor(com.crowja.damiupos.db.DatabaseHelper.getInstance(this), lt) > 0
                     && !Transaction.PAY_HUTANG.equalsIgnoreCase(lt.getPaymentMethod() != null ? lt.getPaymentMethod().trim() : "")
                     && (lt.getCatatan() == null || !lt.getCatatan().contains(TransactionDao.CASH_BON_MARKER))) {
                 b.setNegativeButton("Jadikan Hutang", (d, w) -> confirmMakeDebt(lt));
@@ -1870,6 +1882,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
     }
 
     private void confirmMakeDebt(Transaction t) {
+        // Hutangnya = bagian yang belum dibayar saldo cashback/komisi (cermin applyDeliveryAdjustment).
+        final double owed = DeliveryQueueActivity.saleDueFor(com.crowja.damiupos.db.DatabaseHelper.getInstance(this), t);
         android.widget.EditText reason = new android.widget.EditText(this);
         reason.setHint("Alasan (mis. uang belum diterima)");
         reason.setText(TransactionDao.CASH_BON_REASON_UNPAID);
@@ -1880,7 +1894,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dlg = new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("Jadikan Hutang?")
                 .setMessage("Transaksi " + (t.getReceiptNo() != null ? t.getReceiptNo() : "") + " senilai "
-                        + rupiah(t.getTotalHarga()) + " dicatat BELUM DIBAYAR dan ditambahkan ke hutang pelanggan.")
+                        + rupiah(owed) + " dicatat BELUM DIBAYAR dan ditambahkan ke hutang pelanggan.")
                 .setView(box)
                 .setPositiveButton("Jadikan Hutang", null)
                 .setNegativeButton("Batal", null)
@@ -1899,7 +1913,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
             transactionDao.applyDeliveryAdjustment(t.getId(), null, ret, Transaction.PAY_HUTANG, true, 0.0, why, by);
             com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
             dlg.dismiss();
-            android.widget.Toast.makeText(this, "Transaksi dijadikan hutang " + rupiah(t.getTotalHarga()) + ".", android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, "Transaksi dijadikan hutang " + rupiah(owed) + ".", android.widget.Toast.LENGTH_LONG).show();
             recreate();
         }));
         dlg.show();

@@ -1577,6 +1577,9 @@ public class TransactionDao {
      * operator; total_harga TIDAK dikurangi (piutang adalah cara catat, bukan diskon). Cermin
      * {@code App\Support\DeliveryFinalize} di server.</p>
      *
+     * <p>Tagihan penjualan = total − saldo cashback − saldo komisi yang sudah membayarnya
+     * ({@link com.crowja.damiupos.util.DoorSettlement}); hutang & penanda dihitung dari situ.</p>
+     *
      * @return jumlah baris transaksi yang berubah (0 = transaksi tak ditemukan)
      */
     public int applyDeliveryAdjustment(long trxId, java.util.List<TransactionItem> items, int returnQty,
@@ -1629,35 +1632,17 @@ public class TransactionDao {
         // hanya penjualan lokasi ini — jadi bayar pas subtotal di sana BUKAN "bayar sebagian". priorDebt
         // tetap batas pelunasan sukarela (toOldDebt di bawah), sama dengan $oldDebtCap di web.
         double doorPrior = t.isCheckoutLeg() && !oldDebtDoor(t).here ? 0 : priorDebt;
-        double expected = Math.round((total + doorPrior) * 100d) / 100d;
-        double owed;
-        double toOldDebt = 0;
-        if (received != null) {
-            double r = Math.max(0, received);
-            // ALOKASI: penjualan HARI INI dilunasi lebih dulu, sisanya baru menutup hutang lama —
-            // urutan yang sama dengan cara orang membayar di pintu.
-            double toSale = Math.min(r, total);
-            owed = Math.max(0, Math.round((total - toSale) * 100d) / 100d);
-            toOldDebt = Math.min(Math.round(Math.max(0, r - toSale) * 100d) / 100d, priorDebt);
-            if (r <= 0) payment = Transaction.PAY_HUTANG;
-        } else {
-            owed = Transaction.PAY_HUTANG.equals(payment) ? total : 0.0;
-        }
-
-        String note = t.getCatatan() != null ? t.getCatatan() : "";
-        // Penanda ditulis bila yang diterima KURANG dari tagihan di pintu (termasuk hutang lama).
-        if (received != null && received < expected
-                && !note.contains(CASH_BON_MARKER) && !note.contains(PARTIAL_PAYMENT_MARKER)) {
-            if (received <= 0) {
-                String reason = cashBonReason != null ? cashBonReason.trim() : "";
-                note = (note.isEmpty() ? "" : note + "\n") + CASH_BON_MARKER
-                        + (reason.isEmpty() ? "" : " " + reason);
-            } else {
-                note = (note.isEmpty() ? "" : note + "\n") + PARTIAL_PAYMENT_MARKER
-                        + java.text.NumberFormat.getNumberInstance(new java.util.Locale("in", "ID"))
-                                .format(Math.round(received)) + "]";
-            }
-        }
+        // Saldo cashback / saldo komisi yang SUDAH membayar order ini bukan tagihan pintu: uang diterima
+        // dibandingkan dengan saleDue (total − saldo), bukan total_harga — total_harga sendiri tetap utuh.
+        // ALOKASI: penjualan HARI INI dilunasi lebih dulu, sisanya baru menutup hutang lama. Keputusannya
+        // (hutang, penanda, metode bayar) murni di DoorSettlement.settleOrder supaya teruji di JVM.
+        com.crowja.damiupos.util.DoorSettlement.Outcome out = com.crowja.damiupos.util.DoorSettlement.settleOrder(
+                total, new CustomerCashbackDao(dbHelper).usedForTransaction(trxUuid), t.getCatatan(),
+                doorPrior, priorDebt, received, payment, cashBonReason);
+        double owed = out.pay.owed;
+        double toOldDebt = out.pay.toOldDebt;
+        payment = out.payment;
+        String note = out.note;
 
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_ITEMS_JSON, TransactionItem.listToJson(items));
@@ -1694,7 +1679,7 @@ public class TransactionDao {
         } else {
             // Jalur lama: `payment` sudah dipaksa HUTANG di atas bila dropdown-nya HUTANG, jadi satu
             // panggilan cukup — syncForTransaction sendiri yang membuat/memperbarui/membuang baris.
-            debtDao.syncForTransaction(t.getCustomerId(), trxUuid, payment, total, byName);
+            debtDao.syncForTransaction(t.getCustomerId(), trxUuid, payment, owed, byName);
         }
         return n;
     }
@@ -1800,20 +1785,27 @@ public class TransactionDao {
     private void syncDebtForTransaction(SQLiteDatabase db, long trxId, String method) {
         long customerId = -1;
         double total = 0;
+        String catatan = null;
         Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_CUSTOMER_ID + ", "
-                        + DatabaseHelper.COL_TOTAL_HARGA + " FROM " + DatabaseHelper.TABLE_TRANSACTIONS
+                        + DatabaseHelper.COL_TOTAL_HARGA + ", " + DatabaseHelper.COL_CATATAN
+                        + " FROM " + DatabaseHelper.TABLE_TRANSACTIONS
                         + " WHERE " + DatabaseHelper.COL_TRX_ID + "=?",
                 new String[]{String.valueOf(trxId)});
         try {
             if (c.moveToFirst()) {
                 customerId = c.getLong(0);
                 total = c.getDouble(1);
+                catatan = c.isNull(2) ? null : c.getString(2);
             }
         } finally {
             c.close();
         }
-        new CustomerDebtDao(dbHelper).syncForTransaction(customerId, getSyncUuidById(trxId),
-                method, total, null);
+        // Hutangnya hanya bagian yang BELUM dibayar saldo cashback / saldo komisi — bukan total_harga.
+        String uuid = getSyncUuidById(trxId);
+        double due = com.crowja.damiupos.util.DoorSettlement.saleDue(total,
+                new CustomerCashbackDao(dbHelper).usedForTransaction(uuid),
+                com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(catatan));
+        new CustomerDebtDao(dbHelper).syncForTransaction(customerId, uuid, method, due, null);
     }
 
     /** Edit terbatas (staf operator): PINDAHKAN transaksi ke pelanggan lain (ubah "kolom nama

@@ -235,25 +235,32 @@ public final class DeliveryNavLogic {
 
     /**
      * Uang di PINTU sebuah order — angka yang sama dengan popup Detail/Preview antrean
-     * ("Dari saldo cashback" / "Total setelah cashback" / "Hutang sebelumnya"), bukan total_harga kotor
+     * ("Dipotong saldo cashback" / "Sisa dibayar" / "Hutang sebelumnya"), bukan total_harga kotor
      * saja: saldo cashback yang sudah memotong order ini TIDAK ditagih lagi, hutang LAMA yang ditagih di
      * pintu ini ikut ditagih.
      */
     public static final class DoorMoney {
         /** total_harga (kotor). */
         public final double total;
-        /** Saldo cashback yang memotong order ini (buku besar customer_refunds). */
+        /** Saldo yang sudah membayar order ini: cashback (buku besar customer_refunds) + saldo komisi. */
         public final double cashbackUsed;
         /** Hutang LAMA pelanggan (di luar order ini & hutang segar leg saudara checkout). */
         public final double oldDebt;
         /** Hutang lama ditagih di pintu INI (order tunggal: selalu; leg checkout: hanya pintu tagihnya). */
         public final boolean debtHere;
+        /** Nama saldo yang membayar ("saldo cashback" / "saldo komisi") — order reseller bukan cashback. */
+        public final String prepaidLabel;
 
         public DoorMoney(double total, double cashbackUsed, double oldDebt, boolean debtHere) {
+            this(total, cashbackUsed, oldDebt, debtHere, null);
+        }
+
+        public DoorMoney(double total, double cashbackUsed, double oldDebt, boolean debtHere, String prepaidLabel) {
             this.total = finite(total);
             this.cashbackUsed = Math.max(0, finite(cashbackUsed));
             this.oldDebt = Math.max(0, finite(oldDebt));
             this.debtHere = debtHere;
+            this.prepaidLabel = prepaidLabel != null && !prepaidLabel.trim().isEmpty() ? prepaidLabel.trim() : "saldo cashback";
         }
 
         /** Tanpa potongan cashback & tanpa hutang lama. */
@@ -261,7 +268,7 @@ public final class DeliveryNavLogic {
             return new DoorMoney(total, 0, 0, true);
         }
 
-        /** Penjualan setelah dipotong saldo cashback (≥ 0) — "Total setelah cashback" antrean / "Sisa dibayar" struk. */
+        /** Penjualan setelah dipotong saldo cashback (≥ 0) — "Sisa dibayar" struk. */
         public double saleAfterCashback() {
             return Math.max(0, total - cashbackUsed);
         }
@@ -362,7 +369,7 @@ public final class DeliveryNavLogic {
                 return Math.round(due) > 0 ? rupiah(due) + " · hutang lama" : "Tanpa tagihan";
             case COLLECT:
             default:
-                if (Math.round(due) <= 0) return "Lunas (saldo cashback)";
+                if (Math.round(due) <= 0) return "Lunas (" + money.prepaidLabel + ")";
                 return rupiah(due) + (m.isEmpty() ? "" : " · " + m);
         }
     }
@@ -383,13 +390,13 @@ public final class DeliveryNavLogic {
         switch (kind) {
             case COLLECT: {
                 if (Math.round(due) <= 0) {
-                    return "Sudah tertutup saldo cashback " + rupiah(Math.min(money.cashbackUsed, money.total))
+                    return "Sudah tertutup " + money.prepaidLabel + " " + rupiah(Math.min(money.cashbackUsed, money.total))
                             + " — jangan ditagih.";
                 }
                 StringBuilder sb = new StringBuilder("Tagih ").append(rupiah(due)).append(" dari pelanggan.");
                 if (hasCashback) {
                     sb.append("\nTotal pesanan ").append(rupiah(money.total))
-                            .append(" − saldo cashback ").append(rupiah(Math.min(money.cashbackUsed, money.total)));
+                            .append(" − ").append(money.prepaidLabel).append(" ").append(rupiah(Math.min(money.cashbackUsed, money.total)));
                 }
                 if (Math.round(debt) > 0) {
                     sb.append("\n+ hutang lama ").append(rupiah(debt));
