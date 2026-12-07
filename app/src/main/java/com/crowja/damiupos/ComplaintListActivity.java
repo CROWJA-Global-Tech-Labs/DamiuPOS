@@ -770,7 +770,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         row1.addView(actionButton("🔍 Detail", true, v -> showEscalationDetail(o)), weight());
         row1.addView(actionButton("💬 Chat", !phone.isEmpty() || !trx.isEmpty(), v -> {
             IssueReminder.markEscalationSeen(this, uuid);
-            showChatChooser(js(o, "customer_name"), false, trx, phone);
+            showChatChooser(js(o, "customer_name"), false, trx, phone, js(o, "wa_account"));
         }), weight());
         c.addView(row1);
         LinearLayout row2 = new LinearLayout(this);
@@ -1586,14 +1586,15 @@ public class ComplaintListActivity extends AppCompatActivity {
     /** 💬 Chat: pilih Chat Pesanan (chat WA order lewat server, bisa dibalas) atau Chat WA (aplikasi WhatsApp). */
     private void chooseChat(final Transaction t) {
         IssueReminder.markSeen(this, t);
-        showChatChooser(t.getCustomerName(), isComplaintOrder(t), chatUuidOf(t), t.getCustomerPhone());
+        showChatChooser(t.getCustomerName(), isComplaintOrder(t), chatUuidOf(t), t.getCustomerPhone(), null);
     }
 
     /**
      * Pilihan chat: [😠 Chat Komplain — hanya untuk komplain] · 💬 Chat Pesanan (real-time, bisa dibalas) · Chat WA
      * (ikon resmi WhatsApp). Jenis non-komplain (Masalah, Janji Tim) tanpa pilihan Chat Komplain.
      */
-    private void showChatChooser(String name, boolean complaint, final String orderUuid, final String phone) {
+    private void showChatChooser(String name, boolean complaint, final String orderUuid, final String phone,
+                                 @androidx.annotation.Nullable final String waAccount) {
         final String custName = name != null ? name : "";
         // Kode pilihan: 0 = komplain, 1 = real-time, 2 = WhatsApp.
         final int[] codes = complaint ? new int[]{0, 1, 2} : new int[]{1, 2};
@@ -1627,6 +1628,17 @@ public class ComplaintListActivity extends AppCompatActivity {
                     int which = codes[pos];
                     if (which == 0 || which == 1) {
                         if (orderUuid == null || orderUuid.isEmpty()) {
+                            // Eskalasi tanpa pesanan (mis. lead batal): buka riwayat chat WA akun agen + nomor
+                            // pelanggan langsung dari Bridge, bukan Chat Pesanan yang butuh transaksi.
+                            String jid = com.crowja.damiupos.wa.WaShare.waJid(phone);
+                            if (waAccount != null && !waAccount.isEmpty() && jid != null) {
+                                startActivity(new Intent(this, WaChatActivity.class)
+                                        .putExtra(WaChatActivity.EXTRA_ACCOUNT, waAccount)
+                                        .putExtra(WaChatActivity.EXTRA_JID, jid)
+                                        .putExtra(WaChatActivity.EXTRA_TITLE, custName.isEmpty() ? phone : custName)
+                                        .putExtra(WaChatActivity.EXTRA_PHONE, phone));
+                                return;
+                            }
                             Toast.makeText(this, "Belum ada pesanan tersinkron untuk chat ini — pakai Chat WA.", Toast.LENGTH_SHORT).show();
                             return;
                         }
