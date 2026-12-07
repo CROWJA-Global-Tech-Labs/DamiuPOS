@@ -129,6 +129,18 @@
                                 android:textStyle="bold"
                                 android:visibility="gone" />
 
+                            <!-- ✨ Prioritas Dinamis (butir dari kriteria server). Tap = rincian + hapus butir. -->
+                            <TextView
+                                android:id="@+id/tvDynamicPriority"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:background="#F5F3FF"
+                                android:padding="8dp"
+                                android:textColor="#6D28D9"
+                                android:textSize="13sp"
+                                android:visibility="gone" />
+
                             <!-- ⚠️ Detail bermasalah (issue_*): dilaporkan staf agar diperbaiki.
                                  Tap membuka dialog Tandai/Ubah Laporan Masalah. -->
                             <TextView

@@ -52,6 +52,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private static final int MENU_PRIORITY = 13;
     /** Menu: 🚫 Berhenti Berlangganan + alasan (template). */
     private static final int MENU_STOP_SUB = 14;
+    /** ✨ Prioritas Dinamis: rincian butir + hapus (tampil hanya bila ada butir). */
+    private static final int MENU_DYNAMIC_PRIORITY = 15;
     private static final String[] STOP_SUB_PRESETS = {
             "Pindah rumah", "Pindah ke depot lain", "Harga terlalu mahal", "Kualitas air kurang",
             "Pengiriman sering terlambat", "Pakai air PDAM / sumur / galon sendiri", "Usaha tutup",
@@ -72,6 +74,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private Customer currentCustomer;
 
     private TextView tvNama, tvTelepon, tvAlamat, tvCatatanOrder, tvOrigin, tvAfiliasi, tvIssueBanner;
+    private TextView tvDynamicPriority;
     private TextView tvSaldoGalon;
     private MaterialCardView cardHutang;
     private TextView tvHutangSisa;
@@ -133,6 +136,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
         tvCatatanOrder.setOnClickListener(v -> showCatatanOrderDialog());
         tvOrigin = findViewById(R.id.tvOrigin);
         tvAfiliasi = findViewById(R.id.tvAfiliasi);
+        tvDynamicPriority = findViewById(R.id.tvDynamicPriority);
+        tvDynamicPriority.setOnClickListener(v -> showDynamicPriorityDialog());
         tvIssueBanner = findViewById(R.id.tvIssueBanner);
         tvIssueBanner.setOnClickListener(v -> showFlagProblemDialog());
         tvHistoryHeader = findViewById(R.id.tvHistoryHeader);
@@ -242,6 +247,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
         menu.add(0, MENU_PRIORITY, 3, "⭐ Jadikan Prioritas")
                 .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
+        menu.add(0, MENU_DYNAMIC_PRIORITY, 3, "✨ Prioritas Dinamis")
+                .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
         menu.add(0, MENU_STOP_SUB, 4, "🚫 Berhenti Berlangganan")
                 .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
@@ -264,8 +271,14 @@ public class CustomerDetailActivity extends AppCompatActivity {
         }
         android.view.MenuItem prio = menu.findItem(MENU_PRIORITY);
         if (prio != null) {
-            boolean p = currentCustomer != null && currentCustomer.isPriority();
+            boolean p = currentCustomer != null && currentCustomer.isFixedPriority();
             prio.setTitle(p ? "⭐ Batalkan Prioritas" : "⭐ Jadikan Prioritas");
+        }
+        android.view.MenuItem dyn = menu.findItem(MENU_DYNAMIC_PRIORITY);
+        if (dyn != null) {
+            int n = currentCustomer != null ? currentCustomer.getDynamicPriorityItems().size() : 0;
+            dyn.setVisible(n > 0);
+            dyn.setTitle("✨ Prioritas Dinamis (" + n + ")");
         }
         return super.onPrepareOptionsMenu(menu);
     }
@@ -286,6 +299,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
         }
         if (item.getItemId() == MENU_PRIORITY) {
             showPriorityDialog();
+            return true;
+        }
+        if (item.getItemId() == MENU_DYNAMIC_PRIORITY) {
+            showDynamicPriorityDialog();
             return true;
         }
         if (item.getItemId() == MENU_STOP_SUB) {
@@ -669,6 +686,75 @@ public class CustomerDetailActivity extends AppCompatActivity {
         dlg.show();
     }
 
+    /**
+     * ✨ Rincian butir Prioritas Dinamis (nama kriteria, alasan, bukti) — ketuk satu butir untuk menghapusnya. Butir
+     * ditulis server, jadi hapus wajib online: server mencatatnya supaya tak dipasang lagi selama pelanggan masih
+     * memenuhi kriteria itu, lalu balasannya langsung disimpan lokal (pull berikutnya menyamakan HP lain).
+     */
+    private void showDynamicPriorityDialog() {
+        if (currentCustomer == null) return;
+        final java.util.List<com.crowja.damiupos.model.Customer.DynamicPriority> items = currentCustomer.getDynamicPriorityItems();
+        if (items.isEmpty()) return;
+        final String name = currentCustomer.getName() != null ? currentCustomer.getName() : "Pelanggan";
+        String[] rows = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            com.crowja.damiupos.model.Customer.DynamicPriority it = items.get(i);
+            StringBuilder sb = new StringBuilder("✨ ").append(it.name);
+            if (it.reason != null && !it.reason.isEmpty()) sb.append("\nAlasan: ").append(it.reason);
+            if (it.detail != null && !it.detail.isEmpty()) sb.append("\n").append(it.detail);
+            sb.append("\n🗑 Ketuk untuk hapus");
+            rows[i] = sb.toString();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Prioritas Dinamis — " + name)
+                .setItems(rows, (d, which) -> confirmRemoveDynamicPriority(items.get(which), name))
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    private void confirmRemoveDynamicPriority(com.crowja.damiupos.model.Customer.DynamicPriority it, String name) {
+        final com.crowja.damiupos.sync.SyncSettings cfg = new com.crowja.damiupos.sync.SyncSettings(settingsDao);
+        final String uuid = cfg.isEnrolled() ? customerDao.getSyncUuidById(customerId) : null;
+        if (uuid == null || uuid.isEmpty()) {
+            Toast.makeText(this, "Pelanggan belum tersinkron ke server — coba lagi setelah sinkron.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus prioritas “" + it.name + "”?")
+                .setMessage("Sistem tidak memasangnya lagi selama " + name + " masih memenuhi kriteria ini.")
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Hapus", (d, w) -> {
+                    final String staff = com.crowja.damiupos.sync.LocationReporter.currentStaffUuid(this);
+                    new Thread(() -> {
+                        String msg;
+                        boolean ok = false;
+                        try {
+                            org.json.JSONObject r = new com.crowja.damiupos.sync.SyncApi(cfg).removeDynamicPriority(uuid, it.ruleId, staff);
+                            org.json.JSONArray left = r.optJSONArray("dynamic_priorities");
+                            customerDao.setDynamicPriorities(customerId, left != null ? left.toString() : null);
+                            msg = r.optString("message", "Prioritas dinamis dihapus.");
+                            ok = true;
+                        } catch (com.crowja.damiupos.sync.SyncApi.SyncException se) {
+                            String m = se.serverMessage();
+                            msg = "Gagal menghapus prioritas dinamis" + (m != null && !m.isEmpty() ? ": " + m : " (kode " + se.code + ")") + ".";
+                        } catch (Exception e) {
+                            msg = "Gagal menghapus prioritas dinamis — periksa koneksi internet.";
+                        }
+                        final String fMsg = msg;
+                        final boolean fOk = ok;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(this, fMsg, Toast.LENGTH_LONG).show();
+                            if (fOk) {
+                                com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
+                                loadData();
+                            }
+                        });
+                    }).start();
+                })
+                .show();
+    }
+
     /** Tandai/batalkan pelanggan PRIORITAS. Bila sudah prioritas → tawaran batalkan; selain itu
      *  input alasan opsional + jadikan prioritas. Tersinkron dua-arah ke web & perangkat lain. */
     private void showPriorityDialog() {
@@ -677,7 +763,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         }
         final String name = currentCustomer.getName() != null ? currentCustomer.getName() : "Pelanggan";
 
-        if (currentCustomer.isPriority()) {
+        if (currentCustomer.isFixedPriority()) {
             new AlertDialog.Builder(this)
                     .setTitle("Pelanggan Prioritas")
                     .setMessage(currentCustomer.getPriorityReason() != null
@@ -1074,6 +1160,21 @@ public class CustomerDetailActivity extends AppCompatActivity {
             tvAfiliasi.setVisibility(View.VISIBLE);
         } else {
             tvAfiliasi.setVisibility(View.GONE);
+        }
+
+        // ✨ Prioritas Dinamis — butir dari kriteria server (radius / penjualan / komplain); tap = rincian + hapus.
+        java.util.List<com.crowja.damiupos.model.Customer.DynamicPriority> dyn = customer.getDynamicPriorityItems();
+        if (!dyn.isEmpty()) {
+            StringBuilder sb = new StringBuilder("✨ Prioritas Dinamis: ");
+            for (int i = 0; i < dyn.size(); i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(dyn.get(i).name);
+            }
+            sb.append("\nKetuk untuk rincian atau hapus");
+            tvDynamicPriority.setText(sb.toString());
+            tvDynamicPriority.setVisibility(View.VISIBLE);
+        } else {
+            tvDynamicPriority.setVisibility(View.GONE);
         }
 
         // ⚠️ Banner detail bermasalah — kategori aktif + catatan; tap membuka dialog laporan.

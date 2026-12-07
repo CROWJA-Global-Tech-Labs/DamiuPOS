@@ -180,8 +180,10 @@ public class CustomerAdapter extends RecyclerView.Adapter<CustomerAdapter.ViewHo
                     ? String.valueOf(name.charAt(0)).toUpperCase() : "?");
             // Nama gabungan bila orang yang sama bernama beda antar-perangkat ("NAMA1 / NAMA2");
             // fallback ke nama asli untuk daftar non-dedup. Inisial avatar tetap dari nama wakil.
-            // Pelanggan prioritas: prefiks ⭐ pada nama (diutamakan di antrian delivery & follow up).
-            tvName.setText((customer.isPriority() ? "⭐ " : "") + customer.getDisplayName());
+            // Pelanggan prioritas: prefiks ⭐ (tag tetap) / ✨ (Prioritas Dinamis dari kriteria) pada nama —
+            // keduanya diutamakan di antrian delivery & follow up.
+            tvName.setText((customer.isFixedPriority() ? "⭐ " : "")
+                    + (customer.hasDynamicPriority() ? "✨ " : "") + customer.getDisplayName());
             tvPhone.setText(customer.getPhone() != null ? customer.getPhone() : "-");
             // Angka galon BESAR = TOTAL galon yang diambil pelanggan (akuisisi/pembelian), bukan
             // hanya saldo pinjam (yang 0 untuk galon yang dibeli, mis. reseller) — supaya "jumlah

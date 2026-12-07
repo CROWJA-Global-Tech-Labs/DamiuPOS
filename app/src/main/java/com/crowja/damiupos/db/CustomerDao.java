@@ -110,6 +110,19 @@ public class CustomerDao {
                 DatabaseHelper.COL_ID + "=?", new String[]{String.valueOf(customerId)});
     }
 
+    /** ✨ Simpan butir Prioritas Dinamis balasan server (setelah hapus butir). Kolom pull-only milik server →
+     *  update biasa tanpa menandai baris belum-tersinkron (tak ada yang perlu di-push). */
+    public void setDynamicPriorities(long customerId, String json) {
+        ContentValues v = new ContentValues();
+        if (json == null || json.trim().isEmpty() || "[]".equals(json.trim())) {
+            v.putNull(DatabaseHelper.COL_DYNAMIC_PRIORITIES);
+        } else {
+            v.put(DatabaseHelper.COL_DYNAMIC_PRIORITIES, json);
+        }
+        dbHelper.getWritableDatabase().update(DatabaseHelper.TABLE_CUSTOMERS, v,
+                DatabaseHelper.COL_ID + "=?", new String[]{String.valueOf(customerId)});
+    }
+
     /** Batalkan status prioritas: setel priority_cleared_at (tidak meng-null-kan penandaan — push HP
      *  menghapus kolom null → pembatalan takkan tersinkron). Tersinkron. */
     public void clearPriority(long customerId) {
@@ -2484,6 +2497,8 @@ public class CustomerDao {
         if (idxPrBy >= 0 && !cursor.isNull(idxPrBy)) c.setPriorityBy(cursor.getString(idxPrBy));
         int idxPrCleared = cursor.getColumnIndex(DatabaseHelper.COL_PRIORITY_CLEARED_AT);
         if (idxPrCleared >= 0 && !cursor.isNull(idxPrCleared)) c.setPriorityClearedAt(cursor.getString(idxPrCleared));
+        int idxDynPr = cursor.getColumnIndex(DatabaseHelper.COL_DYNAMIC_PRIORITIES);
+        if (idxDynPr >= 0 && !cursor.isNull(idxDynPr)) c.setDynamicPriorities(cursor.getString(idxDynPr));
         // Kunjungi Urgent: kolom visit_urgent_* (guard sama — hanya query SELECT c.* yang memuatnya).
         int idxVuAt = cursor.getColumnIndex(DatabaseHelper.COL_VISIT_URGENT_AT);
         if (idxVuAt >= 0 && !cursor.isNull(idxVuAt)) c.setVisitUrgentAt(cursor.getString(idxVuAt));

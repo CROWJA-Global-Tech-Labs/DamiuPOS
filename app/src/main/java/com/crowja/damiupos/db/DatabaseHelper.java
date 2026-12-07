@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 113;
+    private static final int DATABASE_VERSION = 114;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -213,6 +213,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_PRIORITY_BY = "priority_by";
     /** Kapan status prioritas dibatalkan (ISO, superseding). Disinkron. */
     public static final String COL_PRIORITY_CLEARED_AT = "priority_cleared_at";
+    /** ✨ Prioritas DINAMIS: butir yang ditulis SERVER dari kriteria (radius / nominal penjualan / jumlah komplain)
+     *  sebagai JSON [{rule_id, name, reason, detail, at}, …]; NULL = tak ada. Pull-only (di luar dataCols SyncEngine,
+     *  server men-skip-nya dari push); dihapus lewat POST /api/customers/{uuid}/dynamic-priority/remove. */
+    public static final String COL_DYNAMIC_PRIORITIES = "dynamic_priorities";
 
     /** Atribusi penghapusan: siapa & perangkat mana yang menghapus pelanggan. Diisi saat delete
      *  lalu diikutkan pada baris TOMBSTONE yang dipush (bukan kolom customers biasa — baris
@@ -635,6 +639,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_PRIORITY_REASON + " TEXT, " +
                     COL_PRIORITY_BY + " TEXT, " +
                     COL_PRIORITY_CLEARED_AT + " TEXT, " +
+                    COL_DYNAMIC_PRIORITIES + " TEXT, " +
                     COL_INTRO_WA_SENT_AT + " TEXT, " +
                     COL_CUST_BONUS_ENABLED + " INTEGER DEFAULT 0, " +
                     COL_DESA + " TEXT, " +
@@ -1849,6 +1854,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 114) {
+            // ✨ Prioritas Dinamis (lihat COL_DYNAMIC_PRIORITIES). Aditif; tarik-ulang pelanggan sekali di SyncEngine.pull (kunci v114).
+            tryExec(db, "ALTER TABLE " + TABLE_CUSTOMERS + " ADD COLUMN " + COL_DYNAMIC_PRIORITIES + " TEXT");
         }
         if (oldVersion < 113) {
             // 🚚 Pengeluaran Kendaraan wajib berarmada (lihat COL_EXPENSE_ARMADA_ID). Tarik-ulang sekali di SyncEngine.pull (kunci v113).
