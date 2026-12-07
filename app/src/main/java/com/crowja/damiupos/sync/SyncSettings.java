@@ -337,6 +337,29 @@ public class SyncSettings {
     public int getStokKembali()  { return parseIntOr(settings.get(K_STOK_KEMBALI, "0")); }
     public int getStokTersedia() { return parseIntOr(settings.get(K_STOK_TERSEDIA, "0")); }
 
+    // ---- Kuota galon selesai hari ini staf yang memegang HP ini (server StaffGalonQuota, pull "kuota_galon") ----
+    private static final String K_KUOTA_QUOTA = "sync_kuota_galon_quota";   // "" = tanpa batas / belum diterima
+    private static final String K_KUOTA_DONE  = "sync_kuota_galon_done";
+    private static final String K_KUOTA_DAY   = "sync_kuota_galon_day";     // yyyy-MM-dd saat diterima
+
+    public void setKuotaGalon(int quota, int done) {
+        settings.set(K_KUOTA_QUOTA, String.valueOf(quota));
+        settings.set(K_KUOTA_DONE, String.valueOf(done));
+        settings.set(K_KUOTA_DAY, today());
+    }
+    public void clearKuotaGalon() { settings.set(K_KUOTA_QUOTA, ""); }
+    /** Kuota hari ini, -1 = tanpa batas (atau data kemarin — hitungannya sudah kembali nol). */
+    public int getKuotaGalonQuota() {
+        String q = settings.get(K_KUOTA_QUOTA, "");
+        if (q == null || q.isEmpty() || !today().equals(settings.get(K_KUOTA_DAY, ""))) return -1;
+        return parseIntOr(q);
+    }
+    public int getKuotaGalonDone() { return parseIntOr(settings.get(K_KUOTA_DONE, "0")); }
+
+    private static String today() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+    }
+
     private static int parseIntOr(String s) {
         try { return Integer.parseInt(s != null ? s.trim() : "0"); } catch (Exception e) { return 0; }
     }

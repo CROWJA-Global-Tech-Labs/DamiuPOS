@@ -407,6 +407,21 @@
                 android:text="😠 Komplain saja"
                 android:textSize="11sp" />
 
+            <!-- Kuota galon selesai hari ini (web: Karyawan, Kuota Galon Selesai per Hari) - updateKuotaGalon(). -->
+            <TextView
+                android:id="@+id/tvKuotaGalon"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:layout_marginTop="2dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
