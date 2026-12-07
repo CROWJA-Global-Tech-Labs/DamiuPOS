@@ -1447,6 +1447,13 @@ public class SyncEngine {
                     cfg.setStokGalon(sg.optInt("masuk", 0), sg.optInt("keluar", 0),
                             sg.optInt("kembali", 0), sg.optInt("tersedia", 0));
                 }
+                // Kuota galon selesai hari ini staf yang memegang HP ini (null = tanpa batas). Server lama tak
+                // mengirim kuncinya → biarkan.
+                if (resp.has("kuota_galon")) {
+                    JSONObject kg = resp.optJSONObject("kuota_galon");
+                    if (kg != null && kg.has("quota")) cfg.setKuotaGalon(kg.optInt("quota", 0), kg.optInt("done", 0));
+                    else cfg.clearKuotaGalon();
+                }
             }
             firstPage = false;
         } while (more && ++guard < MAX_PULL_PAGES);

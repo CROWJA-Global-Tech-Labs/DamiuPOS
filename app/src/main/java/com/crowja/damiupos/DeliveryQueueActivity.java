@@ -2928,7 +2928,27 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
    }
 
+   /** Baris kuota galon selesai hari ini (Antrean Saya); tersembunyi bila staf tanpa kuota. */
+   private void updateKuotaGalon() {
+      TextView tv = (TextView)this.findViewById(id.tvKuotaGalon);
+      if (tv == null) return;
+      SyncSettings cfg = this.syncCfg();
+      int quota = cfg.getKuotaGalonQuota();
+      int done = cfg.getKuotaGalonDone();
+      String text = com.crowja.damiupos.util.KuotaGalon.line(quota, done);
+      if (text.isEmpty()) {
+         tv.setVisibility(View.GONE);
+         return;
+      }
+      boolean full = com.crowja.damiupos.util.KuotaGalon.full(quota, done);
+      tv.setText(text);
+      tv.setTextColor(full ? 0xFF92400E : 0xFF1E3A8A);
+      tv.setBackgroundColor(full ? 0xFFFEF3C7 : 0xFFDBEAFE);
+      tv.setVisibility(View.VISIBLE);
+   }
+
    private void loadData() {
+      this.updateKuotaGalon();
       this.refreshProductIndex();
       List<Transaction> base = this.dao.getDeliveryQueue();
       this.applyFilteredLists(base);
