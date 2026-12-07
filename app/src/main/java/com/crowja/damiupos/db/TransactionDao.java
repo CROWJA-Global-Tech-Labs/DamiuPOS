@@ -784,7 +784,10 @@ public class TransactionDao {
                 + DatabaseHelper.COL_PRIORITY_CLEARED_AT + " IS NULL OR "
                 + Ts.localExpr("c." + DatabaseHelper.COL_PRIORITY_CLEARED_AT) + " < "
                 + Ts.localExpr("c." + DatabaseHelper.COL_PRIORITY_AT)
-                + ") THEN 1 ELSE 0 END) AS cust_priority, "
+                + ") THEN 1 "
+                // ✨ Prioritas Dinamis (butir dari kriteria server) juga = pelanggan prioritas.
+                + "WHEN c." + DatabaseHelper.COL_DYNAMIC_PRIORITIES + " IS NOT NULL AND c."
+                + DatabaseHelper.COL_DYNAMIC_PRIORITIES + " NOT IN ('', '[]') THEN 1 ELSE 0 END) AS cust_priority, "
                 // ⚡ Prioritas PENGIRIMAN ini saja (ditandai operator web) — turunan untuk ORDER BY.
                 + "(CASE WHEN t." + DatabaseHelper.COL_DELIVERY_PRIORITY_AT + " IS NOT NULL AND t."
                 + DatabaseHelper.COL_DELIVERY_PRIORITY_AT + " <> '' THEN 1 ELSE 0 END) AS ord_priority, "

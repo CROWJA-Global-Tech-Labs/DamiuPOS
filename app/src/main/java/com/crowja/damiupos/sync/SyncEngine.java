@@ -1234,6 +1234,7 @@ public class SyncEngine {
     private static final String K_REPULL_GALON_COMMISSION_V111 = "sync_repull_galon_commission_v111";
     private static final String K_REPULL_BOTOL_QTY_V112 = "sync_repull_botol_qty_v112";
     private static final String K_REPULL_EXPENSE_ARMADA_V113 = "sync_repull_expense_armada_v113";
+    private static final String K_REPULL_DYNAMIC_PRIORITY_V114 = "sync_repull_dynamic_priority_v114";
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1319,6 +1320,13 @@ public class SyncEngine {
         if (!"1".equals(settingsDao.get(K_REPULL_EXPENSE_ARMADA_V113, "0"))) {
             cfg.setCursor("expenses", "1970-01-01 00:00:00.000000");
             settingsDao.set(K_REPULL_EXPENSE_ARMADA_V113, "1");
+        }
+
+        // DB v114 (✨ Prioritas Dinamis), SEKALI: APK lama membuang kolom dynamic_priorities dari pull, jadi pelanggan
+        // yang sudah bertanda sebelum APK ini terpasang perlu ditarik ulang dari epoch.
+        if (!"1".equals(settingsDao.get(K_REPULL_DYNAMIC_PRIORITY_V114, "0"))) {
+            cfg.setCursor("customers", "1970-01-01 00:00:00.000000");
+            settingsDao.set(K_REPULL_DYNAMIC_PRIORITY_V114, "1");
         }
 
         // DB v104 (harga dasar khusus reseller), SEKALI: tarik ulang pelanggan dari epoch supaya baris
@@ -1567,6 +1575,18 @@ public class SyncEngine {
         }
     }
 
+    /** ✨ dynamic_priorities dari pull → TEXT JSON lokal; kosong/absen → NULL. Server lama (belum bermigrasi)
+     *  tak mengirim kuncinya sama sekali → biarkan nilai lokal. */
+    private static void putDynamicPriorities(ContentValues v, JSONObject obj) {
+        if (!obj.has(DatabaseHelper.COL_DYNAMIC_PRIORITIES)) return;
+        JSONArray dp = obj.optJSONArray(DatabaseHelper.COL_DYNAMIC_PRIORITIES);
+        if (dp == null || dp.length() == 0) {
+            v.putNull(DatabaseHelper.COL_DYNAMIC_PRIORITIES);
+        } else {
+            v.put(DatabaseHelper.COL_DYNAMIC_PRIORITIES, dp.toString());
+        }
+    }
+
     private int applyRowsInner(SQLiteDatabase db, Spec s, JSONArray arr) {
         int applied = 0;
         for (int i = 0; i < arr.length(); i++) {
@@ -1642,6 +1662,8 @@ public class SyncEngine {
                     // disunting petugas), dan petugas menyapa orang yang sama dua kali.
                     sv.put(DatabaseHelper.COL_INTRO_WA_SENT_AT, obj.isNull(DatabaseHelper.COL_INTRO_WA_SENT_AT)
                             ? null : obj.optString(DatabaseHelper.COL_INTRO_WA_SENT_AT, null));
+                    // ✨ Prioritas Dinamis — server-authoritative & tak pernah di-push, aman disegarkan juga di sini.
+                    putDynamicPriorities(sv, obj);
                     db.update(s.table, sv, DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{uuid});
                 }
                 continue;   // don't clobber a newer un-pushed local edit
@@ -1707,6 +1729,8 @@ public class SyncEngine {
                 // Desa/Kecamatan (reverse-geocode server) — pull-only, sama pola dgn origin_label.
                 v.put(DatabaseHelper.COL_DESA, obj.isNull("desa") ? null : obj.optString("desa", null));
                 v.put(DatabaseHelper.COL_KECAMATAN, obj.isNull("kecamatan") ? null : obj.optString("kecamatan", null));
+                // ✨ Prioritas Dinamis (butir kriteria server) — pull-only, di luar dataCols supaya tak ikut di-push.
+                putDynamicPriorities(v, obj);
 
                 // PELANGGAN PERKENALAN BARU masuk lewat pull (INSERT = benar-benar baru di HP ini,
                 // dedup alami — cermin pulledIncompleteQueueCustomers): pelanggan promosi marketing

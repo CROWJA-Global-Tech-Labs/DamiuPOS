@@ -628,6 +628,14 @@ public class SyncApi {
                 body, cfg.getToken(), staffUuid);
     }
 
+    /** ✨ Hapus satu butir Prioritas Dinamis pelanggan. Balas {ok, removed, message, dynamic_priorities:[…]}. */
+    public JSONObject removeDynamicPriority(String customerUuid, int ruleId, @Nullable String staffUuid) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("rule_id", ruleId);
+        return post(cfg.getBaseUrl() + "/api/customers/" + android.net.Uri.encode(customerUuid) + "/dynamic-priority/remove",
+                body, cfg.getToken(), staffUuid);
+    }
+
     public JSONObject introWa(String customerUuid, @Nullable String promoDate) throws Exception {
         String url = cfg.getBaseUrl() + "/api/customers/" + customerUuid + "/intro-wa";
         if (promoDate != null && !promoDate.isEmpty()) {

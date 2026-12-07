@@ -152,6 +152,8 @@ public class Customer {
     private String priorityReason;
     private String priorityBy;
     private String priorityClearedAt;
+    /** ✨ Prioritas Dinamis — JSON butir dari server (lihat DatabaseHelper.COL_DYNAMIC_PRIORITIES). Pull-only. */
+    private String dynamicPriorities;
     /** "Kunjungi Urgent" — lihat DatabaseHelper.COL_VISIT_URGENT_AT. Dua-timestamp bersuperseding;
      *  jangan diganti boolean (peng-null-an tak pernah tersinkron dari HP). */
     private String visitUrgentAt;
@@ -359,9 +361,56 @@ public class Customer {
     public String getPriorityClearedAt() { return priorityClearedAt; }
     public void setPriorityClearedAt(String v) { this.priorityClearedAt = v; }
 
-    /** Pelanggan PRIORITAS aktif? Ditandai & belum dibatalkan (cancel tidak lebih baru dari
-     *  penandaan; penandaan ulang membuka lagi). Cermin Customer::isPriority di web. */
+    public String getDynamicPriorities() { return dynamicPriorities; }
+    public void setDynamicPriorities(String v) { this.dynamicPriorities = v; }
+
+    /** Satu butir Prioritas Dinamis (ditulis server dari kriteria). */
+    public static final class DynamicPriority {
+        public final int ruleId;
+        public final String name;
+        public final String reason;
+        public final String detail;
+        public final String at;
+        DynamicPriority(int ruleId, String name, String reason, String detail, String at) {
+            this.ruleId = ruleId; this.name = name; this.reason = reason; this.detail = detail; this.at = at;
+        }
+    }
+
+    /** Butir Prioritas Dinamis yang sedang berlaku (kosong bila tak ada / JSON rusak). */
+    public java.util.List<DynamicPriority> getDynamicPriorityItems() {
+        return parseDynamicPriorities(dynamicPriorities);
+    }
+
+    public static java.util.List<DynamicPriority> parseDynamicPriorities(String json) {
+        java.util.List<DynamicPriority> out = new java.util.ArrayList<>();
+        if (json == null || json.trim().isEmpty()) return out;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null || o.optInt("rule_id", 0) <= 0) continue;
+                out.add(new DynamicPriority(o.optInt("rule_id"), o.optString("name", "Prioritas dinamis"),
+                        o.isNull("reason") ? null : o.optString("reason", null),
+                        o.isNull("detail") ? null : o.optString("detail", null),
+                        o.isNull("at") ? null : o.optString("at", null)));
+            }
+        } catch (org.json.JSONException ignored) { /* kolom rusak = tak ada butir */ }
+        return out;
+    }
+
+    public boolean hasDynamicPriority() {
+        return !getDynamicPriorityItems().isEmpty();
+    }
+
+    /** Pelanggan PRIORITAS aktif? Tag ⭐ tetap ({@link #isFixedPriority()}) ATAU punya butir ✨ Prioritas Dinamis.
+     *  Cermin Customer::isPriority di web. */
     public boolean isPriority() {
+        return isFixedPriority() || hasDynamicPriority();
+    }
+
+    /** Tag ⭐ Prioritas TETAP aktif? Ditandai & belum dibatalkan (cancel tidak lebih baru dari
+     *  penandaan; penandaan ulang membuka lagi). Cermin Customer::isFixedPriority di web. */
+    public boolean isFixedPriority() {
         if (priorityAt == null || priorityAt.isEmpty()) {
             return false;
         }
