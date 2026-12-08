@@ -49,7 +49,7 @@ import java.util.Map;
  * Form Broadcast Terjadwal (buat / ubah) — cermin form web /wa-schedules/create|edit: nama, isi pesan ({nama} +
  * pratinjau), waktu (sekali / hari tertentu tiap minggu / tiap N hari, pemilih tanggal & jam), dan penerima lewat
  * 🔍 cari, 📍 massal per domisili, 🗺️ peta (titik, kotak, batas wilayah, gambar wilayah —
- * {@link WaScheduleMapActivity}) dan 🚚 Aturan Trip; tiap wilayah bisa dijadikan 🔄 wilayah otomatis. Validasi akhir
+ * {@link WaScheduleMapActivity}) dan 🚚 Aturan Wilayah; tiap wilayah bisa dijadikan 🔄 wilayah otomatis. Validasi akhir
  * oleh server ({@code POST /api/admin/wa/schedules[/{id}/update]}), pesannya ditampilkan apa adanya.
  */
 public class WaScheduleFormActivity extends AppCompatActivity {
@@ -535,11 +535,11 @@ public class WaScheduleFormActivity extends AppCompatActivity {
         loadArea(a, false, label);
     }
 
-    // ------------------------------------------------------------------ 🚚 Aturan Trip
+    // ------------------------------------------------------------------ 🚚 Aturan Wilayah
 
     private void showTrips() {
         if (tripsCache == null) {
-            tvAreaNote.setText("Memuat Aturan Trip…");
+            tvAreaNote.setText("Memuat Aturan Wilayah…");
             WaScheduleUi.call(this, () -> WaAdmin.api(this).adminWaGet("schedules/trip-areas", null, staffUuid), r -> {
                 tripsCache = r.optJSONArray("rules") != null ? r.optJSONArray("rules") : new JSONArray();
                 tvAreaNote.setText("");
@@ -548,7 +548,7 @@ public class WaScheduleFormActivity extends AppCompatActivity {
             return;
         }
         if (tripsCache.length() == 0) {
-            Toast.makeText(this, "Belum ada Aturan Trip.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Belum ada Aturan Wilayah.", Toast.LENGTH_LONG).show();
             return;
         }
         String[] labels = new String[tripsCache.length()];
@@ -558,7 +558,7 @@ public class WaScheduleFormActivity extends AppCompatActivity {
             labels[i] = t.optString("name") + " — " + (ar != null ? ar.length() : 0) + " wilayah, " + t.optInt("count")
                     + " pelanggan" + (t.optBoolean("active") ? "" : " (nonaktif)");
         }
-        new AlertDialog.Builder(this).setTitle("🚚 Impor dari Aturan Trip")
+        new AlertDialog.Builder(this).setTitle("🚚 Impor dari Aturan Wilayah")
                 .setItems(labels, (d, w) -> showTripRule(tripsCache.optJSONObject(w)))
                 .setNegativeButton("Batal", null).show();
     }

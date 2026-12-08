@@ -809,7 +809,7 @@ public class SyncApi {
      * sendiri). Balasan {@code {queue:[{...bentuk sama dengan deviceQueue...}]}}.
      */
     /**
-     * 🧭 Wilayah Khusus berjalan: aturan trip (menu Marketing, web) yang wilayahnya memuat antrean aktif —
+     * 🧭 Wilayah Khusus berjalan: aturan wilayah (menu Marketing, web) yang wilayahnya memuat antrean aktif —
      * Antrean Saya, perangkat lain (belum diantar) & Pesanan Terbuka. GET /api/delivery/trips →
      * {trips:[{id,name,days_label,runs_today,next_date,ongkir_label,counts{mine,other,open,galon},orders[…]}]}.
      */
@@ -818,27 +818,27 @@ public class SyncApi {
     }
 
     /**
-     * ▶ Mulai Wilayah Khusus: server melepas Antrean Saya di luar trip ke Pesanan Terbuka lalu mengambil
-     * alih order trip dari perangkat lain & Pesanan Terbuka. → {ok,message,claimed[],released[],skipped[]}.
+     * ▶ Mulai Wilayah Khusus: server melepas Antrean Saya di luar wilayah khusus ke Pesanan Terbuka lalu mengambil
+     * alih order wilayah dari perangkat lain & Pesanan Terbuka. → {ok,message,claimed[],released[],skipped[]}.
      * 404 aturan tak dikenal, 422 bukan perangkat delivery / trip kosong, 429 terlalu sering.
      */
     public JSONObject startDeliveryTrip(long ruleId, boolean includeSales, boolean includePickup) throws Exception {
         return startDeliveryTrip(ruleId, includeSales, includePickup, null);
     }
 
-    /** @param uuids hanya order ini yang diambil alih (dialog muatan ▶); null = semua order trip berjenis terpilih. */
+    /** @param uuids hanya order ini yang diambil alih (dialog muatan ▶); null = semua order wilayah berjenis terpilih. */
     public JSONObject startDeliveryTrip(long ruleId, boolean includeSales, boolean includePickup,
                                         @Nullable java.util.Collection<String> uuids) throws Exception {
         return startDeliveryTrip(ruleId, includeSales, includePickup, uuids, false);
     }
 
-    /** @param keepQueue "➕ Tambahkan ke Antrean": order trip diambil alih tanpa melepas antrean HP ini. */
+    /** @param keepQueue "➕ Tambahkan ke Antrean": order wilayah diambil alih tanpa melepas antrean HP ini. */
     public JSONObject startDeliveryTrip(long ruleId, boolean includeSales, boolean includePickup,
                                         @Nullable java.util.Collection<String> uuids, boolean keepQueue) throws Exception {
         return startDeliveryTrip(ruleId, includeSales, includePickup, uuids, keepQueue, null);
     }
 
-    /** @param alsoRules trip lain yang dijalankan BERSAMAAN ("Pilih trip"): order-nya ikut diambil alih & tak dilepas. */
+    /** @param alsoRules wilayah lain yang dijalankan BERSAMAAN ("Pilih wilayah"): order-nya ikut diambil alih & tak dilepas. */
     public JSONObject startDeliveryTrip(long ruleId, boolean includeSales, boolean includePickup,
                                         @Nullable java.util.Collection<String> uuids, boolean keepQueue,
                                         @Nullable java.util.Collection<Long> alsoRules) throws Exception {

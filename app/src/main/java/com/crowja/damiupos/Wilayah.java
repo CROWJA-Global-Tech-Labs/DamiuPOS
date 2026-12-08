@@ -12,7 +12,7 @@ import java.util.List;
  * {@code mode} (dari /api/me {@code wilayah_zones_v2}; config lama tanpa {@code mode} = pie):
  *  - "pie"    : sektor sudut — arah kompas (bearing) pusat cabang → titik jatuh di sektor mana.
  *  - "radius" : cincin jarak — jarak pusat cabang → titik (km) jatuh di cincin mana.
- *  - "trip"   : Area Trip — poligon desa aturan trip yang memuat titik (area ber-{@code rank} terkecil
+ *  - "trip"   : Wilayah Khusus — poligon desa aturan wilayah yang memuat titik (area ber-{@code rank} terkecil
  *               menang, urutan sama dengan server); di luar semua area → zona sisa ({@code trip_rule_id} null).
  * Dipakai HP untuk:
  *  - default perangkat saat buat transaksi (perangkat wilayah pelanggan), dan
@@ -104,9 +104,9 @@ public final class Wilayah {
         return n - 1;
     }
 
-    // ------------------------------------------------------------------ Area Trip ----
+    // ------------------------------------------------------------------ Wilayah Khusus ----
 
-    /** Satu area trip terurai: zona pemiliknya, peringkat (kecil = lebih baik), kotak pembatas, poligon GeoJSON. */
+    /** Satu wilayah khusus terurai: zona pemiliknya, peringkat (kecil = lebih baik), kotak pembatas, poligon GeoJSON. */
     static final class TripArea {
         final int zone, rank;
         final double minLat, minLng, maxLat, maxLng;
@@ -271,7 +271,7 @@ public final class Wilayah {
         return deviceForCoord(centerJson, zonesJson, lat, lng);
     }
 
-    /** Larik zona dari respons /api/me: {@code wilayah_zones_v2} (server baru, membawa mode + area trip) bila ada,
+    /** Larik zona dari respons /api/me: {@code wilayah_zones_v2} (server baru, membawa mode + wilayah khusus) bila ada,
      *  selain itu {@code wilayah_zones} (server lama, sektor pie). "" bila keduanya kosong. */
     public static String zonesFromMe(JSONObject me) {
         if (me == null) return "";

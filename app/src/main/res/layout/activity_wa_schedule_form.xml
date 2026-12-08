@@ -322,7 +322,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:text="🔄 Otomatis — pelanggan BARU yang lokasi pengirimannya masuk wilayah yang ditambahkan (domisili / batas peta / gambar / Aturan Trip) ikut jadi penerima dengan sendirinya"
+                        android:text="🔄 Otomatis — pelanggan BARU yang lokasi pengirimannya masuk wilayah yang ditambahkan (domisili / batas peta / gambar / Aturan Wilayah) ikut jadi penerima dengan sendirinya"
                         android:textColor="#212121"
                         android:textSize="13sp" />
 
@@ -381,7 +381,7 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="4dp"
                             android:layout_weight="1"
-                            android:text="🚚 Aturan Trip"
+                            android:text="🚚 Aturan Wilayah"
                             android:textAllCaps="false"
                             android:textColor="?attr/colorPrimary"
                             android:textSize="13sp" />

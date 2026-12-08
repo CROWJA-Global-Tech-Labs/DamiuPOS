@@ -9,7 +9,7 @@ import java.util.Collections;
 
 import org.junit.Test;
 
-/** Logika zona murni (tanpa org.json, yang di-stub di uji unit): cincin radius & area trip. */
+/** Logika zona murni (tanpa org.json, yang di-stub di uji unit): cincin radius & wilayah khusus. */
 public class WilayahTest {
 
     /** Kotak [lng0,lat0]-[lng1,lat1] sebagai cincin GeoJSON tertutup. */
