@@ -279,7 +279,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    /** Kartu Strategi Pengiriman disembunyikan SELURUHNYA lewat menu overflow — beda dari
     *  strategyCollapsed (hanya melipat isinya). Lihat SettingsDao#isDeliveryStrategyHidden. */
    private boolean strategyHidden = false;
-   /** 🧭 Kartu strategi bisa digeser: halaman 0 = Strategi Pengiriman, 1..N = Trip Khusus dari server. */
+   /** 🧭 Kartu strategi bisa digeser: halaman 0 = Strategi Pengiriman, 1..N = Wilayah Khusus dari server. */
    private int strategyPage = 0;
    private final List<JSONObject> tripPages = new ArrayList<>();
    private boolean tripsLoading = false;
@@ -5148,7 +5148,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             keys.add(TAG_NONE); names.add("(bukan trip)");
          }
          if (keys.size() <= 1) {
-            Toast.makeText(this, wilayah ? "Data wilayah belum dimuat — buka tab Perangkat Lain / tunggu sebentar." : "Belum ada order di wilayah Trip Khusus.", 0).show();
+            Toast.makeText(this, wilayah ? "Data wilayah belum dimuat — buka tab Perangkat Lain / tunggu sebentar." : "Belum ada order di wilayah Wilayah Khusus.", 0).show();
             return;
          }
          boolean[] on = new boolean[keys.size()];
@@ -5419,7 +5419,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             }
          }
 
-         // 🧭 Halaman Trip Khusus (geser kiri/kanan). Antrean Saya kosong tapi ada trip → langsung trip.
+         // 🧭 Halaman Wilayah Khusus (geser kiri/kanan). Antrean Saya kosong tapi ada trip → langsung trip.
          boolean tripsAvailable = !this.guidedMode && !this.tripPages.isEmpty();
          if (this.strategyPage > this.tripPages.size()) this.strategyPage = this.tripPages.size();
          if (planned.isEmpty() && tripsAvailable && this.strategyPage == 0) this.strategyPage = 1;
@@ -5464,7 +5464,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                this.bindStrategyItemBadges(first);
                this.bindStrategyStops(first, 4);
                // Rit sedang berjalan → kartu strategi tak relevan (applyRunMode menyembunyikannya;
-               // jangan dimunculkan lagi oleh render ulang dari sinkron / Trip Khusus).
+               // jangan dimunculkan lagi oleh render ulang dari sinkron / Wilayah Khusus).
                boolean hideCard = this.strategyHidden || this.isRunning();
                card.setVisibility(hideCard ? 8 : 0);
                this.applyStrategyCollapsed();
@@ -5478,9 +5478,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
    }
 
-   // ------------------------------------------------------------------ 🧭 Trip Khusus (kartu geser)
+   // ------------------------------------------------------------------ 🧭 Wilayah Khusus (kartu geser)
 
-   /** Geser kiri/kanan pada kartu strategi = pindah halaman Strategi ⇄ Trip Khusus. Klik biasa tetap jalan. */
+   /** Geser kiri/kanan pada kartu strategi = pindah halaman Strategi ⇄ Wilayah Khusus. Klik biasa tetap jalan. */
    private void setupStrategySwipe() {
       final int minDx = this.dp(60f);
       final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
@@ -5650,7 +5650,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             ? ((android.view.ViewGroup) card).getChildAt(0) : null;
    }
 
-   /** Ambil daftar Trip Khusus berjalan dari server (latar). Gagal/offline → halaman trip tak tampil. */
+   /** Ambil daftar Wilayah Khusus berjalan dari server (latar). Gagal/offline → halaman trip tak tampil. */
    private void loadTrips() {
       SyncSettings cfg = this.syncCfg();
       if (this.guidedMode || !cfg.isEnrolled() || this.tripsLoading) return;
@@ -5727,7 +5727,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return;
       }
       int pages = this.tripPages.size() + 1;
-      ((TextView) this.findViewById(id.tvStrategyTitle)).setText("🧭 Trip Khusus — " + safe(t.optString("name", "Trip"))
+      ((TextView) this.findViewById(id.tvStrategyTitle)).setText("🧭 Wilayah Khusus — " + safe(t.optString("name", "Trip"))
             + "  · " + (this.strategyPage + 1) + "/" + pages + " ⇆");
       String when = t.optBoolean("runs_today") ? "✅ Jadwal hari ini"
             : (strJson(t, "next_date") != null && !strJson(t, "next_date").isEmpty() ? "📅 Jadwal berikutnya " + strJson(t, "next_date") : "");
@@ -5756,7 +5756,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    /**
-    * Total produk satu Trip Khusus, digabung per slug ("MIN ×13  BIO ×2"). Sumber utama
+    * Total produk satu Wilayah Khusus, digabung per slug ("MIN ×13  BIO ×2"). Sumber utama
     * {@code item_slugs} server (kanonik ProductCanon, sudah menggabung baris promo); APK baru di server
     * lama jatuh ke teks {@code items}. Order tanpa rincian produk (hanya "N galon") dijumlah ke satu
     * badge abu "Galon ×N" supaya total tetap utuh; AMBIL GALON SAJA dilewati (tak dimuat berangkat).
@@ -5975,7 +5975,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return sb.toString();
    }
 
-   /** ▶ di halaman Trip Khusus: lebih dari satu trip → pilih dulu trip mana saja yang dijalankan bersamaan. */
+   /** ▶ di halaman Wilayah Khusus: lebih dari satu trip → pilih dulu trip mana saja yang dijalankan bersamaan. */
    private void confirmStartTripKhusus() {
       JSONObject cur = this.currentTripPage();
       if (cur == null) return;
