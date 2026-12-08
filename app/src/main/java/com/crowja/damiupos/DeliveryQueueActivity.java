@@ -544,6 +544,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       this.rv.setLayoutManager(new LinearLayoutManager(this));
       this.rv.setHasFixedSize(true);
       this.rv.setAdapter(this.adapter);
+      this.rv.addItemDecoration(new PickupGroupHeader(() -> this.adapter.shown(),
+            this.getResources().getDisplayMetrics().density));
       this.etSearchMine = (TextInputEditText)this.findViewById(id.etSearchMine);
       if (this.guidedMode) {
          // Kotak cari & keterangan tab tak berguna di layar terpandu (kurir tak pernah melihat
@@ -698,6 +700,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       this.rvOpenDispatch.setLayoutManager(new LinearLayoutManager(this));
       this.openDispatchAdapter = new OpenDispatchAdapter();
       this.rvOpenDispatch.setAdapter(this.openDispatchAdapter);
+      this.rvOpenDispatch.addItemDecoration(new PickupGroupHeader(() -> this.openDispatchAdapter.data,
+            this.getResources().getDisplayMetrics().density));
       this.tvOpenSummary = (TextView)this.findViewById(id.tvOpenSummary);
       this.barClaimOpen = this.findViewById(id.barClaimOpen);
       this.tvClaimOpenCount = (TextView)this.findViewById(id.tvClaimOpenCount);
@@ -2973,6 +2977,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       for(Transaction t : base) {
          (t.isOpenDispatch() ? open : mine).add(t);
       }
+
+      // Ambil galon saja = satu kelompok di dasar antrean (urutan lain tetap: sort stabil).
+      mine.sort((a, b) -> Boolean.compare(DeliveryPlanner.isPickupOnly(a), DeliveryPlanner.isPickupOnly(b)));
 
       this.applyList(mine);
       this.applyOpenDispatchList(open);
@@ -17575,6 +17582,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          } else if (DeliveryQueueActivity.this.myLat != (double)0.0F || DeliveryQueueActivity.this.myLng != (double)0.0F) {
             this.data.sort((a, b) -> Double.compare(DeliveryQueueActivity.distOrInf(a, DeliveryQueueActivity.this.myLat, DeliveryQueueActivity.this.myLng), DeliveryQueueActivity.distOrInf(b, DeliveryQueueActivity.this.myLat, DeliveryQueueActivity.this.myLng)));
          }
+
+         // Apa pun urutannya (jarak/galon/lama), ambil galon saja tetap satu kelompok di bawah.
+         this.data.sort((a, b) -> Boolean.compare(DeliveryPlanner.isPickupOnly(a), DeliveryPlanner.isPickupOnly(b)));
 
          this.notifyDataSetChanged();
          DeliveryQueueActivity.this.updateOpenEmptyState();
