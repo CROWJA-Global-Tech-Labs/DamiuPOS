@@ -809,7 +809,7 @@ public class SyncApi {
      * sendiri). Balasan {@code {queue:[{...bentuk sama dengan deviceQueue...}]}}.
      */
     /**
-     * 🧭 Trip Khusus berjalan: aturan trip (menu Marketing, web) yang wilayahnya memuat antrean aktif —
+     * 🧭 Wilayah Khusus berjalan: aturan trip (menu Marketing, web) yang wilayahnya memuat antrean aktif —
      * Antrean Saya, perangkat lain (belum diantar) & Pesanan Terbuka. GET /api/delivery/trips →
      * {trips:[{id,name,days_label,runs_today,next_date,ongkir_label,counts{mine,other,open,galon},orders[…]}]}.
      */
@@ -818,7 +818,7 @@ public class SyncApi {
     }
 
     /**
-     * ▶ Mulai Trip Khusus: server melepas Antrean Saya di luar trip ke Pesanan Terbuka lalu mengambil
+     * ▶ Mulai Wilayah Khusus: server melepas Antrean Saya di luar trip ke Pesanan Terbuka lalu mengambil
      * alih order trip dari perangkat lain & Pesanan Terbuka. → {ok,message,claimed[],released[],skipped[]}.
      * 404 aturan tak dikenal, 422 bukan perangkat delivery / trip kosong, 429 terlalu sering.
      */
