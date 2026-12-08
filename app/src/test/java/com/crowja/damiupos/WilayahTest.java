@@ -56,4 +56,36 @@ public class WilayahTest {
         assertTrue(Wilayah.inArc(10, 300, 20));
         assertFalse(Wilayah.inArc(100, 300, 20));
     }
+    @Test public void legacyRadiusWithoutEndChainsToTheNextRing() {
+        double[] starts = {0, 2.5, 5}, ends = new double[3];
+        Wilayah.chainRadius(starts, ends);
+        assertEquals(2.5, ends[0], 1e-9);
+        assertEquals(5, ends[1], 1e-9);
+        assertTrue(Double.isNaN(ends[2]));
+    }
+
+    /** Campuran: 0 = pie 0°, 1 = cincin 0–2 km, 2 = pie 180°, 3 = cincin 1–5 km, 4 = area trip (barat laut). */
+    private static Wilayah.Mixed mixed(boolean withPie) {
+        Wilayah.Trip trip = new Wilayah.Trip(Arrays.asList(area(4, 0, 110.74, -7.51, 110.76, -7.49)), -1);
+        return withPie
+            ? new Wilayah.Mixed(trip, new int[]{1, 3}, new double[]{0, 1}, new double[]{2, 5}, new int[]{0, 2}, new double[]{0, 180})
+            : new Wilayah.Mixed(trip, new int[]{1}, new double[]{0}, new double[]{2}, new int[0], new double[0]);
+    }
+
+    @Test public void mixedZonesFollowTripThenRadiusInListOrderThenPie() {
+        Wilayah.Mixed m = mixed(true);
+        double lat0 = -7.55, lng0 = 110.78;
+        assertEquals(1, Wilayah.mixedIndex(m, lat0, lng0, -7.55, 110.794));   // ~1.5 km: dua cincin → yang lebih atas
+        assertEquals(3, Wilayah.mixedIndex(m, lat0, lng0, -7.55, 110.81));    // ~3.3 km: cincin mengalahkan pie
+        assertEquals(0, Wilayah.mixedIndex(m, lat0, lng0, -7.55, 110.84));    // ~6.6 km timur: pie
+        assertEquals(2, Wilayah.mixedIndex(m, lat0, lng0, -7.55, 110.70));    // ~8.8 km barat: pie
+        assertEquals(4, Wilayah.mixedIndex(m, lat0, lng0, -7.50, 110.75));    // area trip mengalahkan pie
+    }
+
+    @Test public void pointOutsideEveryZoneHasNoWilayahWithoutPie() {
+        Wilayah.Mixed m = mixed(false);
+        assertEquals(-1, Wilayah.mixedIndex(m, -7.55, 110.78, -7.55, 110.84));
+        assertEquals(1, Wilayah.mixedIndex(m, -7.55, 110.78, -7.55, 110.79));
+        assertEquals(4, Wilayah.mixedIndex(m, -7.55, 110.78, -7.50, 110.75));
+    }
 }
