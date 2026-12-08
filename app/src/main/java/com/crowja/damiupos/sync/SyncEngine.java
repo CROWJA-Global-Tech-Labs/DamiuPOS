@@ -1106,6 +1106,31 @@ public class SyncEngine {
     /** Heartbeat "ada staf login di HP ini?" di tiap pull (~60 dtk). Server memakainya supaya antrean
      *  perangkat yang staf-nya login tapi belum clock-in tak dipindah otomatis (AutoDispatch
      *  sweepUnmanned). Mode satu-pengguna (tanpa login) = selalu ada operator. */
+    /**
+     * uuid antrean PENDING/TERTUNDA yang masih dipegang HP ini. Filter pull server hanya mengenal SATU pemegang
+     * sebelumnya, jadi order yang pindah dua kali beruntun (HP ini → B → C sebelum HP ini sempat menarik) tak pernah
+     * lagi sampai ke sini dan tertinggal di Antrian Saya walau sudah diselesaikan C. Server membalas versi terkininya
+     * untuk yang sudah selesai/dihapus/dipegang perangkat lain (jalur apply biasa, termasuk notifikasi ⚠).
+     */
+    private void putHeldDeliveries(SQLiteDatabase db, JSONObject body) {
+        try {
+            JSONArray held = new JSONArray();
+            Cursor c = db.query(DatabaseHelper.TABLE_TRANSACTIONS, new String[]{DatabaseHelper.COL_SYNC_UUID},
+                    DatabaseHelper.COL_DELIVERY_STATUS + " IN (?,?) AND " + DatabaseHelper.COL_SYNC_UUID + " IS NOT NULL",
+                    new String[]{com.crowja.damiupos.model.Transaction.DELIVERY_PENDING,
+                            com.crowja.damiupos.model.Transaction.DELIVERY_TERTUNDA},
+                    null, null, DatabaseHelper.COL_ID + " DESC", "1000");
+            try {
+                while (c.moveToNext()) held.put(c.getString(0));
+            } finally {
+                c.close();
+            }
+            if (held.length() > 0) body.put("held_deliveries", held);
+        } catch (Throwable ignored) {
+            // Pelengkap saja — pull tetap jalan tanpa daftar ini.
+        }
+    }
+
     private void putOperator(JSONObject body) {
         try {
             if (!settingsDao.isMultiUserEnabled()) {
@@ -1374,6 +1399,7 @@ public class SyncEngine {
             body.put("entities", names);
             body.put("cursors", cursors);
             putOperator(body);
+            if (firstPage) putHeldDeliveries(db, body);
 
             JSONObject resp = api.pull(body);
             JSONObject entities = resp.optJSONObject("entities");
@@ -1809,7 +1835,21 @@ public class SyncEngine {
                                 if (oldC != null) custName = oldC.getName();
                             }
                             if (custName == null) custName = "Pelanggan";
-                            if (newDev != null && !newDev.trim().isEmpty() && !newDev.equals(myUuid)) {
+                            boolean doneElsewhere = com.crowja.damiupos.model.Transaction.DELIVERY_DONE.equals(newStatus);
+                            if (doneElsewhere) {
+                                // Sudah selesai di tempat lain (juga bila sempat dipindah lebih dulu): kabar
+                                // yang berguna bagi kurir adalah "sudah diantar", bukan "dipindahkan".
+                                pulledCompletedElsewhere.add(new String[]{custName,
+                                        v.getAsString(DatabaseHelper.COL_COMPLETED_BY_NAME)});
+                                try {
+                                    java.util.Set<Long> runIds = settingsDao.getDeliveryRunningTrxIds();
+                                    if (runIds.contains(localId)) {
+                                        java.util.LinkedHashSet<Long> keep = new java.util.LinkedHashSet<>(runIds);
+                                        keep.remove(localId);
+                                        settingsDao.setDeliveryRunningTrxIds(keep);
+                                    }
+                                } catch (Throwable ignored) {}
+                            } else if (newDev != null && !newDev.trim().isEmpty() && !newDev.equals(myUuid)) {
                                 pulledRoutedAway.add(custName);
                                 try {
                                     java.util.Set<Long> runIds = settingsDao.getDeliveryRunningTrxIds();
@@ -1820,9 +1860,6 @@ public class SyncEngine {
                                         settingsDao.setDeliveryRunningTrxIds(keep);
                                     }
                                 } catch (Throwable ignored) {}
-                            } else if (com.crowja.damiupos.model.Transaction.DELIVERY_DONE.equals(newStatus)) {
-                                pulledCompletedElsewhere.add(new String[]{custName,
-                                        v.getAsString(DatabaseHelper.COL_COMPLETED_BY_NAME)});
                             } else if (com.crowja.damiupos.model.Transaction.DELIVERY_TERTUNDA.equals(newStatus)) {
                                 boolean running = false;
                                 try { running = settingsDao.getDeliveryRunningTrxIds().contains(localId); } catch (Throwable ignored) {}
