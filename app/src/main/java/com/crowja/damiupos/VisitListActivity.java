@@ -311,7 +311,11 @@ public class VisitListActivity extends AppCompatActivity {
         final List<String> targets = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         boolean enrolled = cfg.isEnrolled() && myUuid != null && !myUuid.isEmpty();
+        // Bawaan: tanpa pemegang. Sentinel sama dengan "Pesanan Terbuka" di Transaksi Baru / web.
+        final String noCourier = "__OPEN_DISPATCH__";
         if (enrolled) {
+            targets.add(noCourier);
+            labels.add("\uD83E\uDEA3 Ambil Galon Saja (belum ada kurir)");
             targets.add(myUuid);
             labels.add("🚚 Antrean perangkat ini (diambil nanti)");
         }
@@ -363,7 +367,9 @@ public class VisitListActivity extends AppCompatActivity {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
                 String t = targets.get(pos);
-                hint.setText(t == null
+                hint.setText(noCourier.equals(t)
+                        ? "Masuk kelompok AMBIL GALON SAJA — kurir mana pun boleh mengambilnya."
+                        : t == null
                         ? "Dicatat selesai sekarang: stok depot bertambah, galon dipinjam pelanggan berkurang."
                         : "Masuk antrean sebagai tugas 📥 AMBIL GALON — tercatat kembali saat kurir menyelesaikannya.");
             }

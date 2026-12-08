@@ -165,6 +165,7 @@ public class TransactionActivity extends AppCompatActivity {
     private boolean assignDefaultSelf;
     private boolean assignPresetSelf;        // EXTRA_ASSIGN_SELF: default "Perangkat ini" untuk semua peran
     private boolean assignUserTouched;       // spinner disentuh user (bukan set programatik) → picu konfirmasi
+    private int assignAutoPos;               // posisi yang dipilih OTOMATIS dari wilayah (0 = tidak ada)
     private int assignPrevPos;               // posisi terakhir yang menetap (utk revert saat BATAL)
     private boolean suppressAssignConfirm;   // cegah re-entry saat revert programatik
     private final java.util.List<String> assignUuids = new java.util.ArrayList<>();
@@ -555,6 +556,7 @@ public class TransactionActivity extends AppCompatActivity {
             if (!isChecked) return;
             updateTypeUI();
             refreshGalonTypeRow();
+            selectWilayahDefaultDevice();
             // Gerbang anti-order-ganda hanya berlaku untuk JUAL, dan dijalankan saat pelanggan
             // DIPILIH — kalau jenisnya baru diubah ke JUAL SETELAH memilih pelanggan, keduanya
             // sudah terlewat. Jalankan ulang di sini (anti-spam menjaga agar tak dobel bila tadi
@@ -1266,6 +1268,14 @@ public class TransactionActivity extends AppCompatActivity {
      *  wilayah = perangkat ini (default "Perangkat ini" sudah benar). */
     private void selectWilayahDefaultDevice() {
         if (!assignDeviceEligible || spinnerAssignDevice == null) return;
+        // Ambil galon saja tak pernah diarahkan otomatis ke perangkat wilayah — batalkan pilihan otomatis tadi.
+        if (toggleType.getCheckedButtonId() == R.id.btnTypeKembali) {
+            if (assignAutoPos > 0 && spinnerAssignDevice.getSelectedItemPosition() == assignAutoPos) {
+                spinnerAssignDevice.setSelection(0);
+            }
+            assignAutoPos = 0;
+            return;
+        }
         // STAF & MARKETING: default penugasan = DIRI SENDIRI — jangan auto-route ke perangkat
         // wilayah/override. Mereka memilih perangkat/staf lain secara SADAR (lewat picker +
         // konfirmasi), bukan otomatis. SPV tetap auto-route (peran dispatch/koordinasi tim).
@@ -1285,7 +1295,10 @@ public class TransactionActivity extends AppCompatActivity {
         }
         if (dev == null || dev.equals(cfg.getDeviceUuid())) return;
         int idx = assignUuids.indexOf(dev);
-        if (idx > 0) spinnerAssignDevice.setSelection(idx);
+        if (idx > 0) {
+            assignAutoPos = idx;
+            spinnerAssignDevice.setSelection(idx);
+        }
     }
 
     /** uuid perangkat yang sedang dipilih di picker, atau null (= "Perangkat ini"). */
