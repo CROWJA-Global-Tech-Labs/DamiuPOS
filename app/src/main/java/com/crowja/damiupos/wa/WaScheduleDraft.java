@@ -76,9 +76,9 @@ final class WaScheduleDraft {
         return d == null ? "" : d;
     }
 
-    /** Label chip: "🚚 Trip X", "✏️ Perum X", "🗺️ Kec › Desa", "Kec (semua desa)". */
+    /** Label chip: "🚚 Wilayah X", "✏️ Perum X", "🗺️ Kec › Desa", "Kec (semua desa)". */
     static String areaLabel(JSONObject a) {
-        if (has(a, "trip_rule_id") || has(a, "trip_area_id")) return "🚚 " + a.optString("label", "Aturan Trip");
+        if (has(a, "trip_rule_id") || has(a, "trip_area_id")) return "🚚 " + a.optString("label", "Aturan Wilayah");
         if (a.optJSONObject("geometry") != null) {
             String l = WaScheduleUi.str(a, "label");
             return "✏️ " + (l != null ? l : "Wilayah gambar");
@@ -186,7 +186,7 @@ final class WaScheduleDraft {
         return out;
     }
 
-    /** Poligon wilayah otomatis yang punya geometri (gambar sendiri / wilayah trip) — digambar hijau di peta. */
+    /** Poligon wilayah otomatis yang punya geometri (gambar sendiri / wilayah khusus) — digambar hijau di peta. */
     JSONArray autoPolygons() {
         JSONArray out = new JSONArray();
         for (JSONObject a : autoAreas) {

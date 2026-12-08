@@ -3163,7 +3163,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                if (!this.isFinishing() && !this.isDestroyed()) {
                   this.otherDevicesAdapter.setData(queueF);
                   this.otherQueueLoaded = !failedF;
-                  // Slug trip baru tiba → kartu Antrian Saya & Pesanan Terbuka ikut memasang badgenya.
+                  // Slug wilayah baru tiba → kartu Antrian Saya & Pesanan Terbuka ikut memasang badgenya.
                   if (this.adapter != null) this.adapter.notifyDataSetChanged();
                   if (this.openDispatchAdapter != null) this.openDispatchAdapter.notifyDataSetChanged();
                   this.setTabCount(1, this.otherDevicesAdapter.rawCount());
@@ -5100,13 +5100,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       lp.setMarginStart(this.dp(12f));
       row.setLayoutParams(lp);
       if (sc != null) row.addView(sc, new LinearLayout.LayoutParams(0, -2, 1f));
-      // Dropdown centang "🧭 Wilayah" & "🗓 Trip" — kosong = semua (data dari /api/devices/queue-all).
+      // Dropdown centang "🧭 Wilayah" & "🗓 Wilayah" — kosong = semua (data dari /api/devices/queue-all).
       final java.util.Set<String> wil = new java.util.HashSet<>();
       final java.util.Set<String> trip = new java.util.HashSet<>();
       this.wilayahSel.put(slugSel, wil);
       this.tripSel.put(slugSel, trip);
       row.addView(this.tagDropdown("🧭 Wilayah", wil, true, onSlug));
-      row.addView(this.tagDropdown("🗓 Trip", trip, false, onSlug));
+      row.addView(this.tagDropdown("🗓 Wilayah", trip, false, onSlug));
       parent.addView(row, Math.min(at, parent.getChildCount()));
    }
 
@@ -5145,7 +5145,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             keys.add(TAG_NONE); names.add("(tanpa wilayah)");
          } else {
             for (String t : this.tripOptions) { keys.add(t); names.add(t); }
-            keys.add(TAG_NONE); names.add("(bukan trip)");
+            keys.add(TAG_NONE); names.add("(bukan wilayah khusus)");
          }
          if (keys.size() <= 1) {
             Toast.makeText(this, wilayah ? "Data wilayah belum dimuat — buka tab Perangkat Lain / tunggu sebentar." : "Belum ada order di wilayah Wilayah Khusus.", 0).show();
@@ -5727,7 +5727,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return;
       }
       int pages = this.tripPages.size() + 1;
-      ((TextView) this.findViewById(id.tvStrategyTitle)).setText("🧭 Wilayah Khusus — " + safe(t.optString("name", "Trip"))
+      ((TextView) this.findViewById(id.tvStrategyTitle)).setText("🧭 Wilayah Khusus — " + safe(t.optString("name", "Wilayah"))
             + "  · " + (this.strategyPage + 1) + "/" + pages + " ⇆");
       String when = t.optBoolean("runs_today") ? "✅ Jadwal hari ini"
             : (strJson(t, "next_date") != null && !strJson(t, "next_date").isEmpty() ? "📅 Jadwal berikutnya " + strJson(t, "next_date") : "");
@@ -5739,14 +5739,14 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       tvSum.setText(sum.toString());
       tvSum.setVisibility(sum.length() > 0 ? View.VISIBLE : View.GONE);
       // Ganti baris hitungan "N galon · Saya · HP lain · Terbuka" + keterangan ▶ dengan TOTAL produk
-      // yang harus dimuat untuk trip ini ("MIN ×13  BIO ×2") — baris badge yang sama dgn halaman Strategi.
+      // yang harus dimuat untuk wilayah ini ("MIN ×13  BIO ×2") — baris badge yang sama dgn halaman Strategi.
       JSONArray tripOrders = this.tripOrdersOfKind(t.optJSONArray("orders"));
       this.bindTripTotalBadges(tripOrders);
       this.appendTripKindBadge();
       View refresh = this.findViewById(id.btnRefreshRit);
       if (refresh != null) refresh.setVisibility(View.GONE);
       TextView all = (TextView) this.findViewById(id.tvStrategyAll);
-      if (all != null) all.setText("Ketuk untuk lihat seluruh order trip →");
+      if (all != null) all.setText("Ketuk untuk lihat seluruh order wilayah →");
       this.bindTripOrders(tripOrders, 4);
       boolean hideCard = this.strategyHidden || this.isRunning();
       card.setVisibility(hideCard ? View.GONE : View.VISIBLE);
@@ -5827,7 +5827,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return TransactionAdapter.paletteColor(slug);
    }
 
-   /** Jenis order trip yang ditampilkan & dijalankan ▶ — badge dropdown di kartu trip (bawaan Penjualan saja). */
+   /** Jenis order wilayah yang ditampilkan & dijalankan ▶ — badge dropdown di kartu trip (bawaan Penjualan saja). */
    private boolean tripKindSales = true;
    private boolean tripKindPickup = false;
 
@@ -5850,7 +5850,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       TextView b = this.makeDetailBadge(label + " ▾", 0xFF6D28D9);
       b.setOnClickListener(v -> {
          boolean[] on = new boolean[]{this.tripKindSales, this.tripKindPickup};
-         (new AlertDialog.Builder(this)).setTitle("Jenis order trip")
+         (new AlertDialog.Builder(this)).setTitle("Jenis order wilayah")
                .setMultiChoiceItems(new String[]{"🛒 Penjualan", "↩ Ambil Galon Saja"}, on, (d, i, chk) -> on[i] = chk)
                .setPositiveButton("Terapkan", (d, w) -> {
                   if (!on[0] && !on[1]) {
@@ -5928,7 +5928,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return row;
    }
 
-   /** Daftar lengkap order satu trip (dialog). */
+   /** Daftar lengkap order satu wilayah (dialog). */
    private void showFullTripKhusus() {
       JSONObject t = this.currentTripPage();
       if (t == null) return;
@@ -5944,16 +5944,16 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       ScrollView sv = new ScrollView(this);
       sv.addView(box);
-      (new AlertDialog.Builder(this)).setTitle("🧭 " + safe(t.optString("name", "Trip")) + " (" + (orders != null ? orders.length() : 0) + " order)")
+      (new AlertDialog.Builder(this)).setTitle("🧭 " + safe(t.optString("name", "Wilayah")) + " (" + (orders != null ? orders.length() : 0) + " order)")
             .setView(sv).setPositiveButton("Tutup", (DialogInterface.OnClickListener) null)
-            .setNeutralButton("▶ Mulai Trip", (d, w) -> this.confirmStartTripKhusus()).show();
+            .setNeutralButton("▶ Mulai Wilayah", (d, w) -> this.confirmStartTripKhusus()).show();
    }
 
    /** ▶ pada halaman trip: konfirmasi dua ketuk → server melepas & mengambil alih sekaligus. */
-   /** Trip yang sedang dijalankan lewat ▶ (hasil "Pilih trip"); null = hanya trip halaman ini. */
+   /** Trip yang sedang dijalankan lewat ▶ (hasil "Pilih wilayah"); null = hanya wilayah halaman ini. */
    private List<JSONObject> tripRunSel = null;
 
-   /** Trip untuk alur ▶ yang sedang berjalan — pilihan "Pilih trip" bila masih memuat trip halaman ini. */
+   /** Trip untuk alur ▶ yang sedang berjalan — pilihan "Pilih wilayah" bila masih memuat wilayah halaman ini. */
    private List<JSONObject> selTrips() {
       JSONObject cur = this.currentTripPage();
       List<JSONObject> out = new ArrayList<>();
@@ -5970,12 +5970,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       StringBuilder sb = new StringBuilder();
       for (JSONObject t : sel) {
          if (sb.length() > 0) sb.append(" + ");
-         sb.append(safe(t.optString("name", "Trip")));
+         sb.append(safe(t.optString("name", "Wilayah")));
       }
       return sb.toString();
    }
 
-   /** ▶ di halaman Wilayah Khusus: lebih dari satu trip → pilih dulu trip mana saja yang dijalankan bersamaan. */
+   /** ▶ di halaman Wilayah Khusus: lebih dari satu wilayah → pilih dulu trip mana saja yang dijalankan bersamaan. */
    private void confirmStartTripKhusus() {
       JSONObject cur = this.currentTripPage();
       if (cur == null) return;
@@ -5989,17 +5989,17 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       for (int i = 0; i < all.size(); i++) {
          JSONObject t = all.get(i);
          JSONArray os = this.tripOrdersOfKind(t.optJSONArray("orders"));
-         labels[i] = safe(t.optString("name", "Trip")) + " · " + (os != null ? os.length() : 0) + " order"
+         labels[i] = safe(t.optString("name", "Wilayah")) + " · " + (os != null ? os.length() : 0) + " order"
                + (t.optBoolean("runs_today") ? " · ✅ hari ini" : "");
          checked[i] = t.optLong("id") == cur.optLong("id");
       }
-      (new AlertDialog.Builder(this)).setTitle("▶ Pilih trip yang dijalankan")
+      (new AlertDialog.Builder(this)).setTitle("▶ Pilih wilayah yang dijalankan")
             .setMultiChoiceItems(labels, checked, (d, which, on) -> checked[which] = on)
             .setPositiveButton("Lanjut", (d, w) -> {
                List<JSONObject> sel = new ArrayList<>();
                for (int i = 0; i < all.size(); i++) if (checked[i]) sel.add(all.get(i));
                if (sel.isEmpty()) {
-                  Toast.makeText(this, "Pilih minimal satu trip.", Toast.LENGTH_SHORT).show();
+                  Toast.makeText(this, "Pilih minimal satu wilayah.", Toast.LENGTH_SHORT).show();
                   return;
                }
                // Trip halaman ini di depan (id utama di server); sisanya ikut bersamaan.
@@ -6010,7 +6010,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   }
                }
                if (sel.get(0).optLong("id") != cur.optLong("id")) {
-                  // Trip halaman ini tak dicentang → pindah ke halaman trip pertama yang dipilih.
+                  // Trip halaman ini tak dicentang → pindah ke halaman wilayah pertama yang dipilih.
                   int idx = this.tripPages.indexOf(sel.get(0));
                   if (idx >= 0) {
                      this.strategyPage = idx + 1;
@@ -6022,7 +6022,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             .setNegativeButton("Batal", (DialogInterface.OnClickListener) null).show();
    }
 
-   /** Dialog MUATAN untuk trip terpilih (order beberapa trip digabung, tanpa dobel). */
+   /** Dialog MUATAN untuk wilayah terpilih (order beberapa trip digabung, tanpa dobel). */
    private void startTripLoad(List<JSONObject> sel) {
       this.tripRunSel = new ArrayList<>(sel);
       // Dialog MUATAN: jumlah galon per produk & jenis (bawaan semua), Ambil Galon Saja mengikuti badge jenis kartu trip.
@@ -6037,7 +6037,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             }
          }
       }
-      this.askRunLoad("▶ Mulai Trip " + tripNames(sel), cands, this.tripKindPickup,
+      this.askRunLoad("▶ Mulai Wilayah " + tripNames(sel), cands, this.tripKindPickup,
             picked -> {
                boolean[] kinds = this.setTripPicked(picked);
                this.confirmStartTripKhusus(kinds[0], kinds[1]);
@@ -6063,8 +6063,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    /**
-    * "➕ Ke Antrean": TAMBAHKAN = order trip terpilih diambil alih ke Antrean Saya, antrean yang ada tetap
-    * (server keep_queue); GANTIKAN = alur Mulai Trip biasa (order di luar trip dilepas ke Pesanan Terbuka).
+    * "➕ Ke Antrean": TAMBAHKAN = order wilayah terpilih diambil alih ke Antrean Saya, antrean yang ada tetap
+    * (server keep_queue); GANTIKAN = alur Mulai Trip biasa (order di luar wilayah khusus dilepas ke Pesanan Terbuka).
     */
    private void askTripAddOrReplace(boolean includeSales, boolean includePickup) {
       List<JSONObject> sel = this.selTrips();
@@ -6078,7 +6078,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       int n = this.tripPickedUuids != null ? this.tripPickedUuids.size() : 0;
       (new AlertDialog.Builder(this)).setTitle("➕ " + n + " order ke Antrean Saya")
             .setMessage("• TAMBAHKAN — order terpilih masuk ke Antrean Saya, antrean yang sudah ada tetap."
-                  + "\n• GANTIKAN — order terpilih masuk, order Antrean Saya di luar trip dilepas menjadi Pesanan Terbuka (yang sedang diantar tidak dilepas).")
+                  + "\n• GANTIKAN — order terpilih masuk, order Antrean Saya di luar wilayah khusus dilepas menjadi Pesanan Terbuka (yang sedang diantar tidak dilepas).")
             .setPositiveButton("➕ Tambahkan", (d, w) -> {
                android.app.ProgressDialog wait = new android.app.ProgressDialog(this);
                wait.setMessage("Menambahkan ke antrean…");
@@ -6090,7 +6090,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             .setNegativeButton("Batal", (DialogInterface.OnClickListener) null).show();
    }
 
-   /** uuid order trip hasil dialog muatan (null = semua order trip berjenis terpilih). */
+   /** uuid order wilayah hasil dialog muatan (null = semua order wilayah berjenis terpilih). */
    private java.util.Set<String> tripPickedUuids = null;
 
    private void confirmStartTripKhusus(boolean includeSales, boolean includePickup) {
@@ -6103,7 +6103,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return;
       }
       if (!cfg.isDeliveryDevice()) {
-         Toast.makeText(this, "Hanya perangkat delivery yang bisa menjalankan trip.", Toast.LENGTH_LONG).show();
+         Toast.makeText(this, "Hanya perangkat delivery yang bisa menjalankan wilayah.", Toast.LENGTH_LONG).show();
          return;
       }
       java.util.Set<String> inTrip = new java.util.HashSet<>();
@@ -6128,9 +6128,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       String name = tripNames(sel);
       String msg = "• Ambil alih " + take + " order (perangkat lain & Pesanan Terbuka) ke Antrean Saya."
-            + "\n• Lepas sekitar " + release + " order Antrean Saya di luar trip menjadi Pesanan Terbuka (yang sedang diantar tidak dilepas)."
+            + "\n• Lepas sekitar " + release + " order Antrean Saya di luar wilayah khusus menjadi Pesanan Terbuka (yang sedang diantar tidak dilepas)."
             + "\n\nKetuk \"Mulai\" dua kali untuk memastikan.";
-      AlertDialog dialog = (new AlertDialog.Builder(this)).setTitle("Mulai Trip " + name + "?").setMessage(msg)
+      AlertDialog dialog = (new AlertDialog.Builder(this)).setTitle("Mulai Wilayah " + name + "?").setMessage(msg)
             .setPositiveButton("Mulai", (DialogInterface.OnClickListener) null)
             .setNegativeButton("Batal", (DialogInterface.OnClickListener) null).create();
       dialog.setOnShowListener((di) -> {
@@ -6158,7 +6158,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    private void runStartTripKhusus(android.app.Dialog dialog, long ruleId, boolean includeSales, boolean includePickup, boolean keepQueue) {
       SyncSettings cfg = this.syncCfg();
-      // Trip lain yang dijalankan bersamaan ("Pilih trip") — dibaca di UI thread sebelum ke latar.
+      // Trip lain yang dijalankan bersamaan ("Pilih wilayah") — dibaca di UI thread sebelum ke latar.
       final List<Long> also = new ArrayList<>();
       for (JSONObject st : this.selTrips()) if (st.optLong("id") != ruleId) also.add(st.optLong("id"));
       new Thread(() -> {
@@ -6167,12 +6167,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          try {
             JSONObject r = new SyncApi(cfg).startDeliveryTrip(ruleId, includeSales, includePickup, this.tripPickedUuids, keepQueue, also);
             ok = true;
-            msg = r.optString("message", "Trip dimulai.");
+            msg = r.optString("message", "Wilayah dimulai.");
          } catch (SyncApi.SyncException se) {
             String m = se.serverMessage();
-            msg = m != null && !m.isEmpty() ? m : "Gagal memulai trip (kode " + se.code + ").";
+            msg = m != null && !m.isEmpty() ? m : "Gagal memulai wilayah (kode " + se.code + ").";
          } catch (Exception e) {
-            msg = "Gagal memulai trip — periksa koneksi internet.";
+            msg = "Gagal memulai wilayah — periksa koneksi internet.";
          }
          final String fMsg = msg;
          final boolean fOk = ok;
@@ -6568,11 +6568,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return lum > 0.65 ? -14735049 : -1;
    }
 
-   /** uuid order → slug trip ("TRIP-KAM") se-cabang, dari /api/devices/queue-all (trip_slugs). */
+   /** uuid order → slug trip ("WIL-KAM") se-cabang, dari /api/devices/queue-all (trip_slugs). */
    private final java.util.Map<String, String> tripSlugs = new java.util.concurrent.ConcurrentHashMap<>();
    private static final int TRIP_CHIP_BG = 0xFF6D28D9;
 
-   /** Tambahkan badge slug trip di belakang chip produk (bila order di wilayah Aturan Trip). */
+   /** Tambahkan badge slug trip di belakang chip produk (bila order di wilayah khusus). */
    private void appendTripChip(LinearLayout box, String uuid) {
       // Kartu didaur ulang: chip trip dari bind sebelumnya masih terlihat → badge dobel. Sembunyikan dulu.
       for (int i = 0; i < box.getChildCount(); i++) {

@@ -48,7 +48,7 @@ public class WaScheduleTextTest {
         StringBuilder longName = new StringBuilder();
         for (int i = 0; i < 80; i++) longName.append('x');
         assertEquals(60, WaScheduleText.label60(longName.toString()).length());
-        assertEquals("Trip A", WaScheduleText.label60("  Trip A "));
+        assertEquals("Wilayah A", WaScheduleText.label60("  Wilayah A "));
         assertEquals("3 terkirim", WaScheduleText.countsLine(3, 0, 0));
         assertEquals("3 terkirim · 1 gagal · 2 menunggu", WaScheduleText.countsLine(3, 1, 2));
     }

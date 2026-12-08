@@ -144,7 +144,7 @@ final class WaScheduleUi {
     }
 
     /**
-     * Pelanggan ber-nomor yang cocok satu aturan wilayah (Aturan Trip / poligon gambar / batas wilayah / domisili) —
+     * Pelanggan ber-nomor yang cocok satu aturan wilayah (Aturan Wilayah / poligon gambar / batas wilayah / domisili) —
      * endpoint pemilih yang sama dengan form web. Panggil DI LUAR main thread.
      */
     static org.json.JSONArray areaCustomers(Activity a, String staffUuid, JSONObject area) throws Exception {
