@@ -33,7 +33,11 @@ public final class IntroWaDuty {
 
         double[] center = Wilayah.parseCenter(cfg.getBranchCenter());
         JSONArray zones = Wilayah.parseZones(cfg.getWilayahZones());
-        if (center == null || zones == null || zones.length() < 2) return true;   // config belum ada
+        if (zones == null || zones.length() < 2) return true;                     // config belum ada
+        if (center == null) {
+            if (Wilayah.needsCenter(zones)) return true;                          // pie/radius tanpa pusat
+            center = new double[]{0, 0};                                          // area trip: pusat tak dipakai
+        }
         if (lat == 0 && lng == 0) return true;                        // tanpa koordinat → jangan luput
 
         int idx = Wilayah.zoneIndex(zones, center[0], center[1], lat, lng);

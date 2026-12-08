@@ -141,8 +141,8 @@ public final class OnlineTasks {
             // Wilayah penugasan → cache pusat cabang + sektor (default perangkat + filter wilayah).
             JSONObject bc = r.optJSONObject("branch_center");
             cfg.setBranchCenter(bc != null ? bc.toString() : "");
-            JSONArray qz = r.optJSONArray("wilayah_zones");
-            cfg.setWilayahZones(qz != null ? qz.toString() : "");
+            // wilayah_zones_v2 (pie/radius/area trip) bila server baru, selain itu sektor pie lama.
+            cfg.setWilayahZones(com.crowja.damiupos.Wilayah.zonesFromMe(r));
             // "Petugas WA Perkenalan": perangkat ini bertugas menyapa pelanggan promosi baru →
             // badge + notifikasi kedatangan, dibatasi index sektor di intro_wa_zones.
             cfg.setIntroWaDevice(r.optBoolean("is_intro_wa", false));
