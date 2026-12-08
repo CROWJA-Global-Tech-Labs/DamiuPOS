@@ -2324,7 +2324,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       String myUuid = cfg.getDeviceUuid();
       String center = cfg.getBranchCenter();
       String zones = cfg.getWilayahZones();
-      if (Wilayah.parseCenter(center) == null || Wilayah.parseZones(zones) == null) {
+      org.json.JSONArray zArr = Wilayah.parseZones(zones);
+      if (zArr == null || (Wilayah.parseCenter(center) == null && Wilayah.needsCenter(zArr))) {
          Toast.makeText(this, "Wilayah cabang belum diatur / belum tersinkron.", Toast.LENGTH_LONG).show();
          return;
       }

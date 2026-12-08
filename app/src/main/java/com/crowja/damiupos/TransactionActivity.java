@@ -1347,8 +1347,7 @@ public class TransactionActivity extends AppCompatActivity {
                 // Wilayah: cache pusat cabang + sektor agar default perangkat mengikuti wilayah pelanggan.
                 org.json.JSONObject bc = r.optJSONObject("branch_center");
                 cfg.setBranchCenter(bc != null ? bc.toString() : "");
-                org.json.JSONArray qz = r.optJSONArray("wilayah_zones");
-                cfg.setWilayahZones(qz != null ? qz.toString() : "");
+                cfg.setWilayahZones(Wilayah.zonesFromMe(r));
                 // 🧺 Gerbang checkout multi-lokasi dari /me yang SAMA (aturan = OnlineTasks.refreshConfig)
                 // → layar ini memakai vonis server terbaru, tak menunggu siklus /me 15 menit.
                 boolean coOn = SyncSettings.parseCheckoutMultiEnabled(r.opt("checkout_multi_enabled"));
