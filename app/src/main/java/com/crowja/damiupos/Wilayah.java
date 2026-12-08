@@ -8,12 +8,16 @@ import java.util.List;
 
 /**
  * "Wilayah" penugasan perangkat (cermin App\Support\Wilayah di server): peta persebaran pelanggan
- * dibagi beberapa zona, tiap zona ditugaskan ke satu perangkat. Tiga mode, dibawa tiap zona di kunci
- * {@code mode} (dari /api/me {@code wilayah_zones_v2}; config lama tanpa {@code mode} = pie):
- *  - "pie"    : sektor sudut — arah kompas (bearing) pusat cabang → titik jatuh di sektor mana.
- *  - "radius" : cincin jarak — jarak pusat cabang → titik (km) jatuh di cincin mana.
+ * dibagi beberapa zona, tiap zona ditugaskan ke satu perangkat. Tiap zona membawa MODE-nya sendiri di
+ * kunci {@code mode} — boleh CAMPUR dalam satu config (dari /api/me {@code wilayah_zones_v3}; v2/v1 lama
+ * tetap terbaca, zona tanpa {@code mode} = pie):
+ *  - "pie"    : sektor sudut — zona-zona pie bersama membagi lingkaran (urut start); satu pie = semua arah.
+ *  - "radius" : cincin jarak [start, end) km dari pusat cabang; {@code end} null = tanpa batas. Tanpa kunci
+ *               {@code end} (config lama) = cincin berantai: end = start cincin radius berikutnya.
  *  - "trip"   : Wilayah Khusus — poligon desa aturan wilayah yang memuat titik (area ber-{@code rank} terkecil
- *               menang, urutan sama dengan server); di luar semua area → zona sisa ({@code trip_rule_id} null).
+ *               menang, urutan sama dengan server). Wilayah khusus tanpa {@code trip_rule_id} = zona sisa lama.
+ * PRIORITAS bila titik termuat beberapa zona (sama dengan server): Wilayah Khusus → Radius (urutan daftar) →
+ * Pie → zona sisa wilayah khusus lama; tak ada yang memuat → -1 (tanpa wilayah).
  * Dipakai HP untuk:
  *  - default perangkat saat buat transaksi (perangkat wilayah pelanggan), dan
  *  - filter "Hanya Pelanggan Wilayah Saya".
@@ -62,46 +66,115 @@ public final class Wilayah {
         return idx;
     }
 
-    /** Mode config zona: kunci {@code mode} zona pertama; tanpa kunci (config lama) = pie. */
-    public static String modeOf(JSONArray zones) {
-        if (zones == null || zones.length() == 0) return MODE_PIE;
-        JSONObject z = zones.optJSONObject(0);
+    /** Mode satu zona: kunci {@code mode}; tanpa kunci (config lama) = pie. */
+    public static String modeOfZone(JSONObject z) {
         String m = z != null ? z.optString("mode", MODE_PIE) : MODE_PIE;
         return MODE_RADIUS.equals(m) || MODE_TRIP.equals(m) ? m : MODE_PIE;
     }
 
-    /** Mode trip tak butuh pusat cabang (poligon berdiri sendiri). */
-    public static boolean needsCenter(JSONArray zones) {
-        return !MODE_TRIP.equals(modeOf(zones));
+    /** Mode zona pertama (dipertahankan untuk pemanggil lama; config campuran → pakai {@link #modeOfZone}). */
+    public static String modeOf(JSONArray zones) {
+        return zones == null || zones.length() == 0 ? MODE_PIE : modeOfZone(zones.optJSONObject(0));
     }
 
-    /** Index zona (0..N-1) untuk koordinat, atau -1 bila tanpa config/koordinat. Pusat diabaikan di mode trip. */
+    /** Butuh pusat cabang bila ada zona pie/radius (poligon wilayah khusus berdiri sendiri). */
+    public static boolean needsCenter(JSONArray zones) {
+        if (zones == null) return true;
+        for (int i = 0; i < zones.length(); i++) {
+            if (!MODE_TRIP.equals(modeOfZone(zones.optJSONObject(i)))) return true;
+        }
+        return false;
+    }
+
+    /** Index zona (0..N-1) untuk koordinat, atau -1 bila tanpa config/koordinat atau titik tak masuk zona mana pun.
+     *  Pusat hanya dipakai zona pie/radius. */
     public static int zoneIndex(JSONArray zones, double lat0, double lng0, double lat, double lng) {
         if (zones == null || zones.length() < 1) return -1;
         if (lat == 0 && lng == 0) return -1;
+        Mixed m = mixedOf(zones);
+        return mixedIndex(m, lat0, lng0, lat, lng);
+    }
+
+    // ------------------------------------------------------------- mode campuran ----
+
+    /** Config terurai: wilayah khusus + index zona sisa, cincin radius (urutan daftar), sektor pie (urut start). */
+    static final class Mixed {
+        final Trip trip;
+        final int[] radIdx; final double[] radStart, radEnd;   // radEnd NaN = tanpa batas
+        final int[] pieIdx; final double[] pieStart;           // urut naik by start
+        Mixed(Trip trip, int[] radIdx, double[] radStart, double[] radEnd, int[] pieIdx, double[] pieStart) {
+            this.trip = trip; this.radIdx = radIdx; this.radStart = radStart; this.radEnd = radEnd;
+            this.pieIdx = pieIdx; this.pieStart = pieStart;
+        }
+    }
+
+    private static JSONArray memoMixedZones;
+    private static Mixed memoMixed;
+
+    private static synchronized Mixed mixedOf(JSONArray zones) {
+        if (zones == memoMixedZones && memoMixed != null) return memoMixed;
         int n = zones.length();
-        String mode = modeOf(zones);
-        if (MODE_TRIP.equals(mode)) {
-            Trip t = tripOf(zones);
-            return t.restIdx >= 0 || !t.areas.isEmpty() ? tripZoneIndex(t.areas, t.restIdx, lat, lng) : -1;
-        }
-        if (MODE_RADIUS.equals(mode)) {
-            double[] starts = new double[n];
-            for (int i = 0; i < n; i++) {
-                JSONObject z = zones.optJSONObject(i);
-                starts[i] = z != null ? z.optDouble("start", 0) : 0;
-            }
-            return radiusIndex(starts, distanceKm(lat0, lng0, lat, lng));
-        }
-        double br = bearing(lat0, lng0, lat, lng);
+        List<Integer> rad = new ArrayList<>(), pie = new ArrayList<>();
+        boolean anyEnd = false;
         for (int i = 0; i < n; i++) {
-            JSONObject a = zones.optJSONObject(i);
-            JSONObject b = zones.optJSONObject((i + 1) % n);
-            double s = a != null ? a.optDouble("start", 0) : 0;
-            double e = b != null ? b.optDouble("start", 0) : 0;
-            if (inArc(br, s, e)) return i;
+            JSONObject z = zones.optJSONObject(i);
+            String m = modeOfZone(z);
+            if (MODE_RADIUS.equals(m)) { rad.add(i); if (z != null && z.has("end")) anyEnd = true; }
+            else if (MODE_PIE.equals(m)) pie.add(i);
         }
-        return n - 1;
+        int[] ri = new int[rad.size()]; double[] rs = new double[ri.length], re = new double[ri.length];
+        for (int k = 0; k < ri.length; k++) {
+            JSONObject z = zones.optJSONObject(rad.get(k));
+            ri[k] = rad.get(k);
+            rs[k] = z != null ? z.optDouble("start", 0) : 0;
+            re[k] = z != null && z.has("end") && !z.isNull("end") ? z.optDouble("end", Double.NaN) : Double.NaN;
+        }
+        if (!anyEnd) chainRadius(rs, re);   // config radius lama: cincin berantai
+        Integer[] pi = pie.toArray(new Integer[0]);
+        java.util.Arrays.sort(pi, (a, b) -> Double.compare(startOf(zones, a), startOf(zones, b)));
+        int[] pIdx = new int[pi.length]; double[] pS = new double[pi.length];
+        for (int k = 0; k < pi.length; k++) { pIdx[k] = pi[k]; pS[k] = startOf(zones, pi[k]); }
+        memoMixedZones = zones;
+        memoMixed = new Mixed(tripOf(zones), ri, rs, re, pIdx, pS);
+        return memoMixed;
+    }
+
+    private static double startOf(JSONArray zones, int i) {
+        JSONObject z = zones.optJSONObject(i);
+        return z != null ? z.optDouble("start", 0) : 0;
+    }
+
+    /** Cincin tanpa {@code end} (config radius lama): end = start cincin berikutnya (urut start), terluar tanpa batas. */
+    static void chainRadius(double[] starts, double[] ends) {
+        for (int k = 0; k < starts.length; k++) {
+            double next = Double.NaN;
+            for (int j = 0; j < starts.length; j++) {
+                if (starts[j] > starts[k] && (Double.isNaN(next) || starts[j] < next)) next = starts[j];
+            }
+            ends[k] = next;
+        }
+    }
+
+    /** Zona untuk titik dengan prioritas Wilayah Khusus → Radius (urutan daftar) → Pie → zona sisa trip; -1 bila tak ada. */
+    static int mixedIndex(Mixed m, double lat0, double lng0, double lat, double lng) {
+        int t = tripZoneIndex(m.trip.areas, -1, lat, lng);
+        if (t >= 0) return t;
+        if (m.radIdx.length > 0) {
+            double d = distanceKm(lat0, lng0, lat, lng);
+            for (int k = 0; k < m.radIdx.length; k++) {
+                if (d >= m.radStart[k] && (Double.isNaN(m.radEnd[k]) || d < m.radEnd[k])) return m.radIdx[k];
+            }
+        }
+        int n = m.pieIdx.length;
+        if (n == 1) return m.pieIdx[0];
+        if (n > 1) {
+            double br = bearing(lat0, lng0, lat, lng);
+            for (int k = 0; k < n; k++) {
+                if (inArc(br, m.pieStart[k], m.pieStart[(k + 1) % n])) return m.pieIdx[k];
+            }
+            return m.pieIdx[n - 1];
+        }
+        return m.trip.restIdx;
     }
 
     // ------------------------------------------------------------------ Wilayah Khusus ----
@@ -137,7 +210,7 @@ public final class Wilayah {
         int rest = -1;
         for (int i = 0; i < zones.length(); i++) {
             JSONObject z = zones.optJSONObject(i);
-            if (z == null) continue;
+            if (z == null || !MODE_TRIP.equals(modeOfZone(z))) continue;
             if (z.isNull("trip_rule_id") || z.optLong("trip_rule_id", 0) <= 0) {
                 if (rest < 0) rest = i;
                 continue;
@@ -271,10 +344,13 @@ public final class Wilayah {
         return deviceForCoord(centerJson, zonesJson, lat, lng);
     }
 
-    /** Larik zona dari respons /api/me: {@code wilayah_zones_v2} (server baru, membawa mode + wilayah khusus) bila ada,
-     *  selain itu {@code wilayah_zones} (server lama, sektor pie). "" bila keduanya kosong. */
+    /** Larik zona dari respons /api/me: {@code wilayah_zones_v3} (mode campuran per zona) bila ada, lalu
+     *  {@code wilayah_zones_v2} (satu mode, membawa mode + wilayah khusus), selain itu {@code wilayah_zones} (server lama,
+     *  sektor pie). "" bila semuanya kosong. */
     public static String zonesFromMe(JSONObject me) {
         if (me == null) return "";
+        JSONArray v3 = me.optJSONArray("wilayah_zones_v3");
+        if (v3 != null) return v3.toString();
         JSONArray v2 = me.optJSONArray("wilayah_zones_v2");
         if (v2 != null) return v2.toString();
         JSONArray v1 = me.optJSONArray("wilayah_zones");
