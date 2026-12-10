@@ -243,6 +243,21 @@
                             app:iconSize="20dp"
                             app:iconTint="@color/white" />
                     </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnWaHistory"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:minHeight="48dp"
+                        android:text="💬 Riwayat Chat WA"
+                        android:textAllCaps="false"
+                        android:textColor="#075E54"
+                        android:textSize="14sp"
+                        android:visibility="gone"
+                        app:cornerRadius="14dp"
+                        app:strokeColor="#075E54" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
