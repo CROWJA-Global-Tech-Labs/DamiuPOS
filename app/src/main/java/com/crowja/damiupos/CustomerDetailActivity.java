@@ -204,6 +204,12 @@ public class CustomerDetailActivity extends AppCompatActivity {
         // WhatsApp button
         findViewById(R.id.btnWhatsapp).setOnClickListener(v -> openWhatsApp());
 
+        // Riwayat chat WA (per hari & sesi): peran yang boleh Chat WA, dan HP terhubung ke server.
+        View btnWaHistory = findViewById(R.id.btnWaHistory);
+        btnWaHistory.setVisibility(u != null && u.canUseWaChat()
+                && new com.crowja.damiupos.sync.SyncSettings(settingsDao).isEnrolled() ? View.VISIBLE : View.GONE);
+        btnWaHistory.setOnClickListener(v -> openWaHistory());
+
         // Edit button
         findViewById(R.id.btnEdit).setOnClickListener(v -> {
             Intent intent = new Intent(this, CustomerFormActivity.class);
@@ -223,6 +229,18 @@ public class CustomerDetailActivity extends AppCompatActivity {
             intent.putExtra("type", Transaction.TYPE_JUAL);
             startActivity(intent);
         });
+    }
+
+    private void openWaHistory() {
+        String uuid = customerDao.getSyncUuidById(customerId);
+        if (uuid == null || uuid.isEmpty()) {
+            Toast.makeText(this, "Pelanggan ini belum tersinkron ke server.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        startActivity(new Intent(this, CustomerWaHistoryActivity.class)
+                .putExtra(CustomerWaHistoryActivity.EXTRA_CUSTOMER_UUID, uuid)
+                .putExtra(CustomerWaHistoryActivity.EXTRA_CUSTOMER_NAME,
+                        currentCustomer != null ? currentCustomer.getDisplayName() : null));
     }
 
     @Override

@@ -151,6 +151,7 @@
             android:name=".ChatLogActivity"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".WaInboxActivity" />
+        <activity android:name=".CustomerWaHistoryActivity" />
         <activity
             android:name=".WaChatActivity"
             android:windowSoftInputMode="adjustResize" />

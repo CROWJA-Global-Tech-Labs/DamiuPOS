@@ -82,6 +82,13 @@ public final class WaInboxApi {
                 "limit", String.valueOf(limit)});
     }
 
+    /** Riwayat WA satu pelanggan, per hari & sesi berjudul. {@code before} (Y-m-d) = halaman berikutnya; null = terbaru. */
+    public Res customerHistory(String customerUuid, @Nullable String before) {
+        return get("/api/wa-inbox/customer-history", before == null
+                ? new String[]{"customer_uuid", customerUuid}
+                : new String[]{"customer_uuid", customerUuid, "before", before});
+    }
+
     public Res markRead(String account, String jid) {
         return post("/api/wa-inbox/read", obj("account", account, "jid", jid));
     }

@@ -13,6 +13,7 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 - Foto profil kontak diambil dari WA Bridge (daftar percakapan & header chat); tanpa foto → inisial.
 - Label **😠 Komplain** pada percakapan pelanggan yang ordernya ditandai komplain, plus filter "Komplain saja".
 - Tampilan chat ala WhatsApp: bubble, kutipan, gambar, voice note (rekam & putar), dokumen, emoji, lampiran, balas, reaksi.
+- **Riwayat Chat WA** di Detail Pelanggan: pesan WA pelanggan per hari, tiap sesi diberi judul (Follow Up, Pesanan, Komplain, dst.).
 - Butuh endpoint `/api/wa-inbox/*` di DAMIUPOS-Online (lihat `docs/WA_INBOX_API.md` di repo server). Reaksi & voice note tergantung dukungan FREZ WA Bridge.
 
 ## Versi 1.2.10 — Transaksi Pending & Penyempurnaan
