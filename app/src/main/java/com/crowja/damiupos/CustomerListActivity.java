@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.crowja.damiupos.adapter.CustomerAdapter;
 import com.crowja.damiupos.db.CustomerDao;
 import com.crowja.damiupos.db.DatabaseHelper;
+import com.crowja.damiupos.db.DuplicateMerge;
 import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.paywall.PaywallDialogFragment;
@@ -401,8 +402,11 @@ public class CustomerListActivity extends AppCompatActivity
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
             menu.add(0, 1, 2, "Sinkronisasi dari Kontak")
                     .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-            menu.add(0, 3, 3, "Hapus Duplikat")
-                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            // Dilebur lewat server → gerbangnya sama dengan "Gabungkan".
+            if (canMergeCustomer) {
+                menu.add(0, 3, 3, "Hapus Duplikat")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            }
             String wilayahLabel = "Wilayah Administratif"
                     + (selectedKecamatan != null || selectedDesa != null ? " ●" : "");
             menu.add(0, 5, 4, wilayahLabel)
@@ -634,44 +638,137 @@ public class CustomerListActivity extends AppCompatActivity
 
     /** Konfirmasi lalu jalankan pembersihan duplikat pelanggan. */
     private void confirmDedupe() {
+        if (!canMergeCustomer) return;
+        if (mergeStaffUuid() == null) {
+            showStaffNotSyncedDialog();
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Hapus Duplikat")
                 .setMessage("Rapikan daftar pelanggan?\n\n"
                         + "1. Nomor HP SAMA → digabungkan jadi satu (diutamakan yang punya "
-                        + "transaksi, koordinat, lalu foto; data terkait dialihkan, sisanya dihapus).\n\n"
+                        + "transaksi, koordinat, lalu foto). Transaksi, hutang, cashback, dan gift ikut "
+                        + "pindah; sisanya terhapus di semua perangkat dan web.\n\n"
                         + "2. Nama SAMA tapi nomor BERBEDA (mis. satu usaha dua nomor) → "
-                        + "diberi nomor \"Nama #1\", \"Nama #2\", … (tidak dihapus).")
+                        + "diberi nomor \"Nama #1\", \"Nama #2\", … (tidak dihapus).\n\n"
+                        + "Butuh internet. Tidak bisa dibatalkan.")
                 .setPositiveButton("Rapikan", (d, w) -> runDedupe())
                 .setNegativeButton("Batal", null)
                 .show();
     }
 
+    /** Sinkron dulu (catatan yang belum terkirim ikut hilang bersama salinannya) → lebur per nomor di
+     *  server → sinkron lagi → beri nomor nama yang sama. */
     private void runDedupe() {
-        Toast.makeText(this, "Merapikan pelanggan…", Toast.LENGTH_SHORT).show();
+        final String staffUuid = mergeStaffUuid();
+        if (staffUuid == null) {
+            showStaffNotSyncedDialog();
+            return;
+        }
+        final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        final AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle("Hapus Duplikat")
+                .setMessage("Menyinkronkan data…")
+                .setCancelable(false)
+                .setNegativeButton("Berhenti", (d, w) -> stop.set(true))
+                .show();
+        final android.content.Context app = getApplicationContext();
+        final String actor = new SettingsDao(DatabaseHelper.getInstance(app)).getCurrentUserName();
         new Thread(() -> {
-            final CustomerDao.DedupeResult r = customerDao.mergeDuplicatesByPhone();
-            final int renamed = customerDao.numberDuplicateNames();   // setelah merge
+            String report;
+            try {
+                report = dedupeInBackground(app, staffUuid, actor, stop, text -> runOnUiThread(() -> {
+                    if (progress.isShowing()) progress.setMessage(text);
+                }));
+            } catch (Exception e) {
+                report = "Gagal merapikan — cek daftar pelanggan sebelum mengulang.";
+            }
+            com.crowja.damiupos.sync.SyncScheduler.syncNow(app);
+            final String msg = report;
             runOnUiThread(() -> {
+                try { if (progress.isShowing()) progress.dismiss(); } catch (Exception ignored) { }
                 if (isFinishing() || isDestroyed()) return;
-                // Dorong perubahan (penggabungan + penomoran + tombstone) ke dashboard.
-                com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
                 loadCustomers(etSearch.getText().toString().trim());
-                StringBuilder sb = new StringBuilder();
-                if (r.deleted > 0) {
-                    sb.append(r.deleted).append(" pelanggan duplikat (nomor HP sama) digabungkan dari ")
-                            .append(r.groups).append(" nomor.\n");
-                }
-                if (renamed > 0) {
-                    sb.append(renamed).append(" pelanggan bernama sama diberi nomor #1, #2, ….\n");
-                }
-                if (sb.length() == 0) sb.append("Tidak ada duplikat nomor HP atau nama sama ditemukan.");
                 new AlertDialog.Builder(this)
-                        .setTitle("Rapikan Pelanggan Selesai")
-                        .setMessage(sb.toString().trim())
+                        .setTitle("Rapikan Pelanggan")
+                        .setMessage(msg)
                         .setPositiveButton("OK", null)
                         .show();
             });
         }).start();
+    }
+
+    private interface DedupeStatus { void show(String text); }
+
+    /** Isi {@link #runDedupe} di thread latar. @return laporan untuk pengguna. */
+    private String dedupeInBackground(android.content.Context app, String staffUuid, String actor,
+                                      java.util.concurrent.atomic.AtomicBoolean stop, DedupeStatus status) {
+        com.crowja.damiupos.sync.SyncEngine engine = new com.crowja.damiupos.sync.SyncEngine(app);
+        if (!engine.sync().ok) {
+            return "Sinkronisasi gagal, jadi belum ada yang digabung. Periksa koneksi internet lalu ulangi.";
+        }
+        final DuplicateMerge.Plan plan = DuplicateMerge.plan(customerDao.duplicateRows());
+        final int total = plan.groups.size();
+        final com.crowja.damiupos.sync.SyncApi api = new com.crowja.damiupos.sync.SyncApi(
+                new com.crowja.damiupos.sync.SyncSettings(new SettingsDao(DatabaseHelper.getInstance(app))));
+        DuplicateMerge.Outcome r = DuplicateMerge.run(plan.groups,
+                g -> api.mergeCustomers(g.survivorUuid, g.uuids, true, staffUuid, actor).optInt("merged", 0),
+                new DuplicateMerge.Control() {
+                    @Override public boolean stopped() { return stop.get(); }
+                    @Override public void progress(int i) {
+                        status.show("Menggabungkan nomor " + (i + 1) + " dari " + total + "…");
+                    }
+                    @Override public void waitForQuota() throws InterruptedException {
+                        status.show("Server membatasi kecepatan, menunggu sebentar…");
+                        for (int i = 0; i < 10 && !stop.get(); i++) Thread.sleep(1000);
+                    }
+                });
+
+        int renamed = 0;
+        if (r.error == null && !r.stopped) {
+            if (r.groups > 0) {
+                status.show("Menyinkronkan hasil…");
+                engine.sync();
+            }
+            renamed = customerDao.numberDuplicateNames(plan.loserIds);
+        }
+
+        StringBuilder sb = new StringBuilder();
+        if (r.error != null) {
+            sb.append("Berhenti di tengah: ").append(mergeErrorMessage(r.error)).append("\n\n");
+        } else if (r.stopped) {
+            sb.append("Dihentikan. Yang sudah digabung tetap tergabung.\n\n");
+        }
+        if (r.deleted > 0) {
+            sb.append(r.deleted).append(" pelanggan duplikat (nomor HP sama) digabungkan dari ")
+                    .append(r.groups).append(" nomor.\n");
+        }
+        if (r.skipped > 0) {
+            sb.append(r.skipped).append(" nomor dilewati server")
+                    .append(r.skipMessage != null ? ": " + r.skipMessage : ".").append("\n");
+        }
+        if (plan.unsynced > 0) {
+            sb.append(plan.unsynced).append(" nomor dilewati karena datanya belum terkirim ke server. ")
+                    .append("Sinkronkan lalu ulangi.\n");
+        }
+        if (renamed > 0) {
+            sb.append(renamed).append(" pelanggan bernama sama diberi nomor #1, #2, ….\n");
+        }
+        return sb.length() == 0 ? "Tidak ada duplikat nomor HP atau nama sama ditemukan." : sb.toString().trim();
+    }
+
+    /** Galat gabung (satuan maupun massal) → pesan untuk pengguna. */
+    private static String mergeErrorMessage(Exception e) {
+        if (!(e instanceof com.crowja.damiupos.sync.SyncApi.SyncException)) {
+            return "Gagal menggabungkan — periksa koneksi internet, lalu cek daftar sebelum mengulang.";
+        }
+        com.crowja.damiupos.sync.SyncApi.SyncException se = (com.crowja.damiupos.sync.SyncApi.SyncException) e;
+        String msg = se.serverMessage();
+        if (msg != null) return msg;
+        return se.code == 403 ? "Anda tidak berwenang menggabungkan pelanggan."
+                : se.code == 401 ? "Perangkat tidak lagi terotorisasi — hubungkan ulang di Pengaturan."
+                : se.code == 422 ? "Pelanggan terpilih tidak bisa digabung."
+                : "Gagal menggabungkan (kode " + se.code + ").";
     }
 
     private void syncFromContacts() {
@@ -1182,15 +1279,9 @@ public class CustomerListActivity extends AppCompatActivity
                     if (err.isEmpty()) err = "Server menolak penggabungan.";
                 }
             } catch (com.crowja.damiupos.sync.SyncApi.SyncException se) {
-                err = se.serverMessage();
-                if (err == null) {
-                    err = se.code == 403 ? "Anda tidak berwenang menggabungkan pelanggan."
-                            : se.code == 401 ? "Perangkat tidak lagi terotorisasi — hubungkan ulang di Pengaturan."
-                            : se.code == 422 ? "Pelanggan terpilih tidak bisa digabung."
-                            : "Gagal menggabungkan (kode " + se.code + ").";
-                }
+                err = mergeErrorMessage(se);
             } catch (Exception e) {
-                err = "Gagal menggabungkan — periksa koneksi internet, lalu cek daftar sebelum mengulang.";
+                err = mergeErrorMessage(e);
                 maybeApplied = true;
             }
             // Tarik hasil lebur (tombstone + transaksi yang dipindah) secepatnya.

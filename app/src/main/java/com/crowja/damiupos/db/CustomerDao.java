@@ -1920,37 +1920,8 @@ public class CustomerDao {
     }
 
     // ==========================================================================
-    // Hapus Duplikat — gabung pelanggan dengan nomor HP sama
+    // Hapus Duplikat — bahan untuk DuplicateMerge (peleburannya di server)
     // ==========================================================================
-
-    /** Hasil dedupe: berapa grup nomor duplikat & berapa pelanggan digabung/dihapus. */
-    public static final class DedupeResult {
-        public int groups;    // jumlah grup nomor HP yang punya >1 pelanggan
-        public int deleted;   // pelanggan duplikat yang digabung & dihapus
-    }
-
-    /** Baris ringkas pelanggan untuk perbandingan dedupe. */
-    private static final class DupRow {
-        long id;
-        double lat, lng;
-        String photo;
-        int trx;
-    }
-
-    private static boolean dupHasGeo(DupRow r) { return r.lat != 0 || r.lng != 0; }
-
-    private static boolean dupHasPhoto(String p) { return p != null && !p.trim().isEmpty(); }
-
-    /** {@code a} lebih layak dipertahankan daripada {@code b}? Prioritas: punya
-     *  transaksi (terbanyak) → ada koordinat → ada foto → paling lama (id terkecil). */
-    private static boolean dupBetter(DupRow a, DupRow b) {
-        if (a.trx != b.trx) return a.trx > b.trx;
-        boolean ag = dupHasGeo(a), bg = dupHasGeo(b);
-        if (ag != bg) return ag;
-        boolean ap = dupHasPhoto(a.photo), bp = dupHasPhoto(b.photo);
-        if (ap != bp) return ap;
-        return a.id < b.id;
-    }
 
     /** Kunci grup dari nomor HP: 9 digit terakhir (samakan variasi awalan 0/62/+62).
      *  null = nomor kosong/terlalu pendek (tidak bisa di-dedupe). Package-visible: dipakai juga
@@ -1962,112 +1933,51 @@ public class CustomerDao {
         return d.length() > 9 ? d.substring(d.length() - 9) : d;
     }
 
-    private void repointAll(SQLiteDatabase db, long from, long to) {
-        String[] a = {String.valueOf(from)};
-        repoint(db, DatabaseHelper.TABLE_TRANSACTIONS, DatabaseHelper.COL_CUSTOMER_ID, to, a);
-        repoint(db, DatabaseHelper.TABLE_TRANSACTIONS, DatabaseHelper.COL_TRX_RESELLER_ID, to, a);
-        repoint(db, DatabaseHelper.TABLE_RESELLER_RATES, DatabaseHelper.COL_RR_CUSTOMER_ID, to, a);
-        repoint(db, DatabaseHelper.TABLE_RESELLER_WD, DatabaseHelper.COL_WD_CUSTOMER_ID, to, a);
-        repoint(db, DatabaseHelper.TABLE_ORDER_INBOX, DatabaseHelper.COL_INBOX_CUSTOMER_ID, to, a);
-    }
-
-    private void repoint(SQLiteDatabase db, String table, String col, long to, String[] fromArg) {
-        try {
-            ContentValues v = new ContentValues();
-            v.put(col, to);
-            // syncUpdate: bump edited_at + dirty so the re-pointing reaches the dashboard.
-            dbHelper.syncUpdate(db, table, v, col + "=?", fromArg);
-        } catch (Exception ignored) { /* tabel/relasi opsional atau bentrok unik → lewati */ }
-    }
-
-    /**
-     * Hapus pelanggan duplikat (nomor HP sama). Tiap grup nomor: SATU dipertahankan
-     * (prioritas punya transaksi → koordinat → foto), sisanya digabung ke yang
-     * dipertahankan — semua transaksi & data terkait dialihkan, koordinat/foto yang
-     * kosong di pemenang diisi dari duplikat, lalu duplikat dihapus (tombstone
-     * tersinkron). Pelanggan tanpa nomor & "Umum" dilewati.
-     */
-    public DedupeResult mergeDuplicatesByPhone() {
-        DedupeResult res = new DedupeResult();
-        SQLiteDatabase db = dbHelper.getWritableDatabase();
-
-        Map<String, List<DupRow>> groups = new LinkedHashMap<>();
-        String q = "SELECT c." + DatabaseHelper.COL_ID + ", c." + DatabaseHelper.COL_PHONE
-                + ", c." + DatabaseHelper.COL_LATITUDE + ", c." + DatabaseHelper.COL_LONGITUDE
-                + ", c." + DatabaseHelper.COL_PHOTO_PATH + ", c." + DatabaseHelper.COL_NAME
-                + ", COUNT(t." + DatabaseHelper.COL_TRX_ID + ") AS trx "
-                + "FROM " + DatabaseHelper.TABLE_CUSTOMERS + " c "
-                + "LEFT JOIN " + DatabaseHelper.TABLE_TRANSACTIONS + " t ON t."
-                + DatabaseHelper.COL_CUSTOMER_ID + " = c." + DatabaseHelper.COL_ID + " "
-                + "GROUP BY c." + DatabaseHelper.COL_ID;
-        Cursor c = db.rawQuery(q, null);
-        try {
-            while (c.moveToNext()) {
-                String name = c.getString(5);
-                if (UMUM_NAME.equalsIgnoreCase(name == null ? "" : name.trim())) continue;
-                String key = phoneKey(c.getString(1));
-                if (key == null) continue;
-                DupRow r = new DupRow();
-                r.id = c.getLong(0);
-                r.lat = c.isNull(2) ? 0 : c.getDouble(2);
-                r.lng = c.isNull(3) ? 0 : c.getDouble(3);
-                r.photo = c.getString(4);
-                r.trx = c.getInt(6);
-                List<DupRow> g = groups.get(key);
-                if (g == null) { g = new ArrayList<>(); groups.put(key, g); }
-                g.add(r);
-            }
-        } finally { c.close(); }
-
-        db.beginTransaction();
-        try {
-            for (List<DupRow> grp : groups.values()) {
-                if (grp.size() < 2) continue;
-
-                DupRow winner = grp.get(0);
-                for (DupRow r : grp) if (dupBetter(r, winner)) winner = r;
-
-                // Lengkapi pemenang dengan koordinat/foto yang hilang dari duplikat.
-                boolean winGeo = dupHasGeo(winner), winPhoto = dupHasPhoto(winner.photo);
-                ContentValues enrich = new ContentValues();
-                for (DupRow r : grp) {
-                    if (r.id == winner.id) continue;
-                    if (!winGeo && dupHasGeo(r)) {
-                        enrich.put(DatabaseHelper.COL_LATITUDE, r.lat);
-                        enrich.put(DatabaseHelper.COL_LONGITUDE, r.lng);
-                        winGeo = true;
-                    }
-                    if (!winPhoto && dupHasPhoto(r.photo)) {
-                        enrich.put(DatabaseHelper.COL_PHOTO_PATH, r.photo);
-                        enrich.put(DatabaseHelper.COL_PHOTO_URL, "");   // re-upload foto baru
-                        winPhoto = true;
-                    }
-                }
-                if (enrich.size() > 0) {
-                    dbHelper.syncUpdate(db, DatabaseHelper.TABLE_CUSTOMERS, enrich,
-                            DatabaseHelper.COL_ID + "=?", new String[]{String.valueOf(winner.id)});
-                }
-
-                // Alihkan data tiap duplikat ke pemenang, lalu hapus duplikatnya.
-                for (DupRow r : grp) {
-                    if (r.id == winner.id) continue;
-                    repointAll(db, r.id, winner.id);
-                    dbHelper.syncDelete(db, DatabaseHelper.TABLE_CUSTOMERS, "customers",
-                            DatabaseHelper.COL_ID + "=?", new String[]{String.valueOf(r.id)});
-                    res.deleted++;
-                }
-                res.groups++;
-            }
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
+    /** Semua pelanggan untuk {@link DuplicateMerge#plan}. {@code pushed} juga menuntut transaksi, hutang,
+     *  cashback & gift-nya terkirim: baris yang tertinggal di salinan kalah hilang saat salinan itu dihapus. */
+    public List<DuplicateMerge.Row> duplicateRows() {
+        StringBuilder pending = new StringBuilder("c." + DatabaseHelper.COL_SYNCED + " = 1");
+        for (String[] t : new String[][]{
+                {DatabaseHelper.TABLE_TRANSACTIONS, DatabaseHelper.COL_CUSTOMER_ID},
+                {DatabaseHelper.TABLE_CUSTOMER_DEBTS, DatabaseHelper.COL_DEBT_CUSTOMER_ID},
+                {DatabaseHelper.TABLE_CUSTOMER_REFUNDS, DatabaseHelper.COL_CASHBACK_CUSTOMER_ID},
+                {DatabaseHelper.TABLE_CUSTOMER_GIFTS, DatabaseHelper.COL_GIFT_CUSTOMER_ID}}) {
+            pending.append(" AND c.").append(DatabaseHelper.COL_ID).append(" NOT IN (SELECT ").append(t[1])
+                    .append(" FROM ").append(t[0]).append(" WHERE ").append(DatabaseHelper.COL_SYNCED)
+                    .append(" = 0 AND ").append(t[1]).append(" IS NOT NULL)");
         }
-        return res;
+        String q = "SELECT c." + DatabaseHelper.COL_ID + ", c." + DatabaseHelper.COL_SYNC_UUID
+                + ", c." + DatabaseHelper.COL_NAME + ", c." + DatabaseHelper.COL_PHONE
+                + ", c." + DatabaseHelper.COL_LATITUDE + ", c." + DatabaseHelper.COL_LONGITUDE
+                + ", c." + DatabaseHelper.COL_PHOTO_PATH + ", c." + DatabaseHelper.COL_PHOTO_URL
+                + ", COALESCE(t.n, 0), (" + pending + ") "
+                + "FROM " + DatabaseHelper.TABLE_CUSTOMERS + " c "
+                + "LEFT JOIN (SELECT " + DatabaseHelper.COL_CUSTOMER_ID + " AS cid, COUNT(*) AS n FROM "
+                + DatabaseHelper.TABLE_TRANSACTIONS + " GROUP BY " + DatabaseHelper.COL_CUSTOMER_ID
+                + ") t ON t.cid = c." + DatabaseHelper.COL_ID;
+        List<DuplicateMerge.Row> rows = new ArrayList<>();
+        try (Cursor c = dbHelper.getReadableDatabase().rawQuery(q, null)) {
+            while (c.moveToNext()) {
+                DuplicateMerge.Row r = new DuplicateMerge.Row();
+                r.id = c.getLong(0);
+                r.uuid = c.getString(1);
+                r.name = c.getString(2);
+                r.phone = c.getString(3);
+                r.geo = c.getDouble(4) != 0 || c.getDouble(5) != 0;
+                r.photo = hasText(c.getString(6)) || hasText(c.getString(7));
+                r.trx = c.getInt(8);
+                r.pushed = c.getInt(9) == 1;
+                rows.add(r);
+            }
+        }
+        return rows;
     }
+
+    private static boolean hasText(String s) { return s != null && !s.trim().isEmpty(); }
 
     /** Lepas sufiks " #N" di akhir nama (kalau ada) + rapikan spasi → nama dasar.
      *  Mis. "AYU  LAUNDRY #2" dan "AYU LAUNDRY" sama-sama jadi "AYU LAUNDRY". */
-    private static String stripNameSuffix(String name) {
+    static String stripNameSuffix(String name) {
         if (name == null) return "";
         return name.replaceAll("\\s*#\\d+\\s*$", "").trim().replaceAll("\\s+", " ");
     }
@@ -2082,6 +1992,11 @@ public class CustomerDao {
      * @return jumlah pelanggan yang namanya diubah.
      */
     public int numberDuplicateNames() {
+        return numberDuplicateNames(java.util.Collections.<Long>emptySet());
+    }
+
+    /** {@code skip} = id salinan yang sedang dilebur: belum hilang dari HP, jangan ikut dihitung. */
+    public int numberDuplicateNames(java.util.Set<Long> skip) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
 
         Map<String, List<Long>> idsByKey = new LinkedHashMap<>();
@@ -2094,6 +2009,7 @@ public class CustomerDao {
             while (c.moveToNext()) {
                 long id = c.getLong(0);
                 String name = c.getString(1);
+                if (skip.contains(id)) continue;
                 if (name == null || UMUM_NAME.equalsIgnoreCase(name.trim())) continue;
                 String base = stripNameSuffix(name);
                 if (base.isEmpty()) continue;
