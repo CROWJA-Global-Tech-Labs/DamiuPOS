@@ -82,6 +82,8 @@ public class WaInboxActivity extends AppCompatActivity {
         String jid, title, phone, last, lastType, lastDir, lastAt;
         int unread;
         boolean complaint;
+        /** Staf mengambil alih chat ini dari Agen AI (AI dijeda) — dari agent_paused_until server. */
+        boolean staff;
     }
 
     @Override
@@ -327,6 +329,7 @@ public class WaInboxActivity extends AppCompatActivity {
             c.lastAt = o.optString("last_at");
             c.unread = o.optInt("unread");
             c.complaint = o.optBoolean("complaint");
+            c.staff = !o.isNull("agent_paused_until") && !o.optString("agent_paused_until", "").isEmpty();
             convs.add(c);
         }
     }
@@ -447,6 +450,7 @@ public class WaInboxActivity extends AppCompatActivity {
             h.time.setText(shortTime(c.lastAt));
             h.last.setText(("out".equals(c.lastDir) ? "Anda: " : "") + previewOf(c.lastType, c.last));
             h.complaint.setVisibility(c.complaint ? View.VISIBLE : View.GONE);
+            h.staff.setVisibility(c.staff ? View.VISIBLE : View.GONE);
             h.unread.setVisibility(c.unread > 0 ? View.VISIBLE : View.GONE);
             h.unread.setText(c.unread > 99 ? "99+" : String.valueOf(c.unread));
             h.name.setTextColor(c.unread > 0 ? Color.BLACK : Color.parseColor("#111B21"));
@@ -461,7 +465,7 @@ public class WaInboxActivity extends AppCompatActivity {
         @Override public int getItemCount() { return data.size(); }
 
         final class VH extends RecyclerView.ViewHolder {
-            final TextView avatar, name, time, last, complaint, unread;
+            final TextView avatar, name, time, last, complaint, staff, unread;
             final android.widget.ImageView photo;
 
             VH(View v) {
@@ -473,6 +477,7 @@ public class WaInboxActivity extends AppCompatActivity {
                 time = v.findViewById(R.id.tvTime);
                 last = v.findViewById(R.id.tvLast);
                 complaint = v.findViewById(R.id.tvComplaint);
+                staff = v.findViewById(R.id.tvStaff);
                 unread = v.findViewById(R.id.tvUnread);
             }
         }

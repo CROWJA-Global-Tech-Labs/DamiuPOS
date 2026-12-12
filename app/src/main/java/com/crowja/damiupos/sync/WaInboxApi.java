@@ -112,6 +112,18 @@ public final class WaInboxApi {
         return post("/api/wa-inbox/send", b);
     }
 
+    /** "Ambil alih dari AI" ({@code paused=true}, AI dijeda 3 jam) / "Serahkan ke AI" ({@code false}).
+     *  Balas {@code {ok, agent_online, agent_paused_until, agent_paused_by}}. */
+    public Res agent(String account, String jid, boolean paused) {
+        JSONObject b = obj("account", account, "jid", jid);
+        try {
+            b.put("paused", paused);
+        } catch (Exception ignored) {
+            // lihat send()
+        }
+        return post("/api/wa-inbox/agent", b);
+    }
+
     /** {@code emoji} kosong = cabut reaksi. */
     public Res react(String account, String jid, String messageId, String emoji, boolean fromMe) {
         JSONObject b = obj("account", account, "jid", jid, "message_id", messageId, "emoji", emoji);

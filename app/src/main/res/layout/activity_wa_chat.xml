@@ -33,6 +33,45 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- Siapa yang menangani chat ini: Agen AI atau staf (AI dijeda). Tombolnya mengambil alih /
+         menyerahkan kembali ke AI. Disembunyikan bila server belum mengirim status jeda. -->
+    <LinearLayout
+        android:id="@+id/agentBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#E7F6EC"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvAgentState"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="#1B5E20"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAgentToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_wa_agent_btn"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"

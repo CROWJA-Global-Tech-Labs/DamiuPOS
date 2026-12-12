@@ -97,6 +97,13 @@ public class WaChatActivity extends AppCompatActivity {
     private GridView emojiPanel;
     private ProgressBarHolder progress;
 
+    // Ambil alih dari Agen AI: null = server belum mengirim status (bar disembunyikan).
+    private View agentBar;
+    private TextView tvAgentState, btnAgentToggle;
+    private Boolean agentKnown;
+    private String agentPausedUntil, agentPausedBy;
+    private boolean agentOnline, agentBusy;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::pollNow;
     private boolean resumed, polling, firstLoad = true;
@@ -212,6 +219,10 @@ public class WaChatActivity extends AppCompatActivity {
             if (recorder != null) cancelRecording(); else pickFile();
         });
         findViewById(R.id.btnReplyCancel).setOnClickListener(v -> setReply(null));
+        agentBar = findViewById(R.id.agentBar);
+        tvAgentState = findViewById(R.id.tvAgentState);
+        btnAgentToggle = findViewById(R.id.btnAgentToggle);
+        btnAgentToggle.setOnClickListener(v -> onAgentToggle());
         updateSendIcon();
     }
 
@@ -252,6 +263,7 @@ public class WaChatActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed()) return;
                 if (r.ok()) {
                     showStatus(null);
+                    applyAgent(r.body);
                     applyMessages(r.body.optJSONArray("messages"));
                 } else if (r.status == 404) {
                     // chat belum ada di cache Bridge — kosong, bukan galat
@@ -375,6 +387,7 @@ public class WaChatActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 pending.remove(local);
                 if (r != null && r.ok()) {
+                    applyAgent(r.body);   // membalas = mengambil alih dari AI (server menjeda AI 3 jam)
                     lastSig = "";   // paksa gambar ulang dari server
                     pollNowSoon();
                 } else {
@@ -390,6 +403,83 @@ public class WaChatActivity extends AppCompatActivity {
                 }
             });
         }, "wa-chat-send").start();
+    }
+
+    // ------------------------------------------------------------------ ambil alih dari Agen AI
+
+    /** Baca status jeda AI dari jawaban server (messages / send / agent). */
+    private void applyAgent(JSONObject body) {
+        if (body == null || !body.has("agent_paused_until")) return;
+        agentKnown = true;
+        agentPausedUntil = body.isNull("agent_paused_until") ? null : body.optString("agent_paused_until", null);
+        agentPausedBy = body.isNull("agent_paused_by") ? null : body.optString("agent_paused_by", null);
+        if (body.has("agent_online")) agentOnline = body.optBoolean("agent_online");
+        updateAgentBar();
+    }
+
+    /** Server hanya mengirim jeda yang masih berlaku — tak dibandingkan lagi dengan jam HP. */
+    private boolean isStaffHandling() {
+        return agentPausedUntil != null && !agentPausedUntil.isEmpty();
+    }
+
+    private void updateAgentBar() {
+        if (agentKnown == null) { agentBar.setVisibility(View.GONE); return; }
+        agentBar.setVisibility(View.VISIBLE);
+        if (isStaffHandling()) {
+            agentBar.setBackgroundColor(Color.parseColor("#FFF3E0"));
+            tvAgentState.setTextColor(Color.parseColor("#7A3E00"));
+            String by = agentPausedBy != null && !agentPausedBy.isEmpty() ? " (" + agentPausedBy + ")" : "";
+            String until = Ts.hm(agentPausedUntil);
+            tvAgentState.setText("🧑‍💼 Ditangani staf" + by + (until.isEmpty() ? "" : " · AI dijeda s/d " + until));
+            btnAgentToggle.setText("🤖 Serahkan ke AI");
+        } else {
+            agentBar.setBackgroundColor(Color.parseColor("#E7F6EC"));
+            tvAgentState.setTextColor(Color.parseColor("#1B5E20"));
+            tvAgentState.setText(agentOnline ? "🤖 Ditangani Agen AI" : "🤖 Agen AI (sedang offline)");
+            btnAgentToggle.setText("✋ Ambil alih");
+        }
+        btnAgentToggle.setAlpha(agentBusy ? 0.5f : 1f);
+        btnAgentToggle.setEnabled(!agentBusy);
+    }
+
+    private void onAgentToggle() {
+        if (agentBusy) return;
+        if (isStaffHandling()) {
+            new AlertDialog.Builder(this).setTitle("Serahkan ke Agen AI?")
+                    .setMessage("Agen AI akan kembali membalas pelanggan ini secara otomatis.")
+                    .setPositiveButton("Serahkan", (d, w) -> setAgentPaused(false))
+                    .setNegativeButton("Batal", null).show();
+        } else {
+            new AlertDialog.Builder(this).setTitle("Ambil alih dari Agen AI?")
+                    .setMessage("Agen AI berhenti membalas pelanggan ini selama 3 jam (diperpanjang tiap Anda membalas), "
+                            + "atau sampai Anda menekan \"Serahkan ke AI\".")
+                    .setPositiveButton("Ambil alih", (d, w) -> setAgentPaused(true))
+                    .setNegativeButton("Batal", null).show();
+        }
+    }
+
+    private void setAgentPaused(boolean paused) {
+        agentBusy = true;
+        updateAgentBar();
+        new Thread(() -> {
+            WaInboxApi.Res r = api.agent(account, jid, paused);
+            runOnUiThread(() -> {
+                agentBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (r.ok()) {
+                    applyAgent(r.body);
+                    Toast.makeText(this, paused ? "Chat diambil alih — AI dijeda 3 jam." : "Chat diserahkan ke Agen AI.",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    updateAgentBar();
+                    String msg = r.error.isEmpty() ? "Gagal mengubah penanganan chat." : r.error;
+                    if (r.status == 404 && (r.body == null || r.body.optJSONObject("error") == null)) {
+                        msg = "Server belum mendukung ambil alih dari Chat WA.";
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "wa-chat-agent").start();
     }
 
     private void pollNowSoon() {
