@@ -60,8 +60,9 @@
                     android:minWidth="0dp"
                     android:maxLines="1"
                     android:ellipsize="end"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:letterSpacing="0"
                     android:text="Air Baku"
                     android:textAllCaps="false"
                     android:textSize="10sp" />
@@ -77,8 +78,9 @@
                     android:minWidth="0dp"
                     android:maxLines="1"
                     android:ellipsize="end"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:letterSpacing="0"
                     android:text="Segel"
                     android:textAllCaps="false"
                     android:textSize="10sp" />
@@ -94,8 +96,9 @@
                     android:minWidth="0dp"
                     android:maxLines="1"
                     android:ellipsize="end"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:letterSpacing="0"
                     android:text="Tutup"
                     android:textAllCaps="false"
                     android:textSize="10sp" />
@@ -111,8 +114,9 @@
                     android:minWidth="0dp"
                     android:maxLines="1"
                     android:ellipsize="end"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:letterSpacing="0"
                     android:text="Umum"
                     android:textAllCaps="false"
                     android:textSize="10sp" />
@@ -128,8 +132,9 @@
                     android:minWidth="0dp"
                     android:maxLines="1"
                     android:ellipsize="end"
-                    android:paddingStart="2dp"
-                    android:paddingEnd="2dp"
+                    android:paddingStart="0dp"
+                    android:paddingEnd="0dp"
+                    android:letterSpacing="0"
                     android:text="Kendaraan"
                     android:textAllCaps="false"
                     android:textSize="10sp" />
@@ -153,6 +158,9 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:minHeight="48dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:letterSpacing="0"
                     android:text="⛽ Bensin"
                     android:textAllCaps="false" />
 
@@ -163,6 +171,9 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:minHeight="48dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:letterSpacing="0"
                     android:text="🔧 Servis &amp; lain"
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>

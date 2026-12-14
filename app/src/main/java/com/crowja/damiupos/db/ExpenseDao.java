@@ -263,7 +263,7 @@ public class ExpenseDao {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         Cursor c = db.query(DatabaseHelper.TABLE_EXPENSES, null,
                 where, args, null, null,
-                DatabaseHelper.COL_EXPENSE_CREATED_AT + " DESC");
+                localDt(DatabaseHelper.COL_EXPENSE_CREATED_AT) + " DESC");
         while (c.moveToNext()) list.add(fromCursor(c));
         c.close();
         return list;

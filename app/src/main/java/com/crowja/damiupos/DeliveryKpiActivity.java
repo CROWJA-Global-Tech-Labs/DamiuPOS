@@ -3,9 +3,13 @@ package com.crowja.damiupos;
 import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.database.Cursor;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -74,6 +78,21 @@ public class DeliveryKpiActivity extends AppCompatActivity {
     @Nullable private String notice;
     private boolean loading;
 
+    /**
+     * Form bensin dibuka dari sini: muat ulang saat kembali, dan sekali lagi setelah isiannya
+     * terkirim (server baru tahu sesudah push).
+     */
+    private boolean formOpened;
+    private long waitUntil;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable reloadWhenSent = new Runnable() {
+        @Override
+        public void run() {
+            if (!hasUnsentExpense()) load();
+            else if (SystemClock.elapsedRealtime() < waitUntil) main.postDelayed(this, 2_000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -94,6 +113,32 @@ public class DeliveryKpiActivity extends AppCompatActivity {
         swipe.setOnRefreshListener(this::load);
         buildChips(findViewById(R.id.chips));
         load();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!formOpened) return;
+        formOpened = false;
+        load();
+        if (hasUnsentExpense()) {
+            waitUntil = SystemClock.elapsedRealtime() + 90_000;
+            main.postDelayed(reloadWhenSent, 2_000);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        main.removeCallbacks(reloadWhenSent);
+        super.onStop();
+    }
+
+    private boolean hasUnsentExpense() {
+        try (Cursor c = DatabaseHelper.getInstance(this).getReadableDatabase().query(
+                DatabaseHelper.TABLE_EXPENSES, new String[]{DatabaseHelper.COL_EXPENSE_ID},
+                DatabaseHelper.COL_SYNCED + "=0", null, null, null, null, "1")) {
+            return c.moveToFirst();
+        }
     }
 
     /** Gerbang Admin di HP (server memeriksa lagi). Null = layar sudah ditutup. */
@@ -434,8 +479,11 @@ public class DeliveryKpiActivity extends AppCompatActivity {
         add.setText("⛽ Catat Bensin");
         add.setAllCaps(false);
         add.setMinHeight(px(48));
-        add.setOnClickListener(v -> startActivity(new Intent(this, ExpenseFormActivity.class)
-                .putExtra(ExpenseFormActivity.EXTRA_FUEL, true)));
+        add.setOnClickListener(v -> {
+            formOpened = true;
+            startActivity(new Intent(this, ExpenseFormActivity.class)
+                    .putExtra(ExpenseFormActivity.EXTRA_FUEL, true));
+        });
         body.addView(add, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
     }

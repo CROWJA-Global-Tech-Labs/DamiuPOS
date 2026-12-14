@@ -118,6 +118,12 @@ public class ExpenseAdapter extends RecyclerView.Adapter<ExpenseAdapter.VH> {
     private static String formatDate(String iso) {
         if (iso == null || iso.isEmpty()) return "";
         try {
+            // Baris hasil sinkron: ISO UTC "2026-06-29T02:24:40.000000Z" → tampil jam lokal.
+            if (iso.length() >= 19 && iso.charAt(10) == 'T' && iso.endsWith("Z")) {
+                SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+                utc.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                return EXP_OUT_FMT.format(utc.parse(iso.substring(0, 19)));
+            }
             // SQLite default format: "yyyy-MM-dd HH:mm:ss"
             Date d = EXP_IN_FMT.parse(iso);
             if (d == null) return iso;
