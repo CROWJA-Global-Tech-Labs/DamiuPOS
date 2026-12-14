@@ -185,7 +185,9 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        lateMs = (long) new SettingsDao(DatabaseHelper.getInstance(this)).getDeliveryMaxAgeMinutes() * 60000L;
+        SettingsDao lateCfg = new SettingsDao(DatabaseHelper.getInstance(this));
+        lateMs = (long) lateCfg.getDeliveryMaxAgeMinutes() * 60000L;
+        com.crowja.damiupos.util.OpenHours.configure(lateCfg.getOpsOpenTime(), lateCfg.getOpsCloseTime());
         customerDao = new CustomerDao(DatabaseHelper.getInstance(this));
         DeliveryQueueActivity.DestAreaCache.init(this);
         setContentView(R.layout.activity_other_device_queue);
@@ -357,8 +359,12 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
         return hs;
     }
 
+    private static long openAge(long elapsedMs) {
+        return com.crowja.damiupos.util.OpenHours.age(elapsedMs, System.currentTimeMillis());
+    }
+
     private boolean isLateOrder(JSONObject q) {
-        return lateMs > 0 && elapsedMillis(q.optString("queued_at", null)) >= lateMs;
+        return lateMs > 0 && openAge(elapsedMillis(q.optString("queued_at", null))) >= lateMs;
     }
 
     private boolean matchesView(JSONObject q) {
@@ -529,7 +535,7 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
     /** Prefiks emoji badge: 🗓️ Pesanan Terjadwal (hitung mundur), 🚨 telat, ⏱ normal. */
     private static String elapsedPrefix(long ms) {
         if (ms < 0) return "🗓️ ";
-        return (lateMs > 0 && ms >= lateMs) ? "🚨 " : "⏱ ";
+        return (lateMs > 0 && openAge(ms) >= lateMs) ? "🚨 " : "⏱ ";
     }
 
     /** Ambang peringatan lama menunggu — sama dengan Antrian Saya & dashboard web. */
@@ -547,9 +553,10 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
     private static void applyQueueTimerState(TextView tv, long elapsedMs) {
         // level -1 = Pesanan Terjadwal (elapsedMs negatif) — masih hitung mundur, bukan "menunggu",
         // jadi tak ikut ambang kuning/merah/telat. Cermin DeliveryQueueActivity.applyQueueTimerState.
+        final long openMs = openAge(elapsedMs);
         final int level = elapsedMs < 0 ? -1
-                : lateMs > 0 && elapsedMs >= lateMs ? 3
-                : elapsedMs >= QUEUE_LATE_MS ? 2 : (elapsedMs >= QUEUE_WARN_MS ? 1 : 0);
+                : lateMs > 0 && openMs >= lateMs ? 3
+                : openMs >= QUEUE_LATE_MS ? 2 : (openMs >= QUEUE_WARN_MS ? 1 : 0);
         Object prev = tv.getTag(R.id.tvQueued);
         boolean changed = !(prev instanceof Integer) || (Integer) prev != level;
         if (changed) {

@@ -2798,6 +2798,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (this.dataGateTrxId > 0L) this.findViewById(android.R.id.content).post(this::resumeDataGate);
       SettingsDao lateCfg = new SettingsDao(DatabaseHelper.getInstance(this));
       lateMs = (long)lateCfg.getDeliveryMaxAgeMinutes() * 60000L;
+      com.crowja.damiupos.util.OpenHours.configure(lateCfg.getOpsOpenTime(), lateCfg.getOpsCloseTime());
       this.revokeLateCredit = lateCfg.isRevokeCreditLateEnabled();
       DestAreaCache.addListener(this.destAreaRefresh);
       ClaimRequests.addListener(this.claimRequestRefresh);
@@ -9849,7 +9850,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          List<Transaction> sorted = new ArrayList(late);
          Collections.sort(sorted, (a, b) -> Long.compare(elapsedMillis(b.getDeliveryQueuedAt()), elapsedMillis(a.getDeliveryQueuedAt())));
          StringBuilder sb = new StringBuilder();
-         sb.append(sorted.size()).append(" pesanan sudah melewati batas ").append(formatDuration(lateMs)).append(" di antrean:\n\n");
+         sb.append(sorted.size()).append(" pesanan sudah melewati batas ").append(formatDuration(lateMs)).append(" jam buka di antrean:\n\n");
 
          for(int i = 0; i < sorted.size() && i < 5; ++i) {
             Transaction t = (Transaction)sorted.get(i);
@@ -9954,7 +9955,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (this.revokeLateCredit && isLate(t)) {
          long lateBy = elapsedMillis(t.getDeliveryQueuedAt());
          this.playIncompleteAlertSound();
-         (new AlertDialog.Builder(this)).setIcon(17301543).setTitle("⚠️ Order Terlambat — Poin Tidak Dikreditkan").setMessage("Order \"" + safe(t.getCustomerName()) + "\" sudah menunggu " + formatDuration(lateBy) + " di antrean, melewati batas " + formatDuration(lateMs) + " yang ditetapkan depot.\n\nBila diselesaikan sekarang, POIN GALON order ini tidak akan dikreditkan ke siapa pun.").setPositiveButton("SELESAIKAN TANPA POIN", (d, w) -> this.completeConfirm(t, revokeCredit)).setNegativeButton("Batal", (DialogInterface.OnClickListener)null).show();
+         (new AlertDialog.Builder(this)).setIcon(17301543).setTitle("⚠️ Order Terlambat — Poin Tidak Dikreditkan").setMessage("Order \"" + safe(t.getCustomerName()) + "\" sudah menunggu " + formatDuration(lateBy) + " di antrean, melewati batas " + formatDuration(lateMs) + " jam buka yang ditetapkan depot.\n\nBila diselesaikan sekarang, POIN GALON order ini tidak akan dikreditkan ke siapa pun.").setPositiveButton("SELESAIKAN TANPA POIN", (d, w) -> this.completeConfirm(t, revokeCredit)).setNegativeButton("Batal", (DialogInterface.OnClickListener)null).show();
       } else {
          this.completeConfirm(t, revokeCredit);
       }
@@ -15056,8 +15057,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private static void applyQueueTimerState(TextView tv, long elapsedMs, long lateMs) {
       // level -1 = Pesanan Terjadwal (elapsedMs negatif, lihat elapsedMillis) -- masih hitung mundur
       // ke jam yang diminta, jadi BUKAN "sudah menunggu" dan tak boleh ikut ambang kuning/merah/telat.
+      // Warna menilai umur tanpa jam tutup; teks badge tetap lama menunggu sebenarnya.
+      long openMs = com.crowja.damiupos.util.OpenHours.age(elapsedMs, System.currentTimeMillis());
       int level = elapsedMs < 0L ? -1
-            : (lateMs > 0L && elapsedMs >= lateMs ? 3 : (elapsedMs >= QUEUE_LATE_MS ? 2 : (elapsedMs >= QUEUE_WARN_MS ? 1 : 0)));
+            : (lateMs > 0L && openMs >= lateMs ? 3 : (openMs >= QUEUE_LATE_MS ? 2 : (openMs >= QUEUE_WARN_MS ? 1 : 0)));
       Object prev = tv.getTag(id.tvElapsed);
       boolean changed = !(prev instanceof Integer) || (Integer)prev != level;
       if (changed) {
@@ -15083,7 +15086,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * sudah melewati batas umur memakai sirene supaya beda di ekor mata.
     */
    static void bindElapsedBadge(TextView tv, long elapsedMs) {
-      boolean late = lateMs > 0L && elapsedMs >= lateMs;
+      boolean late = lateMs > 0L && com.crowja.damiupos.util.OpenHours.age(elapsedMs, System.currentTimeMillis()) >= lateMs;
       // \ud83d\uddd3\ufe0f Pesanan Terjadwal (masih hitung mundur, elapsedMs negatif) menang atas \ud83d\udea8/\u23f1 biasa --
       // lihat elapsedMillis & applyQueueTimerState.
       String prefix = elapsedMs < 0L ? "\ud83d\uddd3\ufe0f " : (late ? "\ud83d\udea8 " : "\u23f1 ");
@@ -15104,7 +15107,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return false;
       }
 
-      return elapsedMillis(t.getDeliveryQueuedAt()) >= lateMs;
+      return com.crowja.damiupos.util.OpenHours.age(elapsedMillis(t.getDeliveryQueuedAt()), System.currentTimeMillis()) >= lateMs;
    }
 
    private Customer.Location resolveOrderLocation(Transaction t) {
