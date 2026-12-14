@@ -152,7 +152,7 @@ public final class SejalurPlanLogic {
         if (rows == null || thresholdMs <= 0L) return null;
         Target best = null;
         for (Target t : rows) {
-            if (t == null || t.pickupOnly || !t.selectable() || t.elapsedMs < thresholdMs) continue;
+            if (t == null || t.pickupOnly || !t.selectable() || OpenHours.age(t.elapsedMs, now) < thresholdMs) continue;
             Long last = offeredAt != null ? offeredAt.get(t.uuid) : null;
             if (last != null && now - last < SUGGEST_REPEAT_MS) continue;
             if (best == null || t.elapsedMs > best.elapsedMs) best = t;
