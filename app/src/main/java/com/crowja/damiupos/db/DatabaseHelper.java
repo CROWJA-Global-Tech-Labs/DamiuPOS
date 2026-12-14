@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 114;
+    private static final int DATABASE_VERSION = 115;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -473,6 +473,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_EXPENSE_PCS = "pcs";
     /** Armada (id server) yang dibiayai — wajib untuk kategori KENDARAAN; null untuk kategori lain. */
     public static final String COL_EXPENSE_ARMADA_ID = "armada_id";
+    /** ⛽ v115: bensin kendaraan (nullable, tanpa default). is_fuel 1/0; liter & odometer <= 0 = tidak diisi. */
+    public static final String COL_EXPENSE_IS_FUEL = "is_fuel";
+    public static final String COL_EXPENSE_FUEL_LITERS = "fuel_liters";
+    public static final String COL_EXPENSE_ODOMETER_KM = "odometer_km";
 
     // Table reseller_rates — override komisi per reseller per jenis air minum.
     // Kalau tidak ada row untuk (customer, product) → pakai rate global Settings.
@@ -799,6 +803,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_EXPENSE_PCS + " INTEGER DEFAULT 0, " +
                     COL_EXPENSE_CREATED_BY + " TEXT, " +
                     COL_EXPENSE_ARMADA_ID + " INTEGER, " +
+                    COL_EXPENSE_IS_FUEL + " INTEGER, " +
+                    COL_EXPENSE_FUEL_LITERS + " REAL, " +
+                    COL_EXPENSE_ODOMETER_KM + " INTEGER, " +
                     COL_EXPENSE_CREATED_AT + " TEXT DEFAULT (datetime('now','localtime'))" +
                     ");";
 
@@ -1855,6 +1862,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
         }
+        if (oldVersion < 115) {
+            // ⛽ Biaya bensin kendaraan (lihat COL_EXPENSE_IS_FUEL). Tarik-ulang pengeluaran sekali di SyncEngine.pull (kunci v115).
+            addExpenseFuelColumns(db);
+        }
         if (oldVersion < 114) {
             // ✨ Prioritas Dinamis (lihat COL_DYNAMIC_PRIORITIES). Aditif; tarik-ulang pelanggan sekali di SyncEngine.pull (kunci v114).
             tryExec(db, "ALTER TABLE " + TABLE_CUSTOMERS + " ADD COLUMN " + COL_DYNAMIC_PRIORITIES + " TEXT");
@@ -2229,5 +2240,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         // tabelnya beda). Ditemukan lewat logcat perangkat nyata (bukan grep, kolom yang hilang
         // tak kelihatan hanya dari baca kode).
         tryExec(db, "ALTER TABLE " + TABLE_USERS + " ADD COLUMN " + COL_USER_PIN_HASH + " TEXT");
+        // Self-heal yang sama untuk kolom bensin pengeluaran (v115).
+        addExpenseFuelColumns(db);
+    }
+
+    private void addExpenseFuelColumns(SQLiteDatabase db) {
+        tryExec(db, "ALTER TABLE " + TABLE_EXPENSES + " ADD COLUMN " + COL_EXPENSE_IS_FUEL + " INTEGER");
+        tryExec(db, "ALTER TABLE " + TABLE_EXPENSES + " ADD COLUMN " + COL_EXPENSE_FUEL_LITERS + " REAL");
+        tryExec(db, "ALTER TABLE " + TABLE_EXPENSES + " ADD COLUMN " + COL_EXPENSE_ODOMETER_KM + " INTEGER");
     }
 }

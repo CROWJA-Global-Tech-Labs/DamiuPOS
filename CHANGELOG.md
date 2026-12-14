@@ -8,6 +8,7 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 
 ## Belum dirilis — Chat WhatsApp (WA Bridge)
 
+- **⛽ Biaya bensin per kendaraan**: pengeluaran Kendaraan punya jenis Bensin atau Servis (liter & odometer opsional), tombol **Catat Bensin**, dan layar **📊 KPI Pengiriman** untuk Admin. Server harus diperbarui lebih dulu.
 - Tombol **💬 Chat WA** di dashboard untuk Admin, Marketing, dan SPV, dengan badge total pesan baru.
 - Inbox semua akun WA cabang: pindah akun lewat chip (badge pesan baru per akun), jendela waktu 3 hari (bawaan) / 7 / 30 / semua waktu / kustom, cari nama atau nomor.
 - Foto profil kontak diambil dari WA Bridge (daftar percakapan & header chat); tanpa foto → inisial.

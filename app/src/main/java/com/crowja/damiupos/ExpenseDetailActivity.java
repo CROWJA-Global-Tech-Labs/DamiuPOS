@@ -17,7 +17,10 @@ import androidx.exifinterface.media.ExifInterface;
 
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.ExpenseDao;
+import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.model.Expense;
+import com.crowja.damiupos.sync.SyncSettings;
+import com.crowja.damiupos.util.FuelRules;
 
 import java.io.File;
 import java.io.IOException;
@@ -81,6 +84,7 @@ public class ExpenseDetailActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.tvAmount)).setText(
                 "- Rp " + NF.format(Math.round(e.getAmount())));
         ((TextView) findViewById(R.id.tvDate)).setText(formatDate(e.getCreatedAt()));
+        bindVehicle(e);
 
         ImageView iv = findViewById(R.id.ivFoto);
         TextView tvNoPhoto = findViewById(R.id.tvNoPhoto);
@@ -111,6 +115,30 @@ public class ExpenseDetailActivity extends AppCompatActivity {
             tvNote.setText("(Tidak ada catatan)");
             tvNote.setTextColor(getResources().getColor(R.color.text_secondary));
         }
+    }
+
+    private void bindVehicle(Expense e) {
+        TextView tv = findViewById(R.id.tvVehicle);
+        if (!e.isKendaraan()) {
+            tv.setVisibility(View.GONE);
+            return;
+        }
+        String armada = new SyncSettings(new SettingsDao(DatabaseHelper.getInstance(this)))
+                .armadaNameFor(e.getArmadaId());
+        boolean fuel = e.isFuelExpense();
+        StringBuilder s = new StringBuilder()
+                .append("Armada: ").append(armada.isEmpty() ? "belum diisi" : armada)
+                .append("\nJenis: ").append(fuel ? FuelRules.LABEL_FUEL : FuelRules.LABEL_SERVICE);
+        if (fuel && e.getFuelLiters() > 0) {
+            s.append("\nLiter: ").append(FuelRules.num(e.getFuelLiters(), 2)).append(" L");
+            Double p = FuelRules.pricePerLiter(e.getAmount(), e.getFuelLiters());
+            if (p != null) s.append("\nHarga: Rp").append(FuelRules.num(p, 0)).append(" per liter");
+        }
+        if (fuel && e.getOdometerKm() > 0) {
+            s.append("\nOdometer: km ").append(FuelRules.num(e.getOdometerKm(), 0));
+        }
+        tv.setText(s);
+        tv.setVisibility(View.VISIBLE);
     }
 
     private void confirmDelete() {

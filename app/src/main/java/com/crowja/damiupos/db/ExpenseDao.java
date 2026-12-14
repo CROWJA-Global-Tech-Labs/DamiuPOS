@@ -47,6 +47,17 @@ public class ExpenseDao {
         // Armada hanya untuk Kendaraan; kategori lain dikosongkan (server juga membuangnya).
         if (e.isKendaraan() && e.getArmadaId() > 0) v.put(DatabaseHelper.COL_EXPENSE_ARMADA_ID, e.getArmadaId());
         else v.putNull(DatabaseHelper.COL_EXPENSE_ARMADA_ID);
+        // ⛽ Push membuang kolom null: 0 = dikosongkan (server mengubahnya jadi null), null = HP tak pernah
+        // punya nilainya sehingga nilai server dibiarkan. Kategori lain dikosongkan.
+        if (e.isKendaraan() && e.getIsFuel() != null) {
+            v.put(DatabaseHelper.COL_EXPENSE_IS_FUEL, e.getIsFuel());
+            v.put(DatabaseHelper.COL_EXPENSE_FUEL_LITERS, e.getStoredFuelLiters());
+            v.put(DatabaseHelper.COL_EXPENSE_ODOMETER_KM, e.getStoredOdometerKm());
+        } else {
+            v.putNull(DatabaseHelper.COL_EXPENSE_IS_FUEL);
+            v.putNull(DatabaseHelper.COL_EXPENSE_FUEL_LITERS);
+            v.putNull(DatabaseHelper.COL_EXPENSE_ODOMETER_KM);
+        }
         return v;
     }
 
@@ -252,7 +263,7 @@ public class ExpenseDao {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         Cursor c = db.query(DatabaseHelper.TABLE_EXPENSES, null,
                 where, args, null, null,
-                DatabaseHelper.COL_EXPENSE_CREATED_AT + " DESC");
+                localDt(DatabaseHelper.COL_EXPENSE_CREATED_AT) + " DESC");
         while (c.moveToNext()) list.add(fromCursor(c));
         c.close();
         return list;
@@ -279,6 +290,12 @@ public class ExpenseDao {
         if (byIdx >= 0 && !c.isNull(byIdx)) e.setCreatedByName(c.getString(byIdx));
         int armIdx = c.getColumnIndex(DatabaseHelper.COL_EXPENSE_ARMADA_ID);
         if (armIdx >= 0 && !c.isNull(armIdx)) e.setArmadaId(c.getLong(armIdx));
+        int fuelIdx = c.getColumnIndex(DatabaseHelper.COL_EXPENSE_IS_FUEL);
+        if (fuelIdx >= 0 && !c.isNull(fuelIdx)) e.setIsFuel(c.getInt(fuelIdx));
+        int flIdx = c.getColumnIndex(DatabaseHelper.COL_EXPENSE_FUEL_LITERS);
+        if (flIdx >= 0 && !c.isNull(flIdx)) e.setFuelLiters(c.getDouble(flIdx));
+        int odoIdx = c.getColumnIndex(DatabaseHelper.COL_EXPENSE_ODOMETER_KM);
+        if (odoIdx >= 0 && !c.isNull(odoIdx)) e.setOdometerKm(c.getLong(odoIdx));
         e.setCreatedAt(c.getString(c.getColumnIndexOrThrow(DatabaseHelper.COL_EXPENSE_CREATED_AT)));
         return e;
     }

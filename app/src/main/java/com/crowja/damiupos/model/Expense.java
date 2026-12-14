@@ -96,4 +96,20 @@ public class Expense {
     private long armadaId;
     public long getArmadaId() { return armadaId; }
     public void setArmadaId(long v) { this.armadaId = v; }
+
+    /** Kendaraan: 1 = bensin, 0 = jelas bukan bensin, null = belum ditandai (lihat {@code util.FuelRules}). */
+    private Integer isFuel;
+    private Double fuelLiters;   // liter bensin; <= 0 = tidak diisi (BUKAN {@code liters}, itu air baku)
+    private Long odometerKm;     // angka speedometer saat isi; <= 0 = tidak diisi
+    public Integer getIsFuel() { return isFuel; }
+    public void setIsFuel(Integer v) { this.isFuel = v; }
+    public double getFuelLiters() { return fuelLiters == null ? 0 : fuelLiters; }
+    public void setFuelLiters(Double v) { this.fuelLiters = v; }
+    public long getOdometerKm() { return odometerKm == null ? 0 : odometerKm; }
+    public void setOdometerKm(Long v) { this.odometerKm = v; }
+    /** Isi kolom apa adanya; null = HP tak pernah punya nilainya (lihat {@code FuelRules.litersToStore}). */
+    public Double getStoredFuelLiters() { return fuelLiters; }
+    public Long getStoredOdometerKm() { return odometerKm; }
+    /** Pengeluaran bensin menurut aturan yang sama dengan server. */
+    public boolean isFuelExpense() { return com.crowja.damiupos.util.FuelRules.isFuel(category, isFuel, name); }
 }

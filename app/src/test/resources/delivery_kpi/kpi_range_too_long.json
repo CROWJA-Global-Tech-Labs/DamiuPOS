@@ -1,0 +1,14 @@
+{
+    "name": "kpi_range_too_long",
+    "method": "GET",
+    "path": "/api/admin/delivery-kpi",
+    "http": 422,
+    "request": {
+        "start": "2026-01-01",
+        "end": "2026-07-29"
+    },
+    "body": {
+        "ok": false,
+        "message": "Rentang paling panjang 190 hari."
+    }
+}
