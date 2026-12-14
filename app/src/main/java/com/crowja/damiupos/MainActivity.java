@@ -360,6 +360,10 @@ public class MainActivity extends AppCompatActivity {
         if (btnGalonGrowth != null) {
             btnGalonGrowth.setOnClickListener(v -> startActivity(new Intent(this, GalonGrowthActivity.class)));
         }
+        View btnKpiPengiriman = findViewById(R.id.btnKpiPengiriman);
+        if (btnKpiPengiriman != null) {
+            btnKpiPengiriman.setOnClickListener(v -> startActivity(new Intent(this, DeliveryKpiActivity.class)));
+        }
         View btnWhatsApp = findViewById(R.id.btnWhatsApp);
         if (btnWhatsApp != null) {
             btnWhatsApp.setOnClickListener(v -> startActivity(new Intent(this, WhatsAppMenuActivity.class)));
@@ -870,6 +874,11 @@ public class MainActivity extends AppCompatActivity {
         if (btnGalonGrowth != null) {
             boolean enrolled = new com.crowja.damiupos.sync.SyncSettings(settingsDao).isEnrolled();
             btnGalonGrowth.setVisibility(adminOnly && enrolled ? View.VISIBLE : View.GONE);
+        }
+        View btnKpiPengiriman = findViewById(R.id.btnKpiPengiriman);
+        if (btnKpiPengiriman != null) {
+            boolean enrolled = new com.crowja.damiupos.sync.SyncSettings(settingsDao).isEnrolled();
+            btnKpiPengiriman.setVisibility(adminOnly && enrolled ? View.VISIBLE : View.GONE);
         }
         View btnWhatsApp = findViewById(R.id.btnWhatsApp);
         if (btnWhatsApp != null) {

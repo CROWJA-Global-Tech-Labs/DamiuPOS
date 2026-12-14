@@ -79,6 +79,9 @@ public class ExpenseListActivity extends AppCompatActivity
 
         findViewById(R.id.fabAdd).setOnClickListener(v ->
                 startActivity(new Intent(this, ExpenseFormActivity.class)));
+        findViewById(R.id.btnCatatBensin).setOnClickListener(v ->
+                startActivity(new Intent(this, ExpenseFormActivity.class)
+                        .putExtra(ExpenseFormActivity.EXTRA_FUEL, true)));
 
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}

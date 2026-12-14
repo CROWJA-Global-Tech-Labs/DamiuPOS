@@ -1695,6 +1695,27 @@
                     app:backgroundTint="#4527A0"
                     app:cornerRadius="14dp"
                     app:elevation="3dp" />
+
+                <!-- KPI Pengiriman: khusus Admin. Putih di atas #1565C0 = 5,8:1. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnKpiPengiriman"
+                    android:layout_width="match_parent"
+                    android:layout_height="64dp"
+                    android:layout_margin="4dp"
+                    android:minHeight="60dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="📊 KPI Pengiriman"
+                    android:textAllCaps="false"
+                    android:textColor="@color/white"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:backgroundTint="#1565C0"
+                    app:cornerRadius="14dp"
+                    app:elevation="3dp" />
             </LinearLayout>
 
             <!-- Recent Transactions -->

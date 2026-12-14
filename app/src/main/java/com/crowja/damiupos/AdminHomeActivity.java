@@ -823,6 +823,9 @@ public class AdminHomeActivity extends AppCompatActivity {
                 m -> true, () -> DepositDialog.show(this));
         add("pengeluaran", "Pengeluaran", null, "💸", R.color.gj_red_tint, G_OPS,
                 m -> true, () -> open(ExpenseListActivity.class));
+        add("catatbensin", "Catat Bensin", null, "⛽", R.color.gj_red_tint, G_OPS,
+                m -> true, () -> startSafely(new Intent(this, ExpenseFormActivity.class)
+                        .putExtra(ExpenseFormActivity.EXTRA_FUEL, true)));
         // ---- Pelanggan & promo
         add("pelanggan", "Pelanggan", null, "👥", R.color.gj_blue_tint, G_CUST,
                 m -> true, () -> open(CustomerListActivity.class));
@@ -854,6 +857,8 @@ public class AdminHomeActivity extends AppCompatActivity {
                 m -> m.admin, () -> open(ExportActivity.class));
         add("growth", "Pertumbuhan Galon Beredar", "Pertumbuhan", "📉", R.color.gj_green_tint, G_REPORT,
                 m -> m.admin && m.enrolled, () -> open(GalonGrowthActivity.class));
+        add("kpikirim", "KPI Pengiriman", "KPI Kirim", "📊", R.color.gj_blue_tint, G_REPORT,
+                m -> m.admin && m.enrolled, () -> open(DeliveryKpiActivity.class));
         add("monsetoran", "Monitor Setoran", null, "🧮", R.color.gj_orange_tint, G_REPORT,
                 m -> m.admin && m.enrolled, () -> open(DepositMonitorActivity.class));
         add("stok", "Stok Galon", null, "💧", R.color.gj_blue_tint, G_REPORT,

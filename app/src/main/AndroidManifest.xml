@@ -246,6 +246,10 @@
         <activity android:name=".OtherDeviceMapActivity" />
         <activity android:name=".SalesAchievementActivity" />
         <activity android:name=".GalonGrowthActivity" />
+        <!-- KPI Pengiriman: tampilan dibangun di kode — configChanges supaya rotasi tak membuang rentang. -->
+        <activity
+            android:name=".DeliveryKpiActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
         <!-- Monitor Setoran: tampilan dibangun di kode — configChanges supaya rotasi tak membuang filter,
              halaman yang sudah dimuat, dan dialog tanggal/perangkat yang sedang terbuka. -->
         <activity

@@ -1,0 +1,97 @@
+{
+    "name": "expenses_pull",
+    "method": "POST",
+    "path": "/api/sync/pull",
+    "http": 200,
+    "request": {
+        "entities": [
+            "expenses"
+        ]
+    },
+    "body": {
+        "entities": {
+            "expenses": [
+                {
+                    "uuid": "77777777-0000-4000-8000-000000000001",
+                    "created_at": "2026-07-29T09:15:30.000000Z",
+                    "updated_at": "2026-07-29T10:00:00.000000Z",
+                    "edited_at": "2026-07-29 09:15:30.123000",
+                    "deleted_at": null,
+                    "name": "Bensin Viar Uji",
+                    "amount": "35000.00",
+                    "photo_url": null,
+                    "note": null,
+                    "category": "KENDARAAN",
+                    "liters": "0.00",
+                    "pcs": 0,
+                    "created_by_uuid": null,
+                    "created_by_name": "Admin Uji",
+                    "armada_id": 1,
+                    "is_fuel": 1,
+                    "fuel_liters": "3.50",
+                    "odometer_km": 12345
+                },
+                {
+                    "uuid": "77777777-0000-4000-8000-000000000002",
+                    "created_at": "2026-07-29T09:15:30.000000Z",
+                    "updated_at": "2026-07-29T10:00:00.000000Z",
+                    "edited_at": "2026-07-29 09:15:30.123000",
+                    "deleted_at": null,
+                    "name": "Bensin Viar Uji",
+                    "amount": "20000.00",
+                    "photo_url": null,
+                    "note": null,
+                    "category": "KENDARAAN",
+                    "liters": "0.00",
+                    "pcs": 0,
+                    "created_by_uuid": null,
+                    "created_by_name": "Admin Uji",
+                    "armada_id": 1,
+                    "is_fuel": 1,
+                    "fuel_liters": null,
+                    "odometer_km": null
+                },
+                {
+                    "uuid": "77777777-0000-4000-8000-000000000003",
+                    "created_at": "2026-07-29T09:15:30.000000Z",
+                    "updated_at": "2026-07-29T10:00:00.000000Z",
+                    "edited_at": "2026-07-29 09:15:30.123000",
+                    "deleted_at": null,
+                    "name": "Ganti oli",
+                    "amount": "45000.00",
+                    "photo_url": null,
+                    "note": null,
+                    "category": "KENDARAAN",
+                    "liters": "0.00",
+                    "pcs": 0,
+                    "created_by_uuid": null,
+                    "created_by_name": "Admin Uji",
+                    "armada_id": 1,
+                    "is_fuel": 0,
+                    "fuel_liters": null,
+                    "odometer_km": null
+                },
+                {
+                    "uuid": "77777777-0000-4000-8000-000000000004",
+                    "created_at": "2026-07-29T09:15:30.000000Z",
+                    "updated_at": "2026-07-29T10:00:00.000000Z",
+                    "edited_at": "2026-07-29 09:15:30.123000",
+                    "deleted_at": null,
+                    "name": "Beli lakban",
+                    "amount": "12000.00",
+                    "photo_url": null,
+                    "note": null,
+                    "category": "UMUM",
+                    "liters": "0.00",
+                    "pcs": 0,
+                    "created_by_uuid": null,
+                    "created_by_name": "Admin Uji",
+                    "armada_id": null,
+                    "is_fuel": null,
+                    "fuel_liters": null,
+                    "odometer_km": null
+                }
+            ]
+        }
+    }
+}

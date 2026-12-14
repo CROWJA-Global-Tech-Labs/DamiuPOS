@@ -731,6 +731,22 @@ public class SyncApi {
     }
 
     /**
+     * 📊 KPI Pengiriman se-cabang (Admin, 403 untuk peran lain) — angka yang sama dengan halaman web; lihat
+     * DAMIU docs/API_HP_KPI_PENGIRIMAN.md. {@code start+end} menang atas {@code preset}
+     * (week|week_prev|month|last_month); rentang lebih dari 190 hari ditolak 422.
+     */
+    public JSONObject deliveryKpi(@Nullable String preset, @Nullable String start, @Nullable String end,
+                                  @Nullable String staffUuid) throws Exception {
+        okhttp3.HttpUrl.Builder b = okhttp3.HttpUrl.parse(cfg.getBaseUrl() + "/api/admin/delivery-kpi").newBuilder();
+        if (start != null && end != null) {
+            b.addQueryParameter("start", start).addQueryParameter("end", end);
+        } else if (preset != null && !preset.isEmpty()) {
+            b.addQueryParameter("preset", preset);
+        }
+        return get(b.build().toString(), cfg.getToken(), staffUuid);
+    }
+
+    /**
      * Tren Penjualan se-cabang (Laporan → Tren; Admin/SPV/Marketing, 403 untuk peran lain):
      * {@code days} hari LENGKAP terakhir (s/d kemarin) vs {@code days} hari sebelumnya, dari perakit
      * dashboard. Balas {@code {ok,days,current:{start,end,totals{revenue,galon,galon_promo,trx,customers},

@@ -91,6 +91,8 @@ public class ExpenseAdapter extends RecyclerView.Adapter<ExpenseAdapter.VH> {
                 armadaNameCache.put(e.getArmadaId(), an);
             }
             dateLine += "  ·  🚚 " + (an.isEmpty() ? "armada belum diisi" : an);
+            dateLine += "\n" + com.crowja.damiupos.util.FuelRules.kindLine(e.isFuelExpense(),
+                    e.getAmount(), e.getFuelLiters(), e.getOdometerKm());
         }
         h.tvDate.setText(dateLine);
 

@@ -40,15 +40,17 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import com.crowja.damiupos.util.CameraIntents;
+import com.crowja.damiupos.util.FuelRules;
 
 /**
  * Form tambah/edit pengeluaran:
  * <ul>
- *     <li>Nama pengeluaran (wajib)</li>
+ *     <li>Nama pengeluaran (wajib; boleh kosong untuk isi bensin)</li>
  *     <li>Nominal Rupiah (wajib, > 0)</li>
  *     <li>Foto struk via kamera atau galeri (opsional) — disimpan di
  *         {@code getExternalFilesDir(Pictures)/expense_*.jpg}</li>
  *     <li>Catatan multiline (opsional, max 500 char)</li>
+ *     <li>Kendaraan: jenis biaya "Bensin" (liter &amp; odometer opsional) atau "Servis &amp; lain"</li>
  * </ul>
  *
  * <p>Re-pakai pola FileProvider + camera dari {@code CustomerFormActivity}.
@@ -56,10 +58,13 @@ import com.crowja.damiupos.util.CameraIntents;
 public class ExpenseFormActivity extends AppCompatActivity {
 
     public static final String EXTRA_EXPENSE_ID = "expense_id";
+    /** true = form baru langsung di Kendaraan + Bensin ("⛽ Catat Bensin"). */
+    public static final String EXTRA_FUEL = "fuel";
 
     private static final int REQUEST_CAMERA = 4201;
     private static final int REQUEST_PICK_IMAGE = 4202;
     private static final int REQUEST_PERMISSION_CAMERA = 4203;
+    private static final String STATE_ARMADA_ID = "armada_id";
 
     private EditText etName, etAmount, etNote, etLiter, etPcs;
     private ImageView ivFoto;
@@ -76,6 +81,13 @@ public class ExpenseFormActivity extends AppCompatActivity {
     private String currentPhotoPath;
     private String originalPhotoPath;   // foto nota saat form dibuka (edit) — utk deteksi penggantian
     private long editingId = 0;
+    private com.google.android.material.button.MaterialButtonToggleGroup toggleJenis;
+    private com.google.android.material.textfield.TextInputLayout tilFuelLiter, tilOdometer;
+    private EditText etFuelLiter, etOdometer;
+    private View boxFuel;
+    private android.widget.TextView tvPerLiter;
+    /** Armada baris yang diedit (0 = baru) — supaya nama otomatis ikut berganti bila armadanya diubah. */
+    private long originalArmadaId = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -105,12 +117,33 @@ public class ExpenseFormActivity extends AppCompatActivity {
         tilPcs = findViewById(R.id.tilPcs);
         tilArmada = findViewById(R.id.tilArmada);
         actArmada = findViewById(R.id.actArmada);
+        toggleJenis = findViewById(R.id.toggleJenis);
+        boxFuel = findViewById(R.id.boxFuel);
+        tilFuelLiter = findViewById(R.id.tilFuelLiter);
+        tilOdometer = findViewById(R.id.tilOdometer);
+        etFuelLiter = findViewById(R.id.etFuelLiter);
+        etOdometer = findViewById(R.id.etOdometer);
+        tvPerLiter = findViewById(R.id.tvPerLiter);
         syncCfg = new SyncSettings(new SettingsDao(DatabaseHelper.getInstance(this)));
         selectedArmadaId = syncCfg.getArmadaId();   // bawaan: armada yang sedang dipakai HP ini
         actArmada.setOnItemClickListener((parent, view, pos, rowId) -> {
             if (pos >= 0 && pos < armadaIds.size()) selectedArmadaId = armadaIds.get(pos);
             tilArmada.setError(null);
+            updateNameHelper();
         });
+        toggleJenis.addOnButtonCheckedListener((g, id, checked) -> {
+            if (checked) applyCategoryUi(toggleKategori.getCheckedButtonId());
+        });
+        android.text.TextWatcher preview = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                tilFuelLiter.setError(null);
+                updatePricePreview();
+            }
+        };
+        etAmount.addTextChangedListener(preview);
+        etFuelLiter.addTextChangedListener(preview);
         // Input yang relevan tergantung kategori: Air Baku→liter, Segel/Tutup→pcs,
         // Umum→nama. Nama disembunyikan untuk kategori non-Umum.
         toggleKategori.addOnButtonCheckedListener((g, id, checked) -> {
@@ -138,15 +171,29 @@ public class ExpenseFormActivity extends AppCompatActivity {
                 } else if (e.isKendaraan()) {
                     toggleKategori.check(R.id.btnKatKendaraan);
                     selectedArmadaId = e.getArmadaId();
+                    originalArmadaId = e.getArmadaId();
+                    etFuelLiter.setText(FuelRules.editLiters(e.getFuelLiters()));
+                    if (e.getOdometerKm() > 0) etOdometer.setText(String.valueOf(e.getOdometerKm()));
                 } else {
                     toggleKategori.check(R.id.btnKatUmum);
                 }
+                // Juga untuk baris non-Kendaraan: "ganti ban" yang dipindah ke Kendaraan jangan jadi Bensin.
+                toggleJenis.check(FuelRules.editDefaultsToFuel(e.getCategory(), e.getIsFuel(), e.getName())
+                        ? R.id.btnJenisBensin : R.id.btnJenisServis);
                 if (e.getPhotoPath() != null && !e.getPhotoPath().isEmpty()) {
                     currentPhotoPath = e.getPhotoPath();
                     originalPhotoPath = currentPhotoPath;   // deteksi ganti foto saat simpan
                     showFotoPreview(loadRotatedBitmap(currentPhotoPath));
                 }
             }
+        } else if (getIntent().getBooleanExtra(EXTRA_FUEL, false)) {
+            toolbar.setTitle("Catat Bensin");
+            toggleKategori.check(R.id.btnKatKendaraan);
+            toggleJenis.check(R.id.btnJenisBensin);
+        }
+        // Pilihan armada tidak ikut tersimpan oleh view; tanpa ini rotasi mengembalikan armada awal.
+        if (savedInstanceState != null) {
+            selectedArmadaId = savedInstanceState.getLong(STATE_ARMADA_ID, selectedArmadaId);
         }
         bindArmadaList();
         refreshArmadaList();
@@ -156,6 +203,12 @@ public class ExpenseFormActivity extends AppCompatActivity {
         findViewById(R.id.btnFoto).setOnClickListener(v -> takePhoto());
         findViewById(R.id.btnPickGallery).setOnClickListener(v -> pickFromGallery());
         findViewById(R.id.btnSimpan).setOnClickListener(v -> save());
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putLong(STATE_ARMADA_ID, selectedArmadaId);
     }
 
     private void takePhoto() {
@@ -273,10 +326,37 @@ public class ExpenseFormActivity extends AppCompatActivity {
         boolean airBaku = checkedId == R.id.btnKatAirBaku;
         boolean pcsCat = checkedId == R.id.btnKatSegel || checkedId == R.id.btnKatTutup;
         boolean needsName = checkedId == R.id.btnKatUmum || checkedId == R.id.btnKatKendaraan;
+        boolean kendaraan = checkedId == R.id.btnKatKendaraan;
+        boolean fuel = kendaraan && toggleJenis.getCheckedButtonId() == R.id.btnJenisBensin;
+        toggleJenis.setVisibility(kendaraan ? View.VISIBLE : View.GONE);
+        boxFuel.setVisibility(fuel ? View.VISIBLE : View.GONE);
         tilName.setVisibility(needsName ? View.VISIBLE : View.GONE);
         tilLiter.setVisibility(airBaku ? View.VISIBLE : View.GONE);
         tilPcs.setVisibility(pcsCat ? View.VISIBLE : View.GONE);
-        tilArmada.setVisibility(checkedId == R.id.btnKatKendaraan ? View.VISIBLE : View.GONE);
+        tilArmada.setVisibility(kendaraan ? View.VISIBLE : View.GONE);
+        updateNameHelper();
+        updatePricePreview();
+    }
+
+    private boolean isFuelSelected() {
+        return toggleKategori.getCheckedButtonId() == R.id.btnKatKendaraan
+                && toggleJenis.getCheckedButtonId() == R.id.btnJenisBensin;
+    }
+
+    /** Untuk bensin nama boleh kosong; tampilkan nama otomatis yang akan dipakai. */
+    private void updateNameHelper() {
+        com.google.android.material.textfield.TextInputLayout til =
+                (com.google.android.material.textfield.TextInputLayout) tilName;
+        boolean fuel = isFuelSelected();
+        til.setHint(fuel ? "Nama (opsional)" : "Nama pengeluaran *");
+        til.setHelperText(fuel
+                ? "Kosong = " + FuelRules.autoName(syncCfg.armadaNameFor(selectedArmadaId)) : null);
+    }
+
+    private void updatePricePreview() {
+        String s = FuelRules.pricePreview(etAmount.getText().toString(), etFuelLiter.getText().toString());
+        tvPerLiter.setText(s);
+        tvPerLiter.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /** Isi pilihan armada dari salinan daftar; armada terpasang yang sudah nonaktif tetap bisa dipilih. */
@@ -301,6 +381,7 @@ public class ExpenseFormActivity extends AppCompatActivity {
         int idx = armadaIds.indexOf(selectedArmadaId);
         actArmada.setText(idx >= 0 ? armadaNames.get(idx) : "", false);
         if (idx < 0) selectedArmadaId = 0;
+        updateNameHelper();
     }
 
     /** Segarkan daftar armada dari server (diam-diam bila offline — salinan lama tetap dipakai). */
@@ -344,9 +425,14 @@ public class ExpenseFormActivity extends AppCompatActivity {
         boolean isAirBaku = Expense.CAT_AIR_BAKU.equals(category);
         boolean isPcsCat = Expense.CAT_SEGEL.equals(category) || Expense.CAT_TUTUP.equals(category);
 
-        // Nama: manual untuk Umum & Kendaraan (bensin/service/oli beda-beda); kategori lain pakai label kategori.
+        boolean isFuel = isKendaraan && isFuelSelected();
+
+        // Nama: manual untuk Umum & Kendaraan (service/oli beda-beda); bensin boleh kosong (diisi otomatis
+        // sesudah armada dipastikan); kategori lain pakai label kategori.
         String name;
-        if (isUmum || isKendaraan) {
+        if (isFuel) {
+            name = etName.getText().toString().trim();
+        } else if (isUmum || isKendaraan) {
             name = etName.getText().toString().trim();
             if (TextUtils.isEmpty(name)) {
                 Toast.makeText(this, "Nama pengeluaran wajib diisi", Toast.LENGTH_SHORT).show();
@@ -408,8 +494,32 @@ public class ExpenseFormActivity extends AppCompatActivity {
             return;
         }
 
+        double fuelLiters = 0;
+        long odometer = 0;
+        if (isFuel) {
+            Double l = FuelRules.parseLiters(etFuelLiter.getText().toString());
+            if (l == null) {
+                tilFuelLiter.setError("Liter harus 0,01 sampai 1000, atau kosongkan");
+                etFuelLiter.requestFocus();
+                return;
+            }
+            Long km = FuelRules.parseOdometer(etOdometer.getText().toString());
+            if (km == null) {
+                tilOdometer.setError("Odometer harus 1 sampai 9999999, atau kosongkan");
+                etOdometer.requestFocus();
+                return;
+            }
+            tilOdometer.setError(null);
+            fuelLiters = l;
+            odometer = km;
+            name = FuelRules.resolveName(name, syncCfg.armadaNameFor(selectedArmadaId),
+                    originalArmadaId > 0 ? syncCfg.armadaNameFor(originalArmadaId) : null);
+        }
+
         Expense e = editingId > 0 ? expenseDao.getById(editingId) : new Expense();
         if (e == null) e = new Expense();
+        // Baris yang baru dipindah ke Kendaraan: liter/odometer kosong berarti memang kosong.
+        boolean movedToVehicle = editingId > 0 && !e.isKendaraan();
         e.setName(name);
         e.setAmount(amount);
         e.setPhotoPath(currentPhotoPath);
@@ -418,6 +528,11 @@ public class ExpenseFormActivity extends AppCompatActivity {
         e.setLiters(liters);
         e.setPcs(pcs);
         e.setArmadaId(isKendaraan ? selectedArmadaId : 0);
+        e.setIsFuel(isKendaraan ? Integer.valueOf(isFuel ? 1 : 0) : null);
+        e.setFuelLiters(FuelRules.litersToStore(fuelLiters,
+                movedToVehicle ? Double.valueOf(0) : e.getStoredFuelLiters()));
+        e.setOdometerKm(FuelRules.odometerToStore(odometer,
+                movedToVehicle ? Long.valueOf(0) : e.getStoredOdometerKm()));
 
         if (editingId > 0) {
             expenseDao.update(e);

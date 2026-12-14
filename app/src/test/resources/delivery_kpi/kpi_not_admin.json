@@ -1,0 +1,11 @@
+{
+    "name": "kpi_not_admin",
+    "method": "GET",
+    "path": "/api/admin/delivery-kpi",
+    "http": 403,
+    "request": {},
+    "body": {
+        "ok": false,
+        "message": "KPI Pengiriman hanya untuk Admin."
+    }
+}

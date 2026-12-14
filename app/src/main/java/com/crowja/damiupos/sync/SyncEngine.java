@@ -115,6 +115,8 @@ public class SyncEngine {
                     DatabaseHelper.COL_PHOTO_URL,
                     DatabaseHelper.COL_EXPENSE_CREATED_AT,
                     DatabaseHelper.COL_EXPENSE_ARMADA_ID,
+                    DatabaseHelper.COL_EXPENSE_IS_FUEL, DatabaseHelper.COL_EXPENSE_FUEL_LITERS,
+                    DatabaseHelper.COL_EXPENSE_ODOMETER_KM,
             }, NO_REFS),
 
             new Spec("galon_stock", DatabaseHelper.TABLE_GALON_STOCK, new String[]{
@@ -1260,6 +1262,7 @@ public class SyncEngine {
     private static final String K_REPULL_BOTOL_QTY_V112 = "sync_repull_botol_qty_v112";
     private static final String K_REPULL_EXPENSE_ARMADA_V113 = "sync_repull_expense_armada_v113";
     private static final String K_REPULL_DYNAMIC_PRIORITY_V114 = "sync_repull_dynamic_priority_v114";
+    private static final String K_REPULL_EXPENSE_FUEL_V115 = "sync_repull_expense_fuel_v115";
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1352,6 +1355,13 @@ public class SyncEngine {
         if (!"1".equals(settingsDao.get(K_REPULL_DYNAMIC_PRIORITY_V114, "0"))) {
             cfg.setCursor("customers", "1970-01-01 00:00:00.000000");
             settingsDao.set(K_REPULL_DYNAMIC_PRIORITY_V114, "1");
+        }
+
+        // DB v115 (⛽ bensin kendaraan), SEKALI: APK lama membuang is_fuel/fuel_liters/odometer_km dari pull,
+        // jadi pengeluaran ditarik ulang dari awal.
+        if (!"1".equals(settingsDao.get(K_REPULL_EXPENSE_FUEL_V115, "0"))) {
+            cfg.setCursor("expenses", "1970-01-01 00:00:00.000000");
+            settingsDao.set(K_REPULL_EXPENSE_FUEL_V115, "1");
         }
 
         // DB v104 (harga dasar khusus reseller), SEKALI: tarik ulang pelanggan dari epoch supaya baris
@@ -2048,7 +2058,10 @@ public class SyncEngine {
             DatabaseHelper.COL_CHECKOUT_UUID, DatabaseHelper.COL_CHECKOUT_SEQ,
             DatabaseHelper.COL_CHECKOUT_SIZE, DatabaseHelper.COL_DEBT_CHECKOUT_UUID,
             // Server lama (belum bermigrasi) tak mengirim kunci ini — jangan hapus nilai yang diisi admin di HP.
-            DatabaseHelper.COL_GALON_COMMISSION));
+            DatabaseHelper.COL_GALON_COMMISSION,
+            // ⛽ Sama: server lama tak mengirim kolom bensin pengeluaran.
+            DatabaseHelper.COL_EXPENSE_IS_FUEL, DatabaseHelper.COL_EXPENSE_FUEL_LITERS,
+            DatabaseHelper.COL_EXPENSE_ODOMETER_KM));
 
     /** agg_jual_orders (jumlah ORDER JUAL, checkout N leg = 1) → srv_jual_orders HANYA bila server
      *  mengirimnya: kunci absen (server lama) membiarkan kolom NULL = "belum diketahui", bukan 0 —
