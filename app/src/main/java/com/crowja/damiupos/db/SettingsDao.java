@@ -373,7 +373,8 @@ public class SettingsDao {
                 DatabaseHelper.COL_SETTING_KEY + "=?", new String[]{key},
                 null, null, null);
         String result = defaultValue;
-        if (cursor.moveToFirst()) {
+        // Server bisa mengirim nilai NULL (mis. depot_name belum diisi) — anggap belum ada.
+        if (cursor.moveToFirst() && !cursor.isNull(0)) {
             result = cursor.getString(0);
         }
         cursor.close();
