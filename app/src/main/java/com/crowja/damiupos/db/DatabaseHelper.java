@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 115;
+    private static final int DATABASE_VERSION = 116;
 
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
@@ -55,6 +55,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_KOMISI_ADD_TO_PRICE = "komisi_add_to_price";
     /** Tautan reseller: uuid reseller rujukan pelanggan ini → Transaksi Baru auto-pilih afiliasi. */
     public static final String COL_LINKED_RESELLER_UUID = "linked_reseller_uuid";
+    public static final String COL_DELIVERED_BY_AGENT = "delivered_by_agent";
     /** Override penugasan perangkat pelanggan (di-set DI WEB; HP baca via pull) — MENGALAHKAN wilayah
      *  otomatis: jadi default perangkat saat buat transaksi + filter/ikon peta. Kosong = ikut wilayah. */
     public static final String COL_CUST_ASSIGN_DEVICE = "assigned_device_uuid";
@@ -598,6 +599,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_RESELLER_SINCE + " TEXT, " +
                     COL_KOMISI_ADD_TO_PRICE + " INTEGER DEFAULT 1, " +
                     COL_LINKED_RESELLER_UUID + " TEXT, " +
+                    COL_DELIVERED_BY_AGENT + " INTEGER, " +
                     COL_CUST_ASSIGN_DEVICE + " TEXT, " +
                     COL_GALON_PINJAM_ADJUST + " INTEGER DEFAULT 0, " +
                     COL_WAJIB_ONGKIR + " INTEGER DEFAULT 0, " +
@@ -1861,6 +1863,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 116) {
+            // "Ditangani Reseller". Tarik-ulang pelanggan sekali di SyncEngine.pull (kunci v116).
+            tryExec(db, "ALTER TABLE " + TABLE_CUSTOMERS + " ADD COLUMN " + COL_DELIVERED_BY_AGENT + " INTEGER");
         }
         if (oldVersion < 115) {
             // ⛽ Biaya bensin kendaraan (lihat COL_EXPENSE_IS_FUEL). Tarik-ulang pengeluaran sekali di SyncEngine.pull (kunci v115).

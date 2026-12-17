@@ -363,6 +363,9 @@ public class CustomerDao {
         values.put(DatabaseHelper.COL_WAJIB_ONGKIR, customer.isWajibOngkir() ? 1 : 0);
         values.put(DatabaseHelper.COL_KOMISI_ADD_TO_PRICE, customer.isKomisiAddToPrice() ? 1 : 0);
         values.put(DatabaseHelper.COL_LINKED_RESELLER_UUID, customer.getLinkedResellerUuid());
+        if (customer.getDeliveredByAgent() != null) {
+            values.put(DatabaseHelper.COL_DELIVERED_BY_AGENT, customer.getDeliveredByAgent() ? 1 : 0);
+        }
         values.put(DatabaseHelper.COL_CUST_ASSIGN_DEVICE, customer.getAssignedDeviceUuid());
         values.put(DatabaseHelper.COL_GALON_PINJAM_ADJUST, customer.getGalonPinjamAdjust());
         putProductPrices(values, customer);
@@ -399,6 +402,9 @@ public class CustomerDao {
         values.put(DatabaseHelper.COL_WAJIB_ONGKIR, customer.isWajibOngkir() ? 1 : 0);
         values.put(DatabaseHelper.COL_KOMISI_ADD_TO_PRICE, customer.isKomisiAddToPrice() ? 1 : 0);
         values.put(DatabaseHelper.COL_LINKED_RESELLER_UUID, customer.getLinkedResellerUuid());
+        if (customer.getDeliveredByAgent() != null) {
+            values.put(DatabaseHelper.COL_DELIVERED_BY_AGENT, customer.getDeliveredByAgent() ? 1 : 0);
+        }
         values.put(DatabaseHelper.COL_CUST_ASSIGN_DEVICE, customer.getAssignedDeviceUuid());
         values.put(DatabaseHelper.COL_GALON_PINJAM_ADJUST, customer.getGalonPinjamAdjust());
         putProductPrices(values, customer);
@@ -2359,6 +2365,8 @@ public class CustomerDao {
         if (idxAddPrice >= 0) c.setKomisiAddToPrice(cursor.getInt(idxAddPrice) == 1);
         int idxLinkedR = cursor.getColumnIndex(DatabaseHelper.COL_LINKED_RESELLER_UUID);
         if (idxLinkedR >= 0 && !cursor.isNull(idxLinkedR)) c.setLinkedResellerUuid(cursor.getString(idxLinkedR));
+        int idxByAgent = cursor.getColumnIndex(DatabaseHelper.COL_DELIVERED_BY_AGENT);
+        if (idxByAgent >= 0 && !cursor.isNull(idxByAgent)) c.setDeliveredByAgent(cursor.getInt(idxByAgent) == 1);
         int idxAssignDev = cursor.getColumnIndex(DatabaseHelper.COL_CUST_ASSIGN_DEVICE);
         if (idxAssignDev >= 0 && !cursor.isNull(idxAssignDev)) c.setAssignedDeviceUuid(cursor.getString(idxAssignDev));
         int idxPinjamAdj = cursor.getColumnIndex(DatabaseHelper.COL_GALON_PINJAM_ADJUST);

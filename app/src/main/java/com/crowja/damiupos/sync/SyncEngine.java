@@ -65,6 +65,7 @@ public class SyncEngine {
                     DatabaseHelper.COL_LATITUDE, DatabaseHelper.COL_LONGITUDE,
                     DatabaseHelper.COL_IS_RESELLER, DatabaseHelper.COL_RESELLER_SINCE,
                     DatabaseHelper.COL_KOMISI_ADD_TO_PRICE, DatabaseHelper.COL_LINKED_RESELLER_UUID,
+                    DatabaseHelper.COL_DELIVERED_BY_AGENT,
                     DatabaseHelper.COL_GALON_PINJAM_ADJUST, DatabaseHelper.COL_WAJIB_ONGKIR,
                     DatabaseHelper.COL_FOLLOWUP_EXCLUDED_AT,
                     DatabaseHelper.COL_FOLLOWUP_EXCLUDE_REASON, DatabaseHelper.COL_LAST_FOLLOWUP_AT,
@@ -1264,6 +1265,8 @@ public class SyncEngine {
     private static final String K_REPULL_DYNAMIC_PRIORITY_V114 = "sync_repull_dynamic_priority_v114";
     private static final String K_REPULL_EXPENSE_FUEL_V115 = "sync_repull_expense_fuel_v115";
 
+    private static final String K_REPULL_DELIVERED_BY_AGENT_V116 = "sync_repull_delivered_by_agent_v116";
+
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         // One-time recovery: re-pull staff & products from scratch so web-added rows whose insert
@@ -1348,6 +1351,12 @@ public class SyncEngine {
         if (!"1".equals(settingsDao.get(K_REPULL_EXPENSE_ARMADA_V113, "0"))) {
             cfg.setCursor("expenses", "1970-01-01 00:00:00.000000");
             settingsDao.set(K_REPULL_EXPENSE_ARMADA_V113, "1");
+        }
+
+        // DB v116 ("Ditangani Reseller"), SEKALI: tarik ulang pelanggan supaya centang dari web ikut masuk.
+        if (!"1".equals(settingsDao.get(K_REPULL_DELIVERED_BY_AGENT_V116, "0"))) {
+            cfg.setCursor("customers", "1970-01-01 00:00:00.000000");
+            settingsDao.set(K_REPULL_DELIVERED_BY_AGENT_V116, "1");
         }
 
         // DB v114 (✨ Prioritas Dinamis), SEKALI: APK lama membuang kolom dynamic_priorities dari pull, jadi pelanggan

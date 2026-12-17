@@ -246,6 +246,8 @@ public class CustomerFormActivity extends AppCompatActivity {
     /** Tautan reseller: sync_uuid reseller rujukan (Transaksi Baru auto-pilih afiliasi). Null = tak ditautkan. */
     private com.google.android.material.button.MaterialButton btnLinkedReseller;
     private String linkedResellerUuid;
+    /** "Ditangani Reseller" (customers.delivered_by_agent) — hanya tampil bila tautan reseller terisi. */
+    private com.google.android.material.checkbox.MaterialCheckBox cbDeliveredByAgent;
     /** Muncul saat pelanggan dijadikan/ditautkan reseller — checked (default) melewati kewajiban
      *  foto+koordinat pelanggan baru (requirePhotoCoord) untuk pelanggan reseller/terafiliasi. */
     private com.google.android.material.checkbox.MaterialCheckBox cbSkipPhotoCoordReseller;
@@ -302,6 +304,7 @@ public class CustomerFormActivity extends AppCompatActivity {
         // Tautan Reseller: reseller rujukan pelanggan → Transaksi Baru auto-pilih afiliasi ke reseller ini.
         btnLinkedReseller = findViewById(R.id.btnLinkedReseller);
         btnLinkedReseller.setOnClickListener(v -> showLinkedResellerPicker());
+        cbDeliveredByAgent = findViewById(R.id.cbDeliveredByAgent);
         cbSkipPhotoCoordReseller = findViewById(R.id.cbSkipPhotoCoordReseller);
 
         // Check if editing existing customer
@@ -349,6 +352,7 @@ public class CustomerFormActivity extends AppCompatActivity {
                 cbKomisiAddToPrice.setChecked(customer.isKomisiAddToPrice());
                 existingResellerSince = customer.getResellerSince();
                 linkedResellerUuid = customer.getLinkedResellerUuid();
+                cbDeliveredByAgent.setChecked(Boolean.TRUE.equals(customer.getDeliveredByAgent()));
                 updateLinkedResellerLabel();
                 // Harga khusus per produk (override tersimpan; produk tanpa override → kosong = standar).
                 buildProductPriceRows(customer);
@@ -2039,6 +2043,11 @@ public class CustomerFormActivity extends AppCompatActivity {
     /** Tampilkan opsi "Lewati wajib foto & koordinat" saat pelanggan ini dijadikan reseller ATAU
      *  ditautkan ke reseller lain; sembunyikan (+reset checked) selain itu. */
     private void updateSkipPhotoCoordVisibility() {
+        if (cbDeliveredByAgent != null) {
+            boolean linked = (cbReseller == null || !cbReseller.isChecked())
+                    && linkedResellerUuid != null && !linkedResellerUuid.isEmpty();
+            cbDeliveredByAgent.setVisibility(linked ? View.VISIBLE : View.GONE);
+        }
         if (cbSkipPhotoCoordReseller == null) return;
         boolean relevant = (cbReseller != null && cbReseller.isChecked())
                 || (linkedResellerUuid != null && !linkedResellerUuid.isEmpty());
@@ -2402,6 +2411,10 @@ public class CustomerFormActivity extends AppCompatActivity {
         customer.setReseller(isReseller);
         // Tautan reseller: reseller sendiri tak boleh ditautkan ke reseller lain (afiliasi = dirinya).
         customer.setLinkedResellerUuid(isReseller ? null : linkedResellerUuid);
+        // Hanya ditulis bila dicentang, atau sebelumnya memang punya nilai — null = "tak diketahui", tak ikut dikirim.
+        boolean handled = cbDeliveredByAgent != null && cbDeliveredByAgent.isChecked()
+                && !isReseller && linkedResellerUuid != null && !linkedResellerUuid.isEmpty();
+        if (handled || customer.getDeliveredByAgent() != null) customer.setDeliveredByAgent(handled);
         // Komisi-ke-harga hanya berlaku kalau pelanggan reseller.
         customer.setKomisiAddToPrice(isReseller
                 && cbKomisiAddToPrice != null && cbKomisiAddToPrice.isChecked());

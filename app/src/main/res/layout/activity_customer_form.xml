@@ -219,6 +219,15 @@
                 android:textAllCaps="false"
                 android:textSize="13sp" />
 
+            <!-- Muncul hanya saat pelanggan ditautkan ke reseller. -->
+            <com.google.android.material.checkbox.MaterialCheckBox
+                android:id="@+id/cbDeliveredByAgent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🚚 Ditangani Reseller — pesanannya diantar reseller, bukan depot"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
             <!-- Muncul hanya saat pelanggan dijadikan/ditautkan reseller: opsi melewati kewajiban
                  foto rumah + koordinat (biasanya wajib untuk pelanggan baru marketing/staf/SPV) —
                  pelanggan reseller/terafiliasi tidak perlu diverifikasi lokasi fisik seketat itu. -->
