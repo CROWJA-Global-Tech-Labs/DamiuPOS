@@ -86,6 +86,11 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private View cardGift;
     private android.widget.LinearLayout llGifts;
     private boolean canManageGift;
+    private MaterialCardView cardCashback;
+    private TextView tvCashbackSaldo, tvCashbackInfo;
+    private android.widget.LinearLayout llCashback;
+    private com.crowja.damiupos.db.CustomerCashbackDao cashbackDao;
+    private boolean canManageCashback;
     private TextView tvEmptyHistory, tvHistoryHeader, tvHistoryNote, tvHistoryMore;
     private RecyclerView rvTransactions;
     private TransactionAdapter adapter;
@@ -164,6 +169,13 @@ public class CustomerDetailActivity extends AppCompatActivity {
         findViewById(R.id.btnGiftHistory).setOnClickListener(v -> startActivity(
                 new android.content.Intent(this, GiftHistoryActivity.class).putExtra("customer_id", customerId)
                         .putExtra("customer_name", currentCustomer != null ? currentCustomer.getName() : null)));
+        cardCashback = findViewById(R.id.cardCashback);
+        tvCashbackSaldo = findViewById(R.id.tvCashbackSaldo);
+        tvCashbackInfo = findViewById(R.id.tvCashbackInfo);
+        llCashback = findViewById(R.id.llCashback);
+        cashbackDao = new com.crowja.damiupos.db.CustomerCashbackDao(DatabaseHelper.getInstance(this));
+        findViewById(R.id.btnAddCashback).setOnClickListener(v -> showCashbackDialog(null));
+        findViewById(R.id.btnCashbackHistory).setOnClickListener(v -> showCashbackHistory());
         tvEmptyHistory = findViewById(R.id.tvEmptyHistory);
         rvTransactions = findViewById(R.id.rvTransactions);
         cardDeliveryMetric = findViewById(R.id.cardDeliveryMetric);
@@ -179,6 +191,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
         canSeeDeliveryMetric = u != null && (u.isAdmin() || u.isMarketing() || u.isSpv());
         canManageGift = u != null && u.isAdmin();   // cermin web: gift dikelola owner/admin
         findViewById(R.id.btnAddGift).setVisibility(canManageGift ? View.VISIBLE : View.GONE);
+        canManageCashback = u != null && u.isAdmin();   // cermin web: cashback dikelola owner/admin
+        findViewById(R.id.btnAddCashback).setVisibility(canManageCashback ? View.VISIBLE : View.GONE);
 
         adapter = new TransactionAdapter(false);
         adapter.setProducts(new com.crowja.damiupos.db.ProductDao(dbHelper).getAll());
@@ -888,6 +902,147 @@ public class CustomerDetailActivity extends AppCompatActivity {
         tvHutangRiwayat.setText(sb.toString());
     }
 
+    /** Kartu SALDO CASHBACK: saldo + tiga baris terbaru; selebihnya di "Riwayat Cashback". */
+    private void renderCashback() {
+        java.util.List<com.crowja.damiupos.db.CustomerCashbackDao.Entry> rows = cashbackDao.historyFor(customerId);
+        double saldo = cashbackDao.balanceFor(customerId);
+        cardCashback.setVisibility(canManageCashback || !rows.isEmpty() ? View.VISIBLE : View.GONE);
+        tvCashbackSaldo.setText(rupiah(saldo));
+        tvCashbackInfo.setText(saldo > 0
+                ? "Otomatis ditawarkan sebagai potongan pada transaksi berikutnya."
+                : "Belum ada saldo cashback.");
+        llCashback.removeAllViews();
+        for (int i = 0; i < Math.min(3, rows.size()); i++) {
+            llCashback.addView(cashbackRow(rows.get(i), null));
+        }
+        findViewById(R.id.btnCashbackHistory).setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** Satu baris riwayat. Admin: ketuk baris PEMBERIAN untuk ubah / batalkan. */
+    private TextView cashbackRow(com.crowja.damiupos.db.CustomerCashbackDao.Entry e, AlertDialog parent) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(e.isCredit() ? "+ " : "− ").append(rupiah(e.amount))
+          .append(e.isCredit() ? " diberikan" : " dipakai");
+        if (e.reason != null && !e.reason.isEmpty()) sb.append("\n   ").append(e.reason);
+        long ms = com.crowja.damiupos.util.Ts.millis(e.createdAt);
+        sb.append("\n   ").append(ms == Long.MAX_VALUE ? "" : new java.text.SimpleDateFormat(
+                "dd/MM/yyyy HH:mm", new java.util.Locale("id", "ID")).format(new java.util.Date(ms)));
+        if (e.byName != null && !e.byName.isEmpty()) sb.append(" · ").append(e.byName);
+        boolean editable = canManageCashback && e.isCredit();
+        if (editable) sb.append("  ✏️");
+
+        TextView t = new TextView(this);
+        t.setText(sb);
+        t.setTextColor(e.isCredit() ? 0xFF065F46 : 0xFF57534E);
+        t.setTextSize(13);
+        int pad = (int) (6 * getResources().getDisplayMetrics().density);
+        t.setPadding(0, pad, 0, pad);
+        if (editable) {
+            t.setBackgroundResource(android.R.drawable.list_selector_background);
+            t.setOnClickListener(v -> {
+                if (parent != null) parent.dismiss();
+                showCashbackActions(e);
+            });
+        }
+        return t;
+    }
+
+    private void showCashbackHistory() {
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("💸 Riwayat Cashback · saldo " + rupiah(cashbackDao.balanceFor(customerId)))
+                .setView(sv)
+                .setPositiveButton("Tutup", null)
+                .create();
+        for (com.crowja.damiupos.db.CustomerCashbackDao.Entry e : cashbackDao.historyFor(customerId)) {
+            box.addView(cashbackRow(e, dialog));
+        }
+        dialog.show();
+    }
+
+    private void showCashbackActions(com.crowja.damiupos.db.CustomerCashbackDao.Entry e) {
+        new AlertDialog.Builder(this)
+                .setTitle("Cashback + " + rupiah(e.amount))
+                .setItems(new String[]{"✏️ Ubah", "🗑 Batalkan"}, (d, w) -> {
+                    if (w == 0) {
+                        showCashbackDialog(e);
+                        return;
+                    }
+                    // Saldo < nominal = sebagian sudah dipakai; potongan yang sudah terjadi tak ditarik.
+                    boolean used = e.amount > cashbackDao.balanceFor(customerId);
+                    new AlertDialog.Builder(this)
+                            .setTitle("Batalkan cashback " + rupiah(e.amount) + "?")
+                            .setMessage("Dihapus dari semua perangkat & web."
+                                    + (used ? " Sebagian sudah terpakai: selisihnya akan mengurangi cashback berikutnya." : ""))
+                            .setNegativeButton("Tidak", null)
+                            .setPositiveButton("Batalkan Cashback", (d2, w2) -> {
+                                if (cashbackDao.cancelCredit(e.id)) cashbackChanged("Cashback dibatalkan");
+                            })
+                            .show();
+                })
+                .show();
+    }
+
+    /** Dialog beri ({@code edit} null) / ubah cashback. */
+    private void showCashbackDialog(com.crowja.damiupos.db.CustomerCashbackDao.Entry edit) {
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        final android.widget.EditText nominal = new android.widget.EditText(this);
+        nominal.setHint("Nominal (Rp)");
+        nominal.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        nominal.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(9)});
+        final android.widget.EditText alasan = new android.widget.EditText(this);
+        alasan.setHint("Alasan (mis. galon rusak)");
+        alasan.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        alasan.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+        if (edit != null) {
+            nominal.setText(String.valueOf(Math.round(edit.amount)));
+            if (edit.reason != null) alasan.setText(edit.reason);
+        }
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(nominal);
+        box.addView(alasan);
+
+        new AlertDialog.Builder(this)
+                .setTitle(edit == null ? "💸 Beri Cashback" : "💸 Ubah Cashback")
+                .setView(box)
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Simpan", (d, w) -> {
+                    double amt;
+                    try {
+                        amt = Double.parseDouble(nominal.getText().toString().trim());
+                    } catch (NumberFormatException ex) {
+                        amt = 0;
+                    }
+                    if (amt < 1) {
+                        Toast.makeText(this, "Nominal belum diisi", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String note = alasan.getText().toString().trim();
+                    if (edit == null) {
+                        cashbackDao.give(customerId, amt, note, actorName());
+                        cashbackChanged("Cashback " + rupiah(amt) + " diberikan");
+                    } else if (cashbackDao.updateCredit(edit.id, amt, note)) {
+                        cashbackChanged("Cashback diubah");
+                    }
+                })
+                .show();
+    }
+
+    private void cashbackChanged(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
+        loadData();
+    }
+
     /** Kartu GIFT: daftar hadiah orang ini. Admin: tambah / ubah / tandai diberikan / hapus. */
     private void renderGifts() {
         java.util.List<com.crowja.damiupos.db.CustomerGiftDao.Row> rows = giftDao.listForCustomer(customerId);
@@ -1224,6 +1379,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
 
         renderHutang();
         renderGifts();
+        renderCashback();
 
         // Jumlah transaksi GABUNGAN (lintas perangkat) di header histori.
         int mergedTrx = customer.getTotalTransaksi();

@@ -2,8 +2,12 @@ package com.crowja.damiupos.db;
 
 import android.content.ContentValues;
 import android.database.Cursor;
-import android.database.sqlite.SQLiteDatabase;
 
+import com.crowja.damiupos.util.Ts;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -27,32 +31,109 @@ public class CustomerCashbackDao {
         this.dbHelper = dbHelper;
     }
 
+    /** Satu baris buku besar — dipakai kartu & riwayat di Detail Pelanggan. */
+    public static class Entry {
+        public long id;
+        public String kind;
+        public double amount;
+        public String reason;
+        public String createdAt;
+        public String byName;
+
+        public boolean isCredit() {
+            return !"usage".equals(kind);
+        }
+    }
+
     /**
-     * Saldo cashback pelanggan (≥ 0). {@code customerId} = _id lokal baris customers.
-     * Perangkat ini menarik SEMUA pelanggan cabang (branch-wide), jadi satu id sudah mewakili
-     * orangnya di HP ini — penjumlahan lintas-salinan ditangani server saat menyusun angkanya.
+     * Saldo cashback seorang ORANG (≥ 0) — Σcredit − Σusage SELURUH salinan dedup-nya, dipagari 0
+     * SEKALI di akhir (cermin web: {@code CashbackBalance::for(..., mergedUuidsFor(...))}).
+     * {@code customerId} = _id lokal salah satu salinan baris customers.
      */
     public double balanceFor(long customerId) {
         if (customerId <= 0) return 0;
-        SQLiteDatabase db = dbHelper.getReadableDatabase();
-        Cursor c = db.rawQuery(
-                "SELECT " + DatabaseHelper.COL_CASHBACK_KIND + ", SUM(" + DatabaseHelper.COL_CASHBACK_AMOUNT + ") " +
-                        "FROM " + DatabaseHelper.TABLE_CUSTOMER_REFUNDS +
-                        " WHERE " + DatabaseHelper.COL_CASHBACK_CUSTOMER_ID + "=?" +
-                        " GROUP BY " + DatabaseHelper.COL_CASHBACK_KIND,
-                new String[]{String.valueOf(customerId)});
-        double credit = 0, usage = 0;
+        double saldo = 0;
+        for (Entry e : historyFor(customerId)) {
+            saldo += e.isCredit() ? e.amount : -e.amount;
+        }
+        return saldo > 0 ? Math.round(saldo * 100d) / 100d : 0;
+    }
+
+    /** Seluruh riwayat (terbaru dulu), lintas salinan dedup — se-altitude dengan {@link #balanceFor}. */
+    public List<Entry> historyFor(long customerId) {
+        List<Entry> out = new ArrayList<>();
+        if (customerId <= 0) return out;
+        List<Long> ids = new CustomerDao(dbHelper).mergedGroupIds(customerId);
+        String[] args = new String[ids.size()];
+        StringBuilder in = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            args[i] = String.valueOf(ids.get(i));
+            in.append(i == 0 ? "?" : ",?");
+        }
+        Cursor c = dbHelper.getReadableDatabase().rawQuery(
+                "SELECT " + DatabaseHelper.COL_ID + ", " + DatabaseHelper.COL_CASHBACK_KIND + ", " +
+                        DatabaseHelper.COL_CASHBACK_AMOUNT + ", " + DatabaseHelper.COL_CASHBACK_REASON + ", " +
+                        DatabaseHelper.COL_CREATED_AT + ", " + DatabaseHelper.COL_CASHBACK_BY +
+                        " FROM " + DatabaseHelper.TABLE_CUSTOMER_REFUNDS +
+                        " WHERE " + DatabaseHelper.COL_CASHBACK_CUSTOMER_ID + " IN (" + in + ")" +
+                        " ORDER BY " + DatabaseHelper.COL_ID + " DESC",
+                args);
         try {
             while (c.moveToNext()) {
-                String kind = c.getString(0);
-                double amt = c.getDouble(1);
-                if ("usage".equals(kind)) usage += amt; else credit += amt;
+                Entry e = new Entry();
+                e.id = c.getLong(0);
+                e.kind = c.getString(1);
+                e.amount = c.getDouble(2);
+                e.reason = c.getString(3);
+                e.createdAt = c.getString(4);
+                e.byName = c.getString(5);
+                out.add(e);
             }
         } finally {
             c.close();
         }
-        double saldo = credit - usage;
-        return saldo > 0 ? Math.round(saldo * 100d) / 100d : 0;
+        // Diurut lewat Ts: baris tarikan server ("…T…Z") dan baris lokal beda format.
+        Collections.sort(out, (x, y) -> Long.compare(Ts.millis(y.createdAt), Ts.millis(x.createdAt)));
+        return out;
+    }
+
+    /** Beri cashback (baris 'credit'). */
+    public void give(long customerId, double amount, String reason, String byName) {
+        if (customerId <= 0 || amount <= 0) return;
+        String now = DatabaseHelper.nowIso();
+        ContentValues v = new ContentValues();
+        v.put(DatabaseHelper.COL_CASHBACK_CUSTOMER_ID, customerId);
+        v.put(DatabaseHelper.COL_CASHBACK_KIND, "credit");
+        v.put(DatabaseHelper.COL_CASHBACK_AMOUNT, Math.round(amount * 100d) / 100d);
+        if (reason != null && !reason.isEmpty()) v.put(DatabaseHelper.COL_CASHBACK_REASON, reason);
+        if (byName != null && !byName.isEmpty()) v.put(DatabaseHelper.COL_CASHBACK_BY, byName);
+        v.put(DatabaseHelper.COL_CREATED_AT, now);
+        v.put(DatabaseHelper.COL_SYNC_UUID, UUID.randomUUID().toString());
+        v.put(DatabaseHelper.COL_EDITED_AT, now);
+        v.put(DatabaseHelper.COL_SYNCED, 0);
+        dbHelper.getWritableDatabase().insert(DatabaseHelper.TABLE_CUSTOMER_REFUNDS, null, v);
+    }
+
+    /** Ubah nominal & alasan sebuah PEMBERIAN. Baris pemakaian tak bisa diubah. */
+    public boolean updateCredit(long id, double amount, String reason) {
+        if (id <= 0 || amount <= 0) return false;
+        ContentValues v = new ContentValues();
+        v.put(DatabaseHelper.COL_CASHBACK_AMOUNT, Math.round(amount * 100d) / 100d);
+        // "" (bukan null): kolom null tak ikut ter-push, alasan yang dikosongkan tak akan sampai server.
+        v.put(DatabaseHelper.COL_CASHBACK_REASON, reason == null ? "" : reason);
+        return dbHelper.syncUpdate(dbHelper.getWritableDatabase(), DatabaseHelper.TABLE_CUSTOMER_REFUNDS, v,
+                creditWhere(), new String[]{String.valueOf(id)}) > 0;
+    }
+
+    /** Batalkan sebuah PEMBERIAN (tombstone → ikut terhapus di web & perangkat lain). */
+    public boolean cancelCredit(long id) {
+        if (id <= 0) return false;
+        return dbHelper.syncDelete(dbHelper.getWritableDatabase(), DatabaseHelper.TABLE_CUSTOMER_REFUNDS,
+                "customer_refunds", creditWhere(), new String[]{String.valueOf(id)}) > 0;
+    }
+
+    private static String creditWhere() {
+        return DatabaseHelper.COL_ID + "=? AND IFNULL(" + DatabaseHelper.COL_CASHBACK_KIND + ",'')<>'usage'";
     }
 
     /**
