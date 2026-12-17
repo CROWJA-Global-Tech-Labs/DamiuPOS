@@ -692,6 +692,11 @@ public class Customer {
     public boolean isKomisiAddToPrice() { return komisiAddToPrice; }
     public void setKomisiAddToPrice(boolean v) { this.komisiAddToPrice = v; }
 
+    /** "Ditangani Reseller"; null = belum pernah diisi/ditarik (tak dikirim ke server). */
+    private Boolean deliveredByAgent;
+    public Boolean getDeliveredByAgent() { return deliveredByAgent; }
+    public void setDeliveredByAgent(Boolean v) { this.deliveredByAgent = v; }
+
     public String getLinkedResellerUuid() { return linkedResellerUuid; }
     public void setLinkedResellerUuid(String v) { this.linkedResellerUuid = v; }
 
