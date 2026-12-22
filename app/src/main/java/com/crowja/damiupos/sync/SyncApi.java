@@ -1302,10 +1302,11 @@ public class SyncApi {
     /**
      * Eskalasi Agen AI ke grup staf (🤝 [DIJANJIKAN KE TIM] dkk.) untuk menu Masalah: {ok, all, escalations:[{uuid, kind, icon,
      * wa_account, cycle_id, customer_*, transaction_uuid, order_url, receipt_no, reason, brief, created_at, resolved_at, mine, shared}]}.
-     * all = semua HP cabang (hanya dihormati server untuk Admin/SPV/Marketing lewat X-Staff-Uuid).
+     * all = semua HP cabang, untuk semua staf aktif (X-Staff-Uuid). everyone=1 = APK ini menyaring sirene & badge sendiri
+     * lewat mine/shared ({@link com.crowja.damiupos.IssueReminder#alertsHere}).
      */
     public JSONObject escalations(boolean all, @Nullable String staffUuid) throws Exception {
-        return get(cfg.getBaseUrl() + "/api/escalations" + (all ? "?all=1" : ""), cfg.getToken(), staffUuid);
+        return get(cfg.getBaseUrl() + "/api/escalations" + (all ? "?all=1&everyone=1" : ""), cfg.getToken(), staffUuid);
     }
 
     /** Tandai eskalasi grup staf selesai (nama staf dari X-Staff-Uuid). */
@@ -1320,7 +1321,7 @@ public class SyncApi {
                 new JSONObject(), cfg.getToken(), staffUuid);
     }
 
-    /** Admin: komplain pesanan SEMUA perangkat cabang ({ok, complaints[]}). */
+    /** Semua staf: komplain + masalah pesanan SEMUA perangkat cabang ({ok, complaints[], issues[]}). */
     public JSONObject adminComplaints(@Nullable String staffUuid) throws Exception {
         return get(cfg.getBaseUrl() + "/api/admin/complaints", cfg.getToken(), staffUuid);
     }

@@ -1143,7 +1143,10 @@ public class TransactionDao {
      * ditambah eskalasi grup staf (🤝 [DIJANJIKAN KE TIM] dkk.) yang belum ditandai selesai.
      */
     public int countActiveComplaints() {
-        return getActiveIssues().size() + com.crowja.damiupos.IssueReminder.openStaffEscalationCount(new SettingsDao(dbHelper));
+        SettingsDao sd = new SettingsDao(dbHelper);
+        com.crowja.damiupos.model.User me = new UserDao(dbHelper).getById(sd.getCurrentUserId());
+        return getActiveIssues().size() + com.crowja.damiupos.IssueReminder.openStaffEscalationCount(sd,
+                com.crowja.damiupos.IssueReminder.hasBranchRole(me));
     }
 
     /** Komplain aktif + masalah terbuka (digabung per order; catatan masalah menempel di komplain yang sama). */
@@ -1231,14 +1234,19 @@ public class TransactionDao {
                 t.setComplaintLastInboundAt(getStr(c, DatabaseHelper.COL_COMPLAINT_LAST_INBOUND_AT));
                 t.setComplaintResolvedAt(getStr(c, DatabaseHelper.COL_COMPLAINT_RESOLVED_AT));
                 String sum = esc.get(getStr(c, DatabaseHelper.COL_SYNC_UUID));
-                sum = sum == null ? "" : sum.replaceAll("\\s+", " ").trim();
-                if (sum.length() > 200) sum = sum.substring(0, 200) + "…";
-                t.setProblemNote("🤖 Eskalasi AI" + (sum.isEmpty() ? "" : ": " + sum));
+                t.setProblemNote(problemNoteOf(sum));
                 list.add(t);
             }
         } catch (Exception ignored) {
         }
         return list;
+    }
+
+    /** Catatan masalah di kartu dari ringkasan server (satu baris, maks 200 huruf). */
+    public static String problemNoteOf(String summary) {
+        String sum = summary == null ? "" : summary.replaceAll("\\s+", " ").trim();
+        if (sum.length() > 200) sum = sum.substring(0, 200) + "…";
+        return "🤖 Eskalasi AI" + (sum.isEmpty() ? "" : ": " + sum);
     }
 
     /** Cermin lokal penandaan "ditangani" (server-authoritative: tak menandai baris kotor / edited_at). */

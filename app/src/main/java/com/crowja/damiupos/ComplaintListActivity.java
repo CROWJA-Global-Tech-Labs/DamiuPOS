@@ -65,7 +65,7 @@ public class ComplaintListActivity extends AppCompatActivity {
 
     /** Pencarian (nama / struk / produk / telepon / perangkat). Terisi = daftar datar semua hari, tanpa pager. */
     private String query = "";
-    /** Admin: lihat komplain SEMUA perangkat cabang (data server), bukan hanya perangkat ini. */
+    /** Lihat masalah SEMUA perangkat cabang (data server), bukan hanya perangkat ini — terbuka untuk semua staf. */
     private boolean isAdmin;
     private boolean remoteMode;
     private boolean remoteLoading;
@@ -76,6 +76,8 @@ public class ComplaintListActivity extends AppCompatActivity {
     private final List<Transaction> remoteAll = new ArrayList<>();
     /** Baris dari server: uuid transaksi, uuid pelanggan, nama perangkat pemegang (kunci = identitas objek). */
     private final java.util.IdentityHashMap<Transaction, String[]> remoteMeta = new java.util.IdentityHashMap<>();
+    /** uuid transaksi → ringkasan masalah terbuka (eskalasi AI / masalah uang) dari server. */
+    private final Map<String, String> remoteNotes = new java.util.HashMap<>();
     private final Map<String, Integer> slugColors = new java.util.HashMap<>();
     /** uuid transaksi yang pelanggannya SUDAH order lagi hari ini (jawaban server); orderedKnown = jawaban sudah ada. */
     private final java.util.Set<String> orderedToday = new java.util.HashSet<>();
@@ -110,9 +112,8 @@ public class ComplaintListActivity extends AppCompatActivity {
         com.crowja.damiupos.model.User me = new com.crowja.damiupos.db.UserDao(DatabaseHelper.getInstance(this))
                 .getById(new SettingsDao(DatabaseHelper.getInstance(this)).getCurrentUserId());
         isAdmin = me != null && me.isAdmin();
-        // Admin, SPV & Marketing: lihat komplain SEMUA perangkat (server). Bersihkan tetap khusus Admin.
-        final boolean canSeeAll = me != null && (me.isAdmin() || me.isSpv() || me.isMarketing());
-        if (canSeeAll) {
+        // Semua staf: lihat, cek & selesaikan masalah SEMUA perangkat (server). Bersihkan massal tetap khusus Admin.
+        if (me != null) {
             LinearLayout scope = new LinearLayout(this);
             scope.setOrientation(LinearLayout.HORIZONTAL);
             scope.setPadding(dp(12), dp(2), dp(12), dp(2));
@@ -120,6 +121,11 @@ public class ComplaintListActivity extends AppCompatActivity {
             btnRemote = smallButton("🌐 Semua perangkat");
             btnClear = smallButton("🧹 Bersihkan");
             btnClear.setTextColor(C_RED);
+            for (MaterialButton b : new MaterialButton[]{btnLocal, btnRemote, btnClear}) {   // satu baris: teks dua baris terpotong
+                b.setTextSize(12f);
+                b.setPadding(dp(2), 0, dp(2), 0);
+                b.setMaxLines(1);
+            }
             scope.addView(btnLocal, new LinearLayout.LayoutParams(0, -2, 1f));
             scope.addView(btnRemote, new LinearLayout.LayoutParams(0, -2, 1f));
             scope.addView(btnClear, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -129,8 +135,8 @@ public class ComplaintListActivity extends AppCompatActivity {
             btnLocal.setOnClickListener(v -> setRemote(false));
             btnRemote.setOnClickListener(v -> setRemote(true));
             styleScope();
-            // Bawaan untuk peran ini: langsung tampilkan semua perangkat.
-            root.post(() -> setRemote(true));
+            // Bawaan Admin/SPV/Marketing: semua perangkat. Staf lain mulai dari pesanan HP ini (tombol rit & sejalur ada di sana).
+            if (IssueReminder.hasBranchRole(me)) root.post(() -> setRemote(true));
         }
 
         LinearLayout kinds = new LinearLayout(this);
@@ -453,6 +459,20 @@ public class ComplaintListActivity extends AppCompatActivity {
         return out;
     }
 
+    /** Pesanan semua perangkat sesuai filter jenis (aturan sama dengan {@link #localSource}). */
+    private List<Transaction> remoteSource() {
+        List<Transaction> out = new ArrayList<>();
+        if (kindFilter == KIND_JANJI) return out;
+        for (Transaction t : remoteAll) {
+            String note = remoteNotes.get(uuidOf(t));
+            if (kindFilter == 1 && !isComplaintOrder(t)) continue;
+            if (kindFilter == 2 && note == null) continue;
+            t.setProblemNote(kindFilter == 1 ? null : note);
+            out.add(t);
+        }
+        return out;
+    }
+
     private void load() {
         byDay.clear();
         Map<String, List<Transaction>> tmp = new LinkedHashMap<>();
@@ -462,7 +482,7 @@ public class ComplaintListActivity extends AppCompatActivity {
             if (holderByTrx.isEmpty()) fetchHolders();
         }
         loadEscalations();
-        List<Transaction> source = remoteMode ? (kindFilter == KIND_JANJI ? new ArrayList<>() : remoteAll) : localSource();
+        List<Transaction> source = remoteMode ? remoteSource() : localSource();
         final String todayKey = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
         for (Transaction t : source) {
             if (!query.isEmpty() && !matches(t)) continue;
@@ -926,7 +946,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         }).start();
     }
 
-    // ------------------------------------------------------------------ admin: semua perangkat + pencarian
+    // ------------------------------------------------------------------ semua perangkat + pencarian
 
     private void styleScope() {
         if (btnLocal == null) return;
@@ -963,7 +983,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         return sb.toString().toLowerCase(Locale.ROOT).contains(query);
     }
 
-    /** Muat komplain SEMUA perangkat cabang dari server (khusus Admin). */
+    /** Muat komplain & masalah pesanan SEMUA perangkat cabang dari server. */
     private void loadRemote() {
         if (remoteLoading) return;
         final com.crowja.damiupos.sync.SyncSettings cfg = new com.crowja.damiupos.sync.SyncSettings(new SettingsDao(DatabaseHelper.getInstance(this)));
@@ -975,10 +995,12 @@ public class ComplaintListActivity extends AppCompatActivity {
         final String staffUuid = com.crowja.damiupos.sync.LocationReporter.currentStaffUuid(this);
         new Thread(() -> {
             org.json.JSONArray arr = null;
+            org.json.JSONArray issues = null;
             String err = null;
             try {
                 org.json.JSONObject res = new com.crowja.damiupos.sync.SyncApi(cfg).adminComplaints(staffUuid);
                 arr = res.optJSONArray("complaints");
+                issues = res.optJSONArray("issues");
             } catch (com.crowja.damiupos.sync.SyncApi.SyncException se) {
                 String m = se.serverMessage();
                 err = m != null && !m.isEmpty() ? m : "Gagal memuat komplain (kode " + se.code + ").";
@@ -986,6 +1008,7 @@ public class ComplaintListActivity extends AppCompatActivity {
                 err = "Gagal memuat komplain — periksa koneksi internet.";
             }
             final org.json.JSONArray fArr = arr;
+            final org.json.JSONArray fIssues = issues;
             final String fErr = err;
             runOnUiThread(() -> {
                 remoteLoading = false;
@@ -994,7 +1017,11 @@ public class ComplaintListActivity extends AppCompatActivity {
                 if (fErr != null) {
                     Toast.makeText(this, fErr, Toast.LENGTH_LONG).show();
                 } else {
+                    remoteAll.clear();
+                    remoteMeta.clear();
+                    remoteNotes.clear();
                     parseRemote(fArr);
+                    parseRemote(fIssues);
                 }
                 load();
                 render();
@@ -1004,8 +1031,6 @@ public class ComplaintListActivity extends AppCompatActivity {
     }
 
     private void parseRemote(org.json.JSONArray arr) {
-        remoteAll.clear();
-        remoteMeta.clear();
         for (int i = 0; arr != null && i < arr.length(); i++) {
             org.json.JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
@@ -1042,6 +1067,10 @@ public class ComplaintListActivity extends AppCompatActivity {
                 }
             }
             t.setItems(items);
+            if (!o.isNull("issue_summary")) {
+                remoteNotes.put(o.optString("uuid", ""), TransactionDao.problemNoteOf(o.optString("issue_summary", "")));
+                if (!isComplaintOrder(t)) t.setDeliveryQueuedAt(nz(o.optString("issue_at", "")));   // dasar hari & "Sejak jam" kartu
+            }
             remoteMeta.put(t, new String[]{o.optString("uuid", ""), nz(o.optString("customer_uuid", "")), nz(o.optString("device_name", ""))});
             remoteAll.add(t);
         }
@@ -1084,13 +1113,13 @@ public class ComplaintListActivity extends AppCompatActivity {
         sb.append("\nStatus: ").append(t.getDeliveryStatus() == null || t.getDeliveryStatus().isEmpty() ? "-" : t.getDeliveryStatus()).append('\n');
         String done = Ts.local(t.getDeliveryDoneAt());
         if (!done.isEmpty()) sb.append("Selesai: ").append(done).append('\n');
-        sb.append("Komplain: ").append(Ts.local(t.getComplainedAt())).append('\n');
+        if (isComplaintOrder(t)) sb.append("Komplain: ").append(Ts.local(t.getComplainedAt())).append('\n');
         String last = Ts.local(t.getComplaintLastInboundAt());
         if (!last.isEmpty()) sb.append("Pesan terakhir pelanggan: ").append(last).append('\n');
         if (t.getCatatan() != null && !t.getCatatan().trim().isEmpty()) sb.append("\nCatatan:\n").append(t.getCatatan().trim());
         new AlertDialog.Builder(this).setTitle("Detail Order — " + t.getCustomerName()).setMessage(sb.toString())
                 .setPositiveButton("Tutup", null)
-                .setNeutralButton("💬 Log Komplain", (d, w) -> openComplaintChat(t))
+                .setNeutralButton(isComplaintOrder(t) ? "💬 Log Komplain" : "💬 Chat Pesanan", (d, w) -> openComplaintChat(t))
                 .show();
     }
 
@@ -1301,7 +1330,7 @@ public class ComplaintListActivity extends AppCompatActivity {
             row2.addView(actionButton("🛣️ Kirim Sejalur", pending, v -> sejalur(t)), weight());
             c.addView(row2);
         }
-        if (t.getProblemNote() != null && !t.getProblemNote().isEmpty() && remoteMeta.get(t) == null) {
+        if (t.getProblemNote() != null && !t.getProblemNote().isEmpty()) {
             LinearLayout rowP = new LinearLayout(this);
             rowP.setOrientation(LinearLayout.HORIZONTAL);
             rowP.addView(actionButton("✅ Masalah Selesai", true, v -> resolveEscalation(t)), weight());
@@ -1555,6 +1584,8 @@ public class ComplaintListActivity extends AppCompatActivity {
                     return;
                 }
                 t.setProblemNote(null);
+                remoteNotes.remove(uuid);
+                if (remoteMode) loadRemote();
                 Toast.makeText(this, "✅ Masalah ditandai selesai", Toast.LENGTH_SHORT).show();
                 load();
                 render();

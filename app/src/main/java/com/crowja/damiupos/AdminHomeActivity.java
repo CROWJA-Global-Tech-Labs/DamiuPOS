@@ -477,7 +477,7 @@ public class AdminHomeActivity extends AppCompatActivity {
     private static long remoteComplaintsAt;
     private static int remoteComplaintsCount = -1;
 
-    /** Jumlah komplain AKTIF se-cabang dari /api/admin/complaints (cache 60 dtk); -1 bila gagal/tak boleh. */
+    /** Jumlah pesanan ber-komplain AKTIF / masalah terbuka se-cabang dari /api/admin/complaints (cache 60 dtk); -1 bila gagal/tak boleh. */
     private static int remoteActiveComplaints(Context app, SyncSettings cfg) {
         long now = System.currentTimeMillis();
         if (remoteComplaintsCount >= 0 && now - remoteComplaintsAt < 60_000L) return remoteComplaintsCount;
@@ -489,8 +489,10 @@ public class AdminHomeActivity extends AppCompatActivity {
             int n = 0;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null && o.optBoolean("active", false)) n++;
+                if (o != null && (o.optBoolean("active", false) || !o.isNull("issue_summary"))) n++;
             }
+            org.json.JSONArray issues = res.optJSONArray("issues");   // masalah tanpa komplain (tak dobel dengan complaints)
+            if (issues != null) n += issues.length();
             remoteComplaintsCount = n;
             remoteComplaintsAt = now;
             return n;
@@ -512,7 +514,7 @@ public class AdminHomeActivity extends AppCompatActivity {
         // jadi lencana ubin/kartu Masalah juga dihitung dari server — bukan cuma transaksi HP ini.
         if (s.menu != null && s.menu.branchSales && cfg.isEnrolled()) {
             int remote = remoteActiveComplaints(app, cfg);
-            if (remote >= 0) s.complaints = remote + IssueReminder.openStaffEscalationCount(settingsDao);   // + janji ke tim
+            if (remote >= 0) s.complaints = remote + IssueReminder.openStaffEscalationCount(settingsDao, true);   // + janji ke tim
         }
         s.followUp = qi("followup", () -> customerDao.countFollowUpCandidates(settingsDao.getFollowupDays()));
         s.visitUrgent = qi("visit", () -> customerDao.countVisitUrgent());
