@@ -104,8 +104,8 @@ public final class IssueReminder {
 
     /**
      * Eskalasi Agen AI ke GRUP STAF (🤝 [DIJANJIKAN KE TIM], koreksi galon, pembayaran, …) dari /api/escalations — bukan
-     * per pesanan seperti {@link #K_ESC}: bisa tanpa pesanan (lead), ditandai selesai sendiri. Cache = yang boleh dilihat
-     * pengguna ini (Admin/SPV/Marketing: semua HP; lainnya: HP ini + yang tanpa pemegang).
+     * per pesanan seperti {@link #K_ESC}: bisa tanpa pesanan (lead), ditandai selesai sendiri. Cache = SEMUA HP
+     * cabang (semua staf boleh melihat & menyelesaikan); sirene & badge disaring {@link #alertsHere}.
      */
     private static final String K_STAFF_ESC = "staff_escalations_cache";
 
@@ -134,10 +134,27 @@ public final class IssueReminder {
         return o.optBoolean("mine", false) || o.optBoolean("shared", true);
     }
 
+    /**
+     * Sirene & badge: Admin/SPV/Marketing untuk semua HP, staf lain hanya yang dipegang HP ini / tanpa pemegang — boleh
+     * melihat semuanya di layar Masalah bukan berarti HP-nya berbunyi untuk pesanan kurir lain.
+     */
+    static boolean alertsHere(boolean forThisDevice, boolean branchRole) {
+        return branchRole || forThisDevice;
+    }
+
+    private static boolean hasBranchRole(Context ctx) {
+        DatabaseHelper db = DatabaseHelper.getInstance(ctx);
+        return hasBranchRole(new com.crowja.damiupos.db.UserDao(db).getById(new SettingsDao(db).getCurrentUserId()));
+    }
+
+    public static boolean hasBranchRole(com.crowja.damiupos.model.User u) {
+        return u != null && (u.isAdmin() || u.isSpv() || u.isMarketing());
+    }
+
     /** Jumlah eskalasi grup staf yang belum selesai (ikut badge menu Masalah). */
-    public static int openStaffEscalationCount(SettingsDao sd) {
+    public static int openStaffEscalationCount(SettingsDao sd, boolean branchRole) {
         int n = 0;
-        for (org.json.JSONObject o : staffEscalations(sd)) if (isEscalationOpen(o)) n++;
+        for (org.json.JSONObject o : staffEscalations(sd)) if (isEscalationOpen(o) && alertsHere(isEscalationForThisDevice(o), branchRole)) n++;
         return n;
     }
 
@@ -239,8 +256,9 @@ public final class IssueReminder {
             List<Transaction> unseen = new ArrayList<>();
             for (Transaction t : dao.getActiveIssues()) if (!seen.contains(keyOf(t))) unseen.add(t);
             List<org.json.JSONObject> unseenEsc = new ArrayList<>();
+            final boolean branchRole = hasBranchRole(app);
             for (org.json.JSONObject o : staffEscalations(s)) {
-                if (isEscalationOpen(o) && !seen.contains(escKey(o.optString("uuid")))) unseenEsc.add(o);
+                if (isEscalationOpen(o) && alertsHere(isEscalationForThisDevice(o), branchRole) && !seen.contains(escKey(o.optString("uuid")))) unseenEsc.add(o);
             }
             schedule(app);
             if (unseen.isEmpty() && unseenEsc.isEmpty()) {
