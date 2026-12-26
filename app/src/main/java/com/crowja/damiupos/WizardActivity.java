@@ -97,20 +97,7 @@ public class WizardActivity extends AppCompatActivity {
         etFollowupDays = findViewById(R.id.etFollowupDays);
         etStockAlert = findViewById(R.id.etStockAlert);
 
-        // Pre-fill from existing settings (if any)
-        etDepotName.setText(settingsDao.getDepotName());
-        etDepotAddress.setText(settingsDao.getDepotAddress());
-        etDepotPhone.setText(settingsDao.getDepotPhone());
-        double ongkir = settingsDao.getDefaultOngkir();
-        if (ongkir > 0) etDefaultOngkir.setText(String.valueOf((long) ongkir));
-        etHargaBotolGalon.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
-        etPointsPerAmount.setText(String.valueOf((long) settingsDao.getPointsPerAmount()));
-        etPointsReward.setText(String.valueOf(settingsDao.getPointsRewardThreshold()));
-        etFollowupDays.setText(String.valueOf(settingsDao.getFollowupDays()));
-        etStockAlert.setText(String.valueOf(settingsDao.getStockAlert()));
-        boolean pointsEnabled = settingsDao.isPointsEnabled();
-        switchPoints.setChecked(pointsEnabled);
-        pointsConfigContainer.setVisibility(pointsEnabled ? View.VISIBLE : View.GONE);
+        fillFromSettings();
         switchPoints.setOnCheckedChangeListener((b, checked) ->
                 pointsConfigContainer.setVisibility(checked ? View.VISIBLE : View.GONE));
 
@@ -160,6 +147,23 @@ public class WizardActivity extends AppCompatActivity {
         }
     }
 
+    /** Isi formulir dari setelan yang tersimpan di HP ini. */
+    private void fillFromSettings() {
+        etDepotName.setText(settingsDao.getDepotName());
+        etDepotAddress.setText(settingsDao.getDepotAddress());
+        etDepotPhone.setText(settingsDao.getDepotPhone());
+        double ongkir = settingsDao.getDefaultOngkir();
+        etDefaultOngkir.setText(ongkir > 0 ? String.valueOf((long) ongkir) : "");
+        etHargaBotolGalon.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
+        etPointsPerAmount.setText(String.valueOf((long) settingsDao.getPointsPerAmount()));
+        etPointsReward.setText(String.valueOf(settingsDao.getPointsRewardThreshold()));
+        etFollowupDays.setText(String.valueOf(settingsDao.getFollowupDays()));
+        etStockAlert.setText(String.valueOf(settingsDao.getStockAlert()));
+        boolean pointsEnabled = settingsDao.isPointsEnabled();
+        switchPoints.setChecked(pointsEnabled);
+        pointsConfigContainer.setVisibility(pointsEnabled ? View.VISIBLE : View.GONE);
+    }
+
     private void goNext() {
         int current = flipper.getDisplayedChild();
 
@@ -171,11 +175,8 @@ public class WizardActivity extends AppCompatActivity {
                 settingsDao.setDepotPhone(text(etDepotPhone));
                 break;
             case 2: // Harga & Ongkir
-                double ong = 0;
-                try { ong = Double.parseDouble(text(etDefaultOngkir)); } catch (Exception ignored) {}
-                settingsDao.setDefaultOngkir(ong);
-                double hargaBotol = 35000;
-                try { hargaBotol = Double.parseDouble(text(etHargaBotolGalon)); } catch (Exception ignored) {}
+                settingsDao.setDefaultOngkir(parseRupiah(text(etDefaultOngkir), 0));
+                double hargaBotol = parseRupiah(text(etHargaBotolGalon), 35000);
                 if (hargaBotol <= 0) hargaBotol = 35000;
                 settingsDao.setHargaBotolGalon(hargaBotol);
                 break;
@@ -183,8 +184,7 @@ public class WizardActivity extends AppCompatActivity {
                 boolean enabled = switchPoints.isChecked();
                 settingsDao.setPointsEnabled(enabled);
                 if (enabled) {
-                    double ppa = 10000;
-                    try { ppa = Double.parseDouble(text(etPointsPerAmount)); } catch (Exception ignored) {}
+                    double ppa = parseRupiah(text(etPointsPerAmount), 10000);
                     if (ppa <= 0) ppa = 10000;
                     settingsDao.setPointsPerAmount(ppa);
                     int reward = 100;
@@ -241,6 +241,18 @@ public class WizardActivity extends AppCompatActivity {
         startActivity(new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK));
         finish();
+    }
+
+    /** Teks nominal → rupiah; {@code def} bila kosong / tak valid. Pola ribuan ("15.000") dibaca sebagai
+     *  ribuan, bukan 15 rupiah — aturan yang sama dengan kolom harga di CustomerFormActivity. */
+    static double parseRupiah(String raw, double def) {
+        String s = raw != null ? raw.trim() : "";
+        s = s.matches("\\d{1,3}([.,]\\d{3})+") ? s.replaceAll("[.,]", "") : s.replace(",", ".");
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return def;
+        }
     }
 
     private String text(TextInputEditText et) {
@@ -420,19 +432,21 @@ public class WizardActivity extends AppCompatActivity {
         final SyncEngine engine = new SyncEngine(this);
         new Thread(() -> {
             SyncEngine.Result r;
+            boolean pulled = false;
             try {
                 r = engine.enroll(baseUrl, credential, deviceName);
                 // Pull-only: jangan otomatis push data lokal HP ini ke server saat baru diprovisioning
                 // (lihat doc SyncEngine.pullOnly) — cukup tarik data cabang supaya wizard bisa lanjut.
                 // Tarikan pertama boleh gagal: pendaftaran sudah sah, sinkron berkala melanjutkannya.
                 if (r.ok) {
-                    try { engine.pullOnly(); } catch (Throwable ignored) {}
+                    try { pulled = engine.pullOnly().ok; } catch (Throwable ignored) {}
                 }
             } catch (Throwable t) {
                 r = new SyncEngine.Result();
                 r.error = "Kesalahan internal: " + t;
             }
             final SyncEngine.Result fr = r;
+            final boolean hasBranchData = pulled;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 SyncEngine.Result r2 = fr;
@@ -441,7 +455,7 @@ public class WizardActivity extends AppCompatActivity {
                     if (tvProvisionStatus != null)
                         tvProvisionStatus.setText("Terhubung ke cabang "
                                 + engine.settings().getBranchName());
-                    showProvisionSuccess(engine.settings().getBranchName());
+                    showProvisionSuccess(engine.settings().getBranchName(), hasBranchData);
                 } else {
                     if (tvProvisionStatus != null)
                         tvProvisionStatus.setText("Gagal: " + r2.error);
@@ -456,12 +470,13 @@ public class WizardActivity extends AppCompatActivity {
         }).start();
     }
 
-    private void showProvisionSuccess(String branchName) {
-        new AlertDialog.Builder(this)
+    private void showProvisionSuccess(String branchName, boolean hasBranchData) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Perangkat Terhubung")
                 .setMessage("Berhasil terhubung ke cabang \"" + branchName + "\". "
-                        + "Data cabang akan tersinkron otomatis. Buka aplikasi sekarang, "
-                        + "atau lanjutkan setup untuk mengatur info depot di HP ini.")
+                        + "Data cabang akan tersinkron otomatis. " + (hasBranchData
+                        ? "Buka aplikasi sekarang, atau lanjutkan setup untuk mengatur info depot di HP ini."
+                        : "Info depot mengikuti setelan cabang."))
                 .setCancelable(false)
                 .setPositiveButton("Buka Aplikasi", (d, w) -> {
                     settingsDao.setWizardCompleted(true);
@@ -470,8 +485,10 @@ public class WizardActivity extends AppCompatActivity {
                                     | Intent.FLAG_ACTIVITY_CLEAR_TOP
                                     | Intent.FLAG_ACTIVITY_NEW_TASK));
                     finish();
-                })
-                .setNegativeButton("Lanjutkan Setup", null)
-                .show();
+                });
+        // Isian dimuat sebelum HP tersambung: segarkan dengan setelan cabang, kalau tidak nilai bawaan HP baru
+        // ikut tersimpan dan menimpa setelan seluruh cabang. Setelan itu belum tertarik → setup tak ditawarkan.
+        if (hasBranchData) b.setNegativeButton("Lanjutkan Setup", (d, w) -> fillFromSettings());
+        b.show();
     }
 }

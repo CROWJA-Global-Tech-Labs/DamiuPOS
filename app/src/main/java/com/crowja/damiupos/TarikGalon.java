@@ -1,6 +1,9 @@
 package com.crowja.damiupos;
 
 import android.app.Activity;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.text.InputType;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -64,7 +67,8 @@ import com.crowja.damiupos.sync.SyncScheduler;
  * saat checkbox dicentang, dilakukan sinkron BLOKING dulu (bukan sekadar memicu {@link
  * SyncScheduler#syncNow}) dan penghapusan hanya jalan kalau sinkron itu berhasil; kalau gagal
  * (offline/gagal jaringan), galonnya tetap tercatat tapi pelanggan TIDAK dihapus — staf tinggal
- * mengulang penghapusan lewat Detail Pelanggan begitu sinyal kembali.
+ * mengulang penghapusan lewat Detail Pelanggan begitu sinyal kembali. "Berhasil" berarti juga tak ada
+ * lagi transaksi pelanggan itu yang belum diterima server, lihat {@link #hasUnsentTrx}.
  */
 public final class TarikGalon {
 
@@ -337,6 +341,23 @@ public final class TarikGalon {
                 return;
             }
 
+            if (hasUnsentTrx(act, cust.getId())) {
+                act.runOnUiThread(() -> {
+                    if (act.isFinishing() || act.isDestroyed()) return;
+                    if (onSaved != null) onSaved.run();
+                    // Diarahkan ke Tarik Galon, bukan Detail Pelanggan: hanya di sini transaksi yang
+                    // belum terkirim diperiksa dulu. Dialog, karena Toast panjang terpotong 2 baris.
+                    new AlertDialog.Builder(act)
+                            .setTitle("Pelanggan belum dihapus")
+                            .setMessage(pullMsg + ".\n\nMasih ada transaksi pelanggan ini yang belum "
+                                    + "diterima server. Kalau dihapus sekarang, catatannya hilang. Coba "
+                                    + "lagi nanti lewat Tarik Galon: isi 0 galon dan centang hapus pelanggan.")
+                            .setPositiveButton("OK", null)
+                            .show();
+                });
+                return;
+            }
+
             cdao.delete(cust.getId());
             SyncScheduler.syncNow(act.getApplicationContext());   // dorong tombstone penghapusan segera
             act.runOnUiThread(() -> {
@@ -345,6 +366,21 @@ public final class TarikGalon {
                 if (onSaved != null) onSaved.run();
             });
         }).start();
+    }
+
+    /**
+     * Masih ada transaksi pelanggan ini yang belum diterima server? {@code Result.ok} saja tak cukup:
+     * baris yang dijawab "error" oleh server tetap synced=0 tanpa menggagalkan sinkronnya, dan
+     * menghapus pelanggan akan ikut melenyapkan baris itu (ON DELETE CASCADE).
+     */
+    private static boolean hasUnsentTrx(Context ctx, long customerId) {
+        SQLiteDatabase db = DatabaseHelper.getInstance(ctx).getReadableDatabase();
+        try (Cursor c = db.rawQuery("SELECT 1 FROM " + DatabaseHelper.TABLE_TRANSACTIONS
+                        + " WHERE " + DatabaseHelper.COL_CUSTOMER_ID + "=? AND "
+                        + DatabaseHelper.COL_SYNCED + "=0 LIMIT 1",
+                new String[]{String.valueOf(customerId)})) {
+            return c.moveToFirst();
+        }
     }
 
     /**
@@ -369,16 +405,24 @@ public final class TarikGalon {
     static int write(TransactionDao tdao, Customer cust, int qty, int promoRemaining, String assignedDevice, Double komisi) {
         int promoPart = Math.max(0, Math.min(qty, promoRemaining));
         int plainPart = qty - promoPart;
-        int written = 0;
-        if (promoPart > 0) {
-            written += insert(tdao, cust, promoPart,
-                    MARKER_PROMO + " " + promoPart + " galon ditarik dari pelanggan promosi", assignedDevice, komisi) ? promoPart : 0;
+        // Satu penarikan = satu transaksi DB: kalau baris kedua gagal, baris pertama ikut dibatalkan,
+        // supaya staf yang mengulang tak mencatat bagian promosinya dua kali.
+        SQLiteDatabase db = DatabaseHelper.getInstance(DamiuApplication.get()).getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (promoPart > 0 && !insert(tdao, cust, promoPart,
+                    MARKER_PROMO + " " + promoPart + " galon ditarik dari pelanggan promosi", assignedDevice, komisi)) {
+                return 0;
+            }
+            if (plainPart > 0 && !insert(tdao, cust, plainPart,
+                    MARKER + " " + plainPart + " galon ditarik dari pelanggan", assignedDevice, komisi)) {
+                return 0;
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
         }
-        if (plainPart > 0) {
-            written += insert(tdao, cust, plainPart,
-                    MARKER + " " + plainPart + " galon ditarik dari pelanggan", assignedDevice, komisi) ? plainPart : 0;
-        }
-        return written;
+        return promoPart + plainPart;
     }
 
     private static boolean insert(TransactionDao tdao, Customer cust, int qty, String note) {

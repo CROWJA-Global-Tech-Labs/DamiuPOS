@@ -235,6 +235,7 @@ public class TransactionDao {
             }
         }
         long id = dbHelper.syncInsert(db, DatabaseHelper.TABLE_TRANSACTIONS, values);
+        if (id <= 0) return id;   // gagal tersimpan → jangan klaim gift untuk transaksi yang tak ada
         // Gift pelanggan: JUAL untuk pelanggan tersimpan meng-klaim SEMUA gift pending-nya —
         // redeemed_at terisi + struk ditautkan (redeemed_transaction_uuid = sync_uuid transaksi ini)
         // → di-push balik ke server & tampil di struk. Non-JUAL / walk-in (customerId≤0) = no-op.
@@ -250,8 +251,8 @@ public class TransactionDao {
             }
             // Order yang masih masuk antrean delivery (PENDING/TERTUNDA) belum sungguh sampai ke
             // pelanggan — gift-nya baru DILEKATKAN, bukan "sungguh diberikan" (lihat CustomerGiftDao).
-            boolean queued = Transaction.DELIVERY_PENDING.equals(trx.getDeliveryStatus())
-                    || Transaction.DELIVERY_TERTUNDA.equals(trx.getDeliveryStatus());
+            // Dibaca dari nilai yang DITULIS: status PENDING diputuskan di atas, tak pernah disetel ke trx.
+            boolean queued = isQueuedForDelivery(values.getAsString(DatabaseHelper.COL_DELIVERY_STATUS));
             new CustomerGiftDao(dbHelper).redeemForTransaction(db, trx.getCustomerId(), trxUuid, operator, queued);
         }
         // Jaring pengaman integritas: kalau pelanggan ini belum ada di web dashboard
@@ -389,12 +390,13 @@ public class TransactionDao {
                 null, null, null)) {
             if (cc.moveToFirst()) {
                 String ca = cc.getString(0);
-                if (ca != null && ca.length() >= 10) regDay = ca.substring(0, 10);
+                ca = pairKey(ca);
+                if (ca.length() >= 10) regDay = ca.substring(0, 10);
             }
         }
         if (regDay == null) return false;
         String today = (currentTanggalIso != null && currentTanggalIso.length() >= 10)
-                ? currentTanggalIso.substring(0, 10)
+                ? pairKey(currentTanggalIso).substring(0, 10)
                 : DatabaseHelper.nowIso().substring(0, 10);
         if (today.compareTo(regDay) <= 0) return false;   // hari daftar / sebelumnya = bukan order ulang
         // Akuisisi = ada JUAL GRATIS (total 0) pada hari daftar pelanggan.
@@ -403,7 +405,7 @@ public class TransactionDao {
                 "SELECT COUNT(*) FROM " + DatabaseHelper.TABLE_TRANSACTIONS
                 + " WHERE " + DatabaseHelper.COL_CUSTOMER_ID + "=?"
                 + " AND " + DatabaseHelper.COL_TYPE + "='" + Transaction.TYPE_JUAL + "'"
-                + " AND substr(" + DatabaseHelper.COL_TANGGAL + ",1,10)=?"
+                + " AND " + localDate(DatabaseHelper.COL_TANGGAL) + "=?"
                 + " AND " + DatabaseHelper.COL_TOTAL_HARGA + "=0",
                 new String[]{String.valueOf(customerId), regDay})) {
             acquiredFree = c.moveToFirst() && c.getInt(0) > 0;
@@ -412,11 +414,11 @@ public class TransactionDao {
         // Tampilkan HANYA saat ORDER ULANG PERTAMA (hari repeat paling awal = hari ini) supaya popup
         // tidak muncul berulang tiap kali pelanggan yang sudah dikonversi order lagi ke depannya.
         try (Cursor c2 = db.rawQuery(
-                "SELECT MIN(substr(" + DatabaseHelper.COL_TANGGAL + ",1,10)) FROM "
+                "SELECT MIN(" + localDate(DatabaseHelper.COL_TANGGAL) + ") FROM "
                 + DatabaseHelper.TABLE_TRANSACTIONS
                 + " WHERE " + DatabaseHelper.COL_CUSTOMER_ID + "=?"
                 + " AND " + DatabaseHelper.COL_TYPE + "='" + Transaction.TYPE_JUAL + "'"
-                + " AND substr(" + DatabaseHelper.COL_TANGGAL + ",1,10) > ?",
+                + " AND " + localDate(DatabaseHelper.COL_TANGGAL) + " > ?",
                 new String[]{String.valueOf(customerId), regDay})) {
             String minRepeat = c2.moveToFirst() ? c2.getString(0) : null;
             return today.equals(minRepeat);
@@ -442,7 +444,7 @@ public class TransactionDao {
                 + " WHERE t." + DatabaseHelper.COL_CUSTOMER_ID + "=?"
                 + " AND t." + DatabaseHelper.COL_TYPE + "='" + Transaction.TYPE_JUAL + "'"
                 + " AND t." + DatabaseHelper.COL_TOTAL_HARGA + "=0"
-                + " AND substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10)=substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)"
+                + " AND " + localDate("t." + DatabaseHelper.COL_TANGGAL) + "=" + localDate("c." + DatabaseHelper.COL_CREATED_AT)
                 + " AND COALESCE(t." + DatabaseHelper.COL_CATATAN + ",'') NOT LIKE '%[PENCAIRAN KOMISI]%'",
                 new String[]{String.valueOf(customerId)})) {
             return c.moveToFirst() ? c.getInt(0) : 0;
@@ -478,7 +480,8 @@ public class TransactionDao {
         try (Cursor c = db.rawQuery(
                 "SELECT COUNT(*) FROM " + DatabaseHelper.TABLE_TRANSACTIONS
                         + " WHERE " + DatabaseHelper.COL_SYNCED + "=0"
-                        + " AND " + DatabaseHelper.COL_EDITED_AT + " <= datetime('now','-" + minAgeMinutes + " minutes')",
+                        + " AND " + Ts.localExpr(DatabaseHelper.COL_EDITED_AT)
+                        + " <= datetime('now','localtime','-" + minAgeMinutes + " minutes')",
                 null)) {
             return c.moveToFirst() ? c.getInt(0) : 0;
         }
@@ -845,6 +848,9 @@ public class TransactionDao {
                 t.setGalonOwnership(getStr(c, DatabaseHelper.COL_GALON_OWNERSHIP));
                 t.setCatatan(getStr(c, DatabaseHelper.COL_CATATAN));
                 t.setDeliveryStatus(getStr(c, DatabaseHelper.COL_DELIVERY_STATUS));
+                // Kunci pasangan galon kembali (getReturnedGalonForSale): tanpa ini isian awalnya selalu 0
+                // dan "Selesai" menghapus pengembalian yang sudah tercatat.
+                t.setTanggal(getStr(c, DatabaseHelper.COL_TANGGAL));
                 t.setDeliveryQueuedAt(getStr(c, DatabaseHelper.COL_DELIVERY_QUEUED_AT));
                 t.setDeliveryTertundaAt(getStr(c, DatabaseHelper.COL_DELIVERY_TERTUNDA_AT));
                 t.setOrderedAt(getStr(c, DatabaseHelper.COL_ORDERED_AT));
@@ -928,8 +934,8 @@ public class TransactionDao {
     }
 
     /** Tandai order Selesai: status DONE + waktu selesai = sekarang (durasi terhitung). */
-    public void markDelivered(long trxId) {
-        markDelivered(trxId, false);
+    public boolean markDelivered(long trxId) {
+        return markDelivered(trxId, false);
     }
 
     /**
@@ -937,9 +943,30 @@ public class TransactionDao {
      * & data pelanggan tak lengkap saat Selesaikan) juga menstempel credit_grace_until =
      * sekarang + 24 jam. Disinkron ke server; server yang mengeluarkan galonnya dari kredit staf
      * setelah tenggang lewat & data masih belum lengkap.
+     *
+     * <p>Order yang sudah DONE tak ditulis ulang: waktu selesai & nama penyelesai yang pertama adalah
+     * faktanya, dan menekan Selesai pada kartu basi tak boleh memindahkannya ke orang/jam lain.
+     *
+     * @return false bila ordernya sudah selesai atau tak ada lagi di HP ini
      */
-    public void markDelivered(long trxId, boolean revokeCredit) {
+    public boolean markDelivered(long trxId, boolean revokeCredit) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            try (Cursor c = db.query(DatabaseHelper.TABLE_TRANSACTIONS,
+                    new String[]{DatabaseHelper.COL_DELIVERY_STATUS},
+                    DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)}, null, null, null)) {
+                if (!c.moveToFirst() || Transaction.DELIVERY_DONE.equals(c.getString(0))) return false;
+            }
+            writeDelivered(db, trxId, revokeCredit);
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private void writeDelivered(SQLiteDatabase db, long trxId, boolean revokeCredit) {
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_DELIVERY_STATUS, Transaction.DELIVERY_DONE);
         v.put(DatabaseHelper.COL_DELIVERY_DONE_AT, DatabaseHelper.nowIso());
@@ -1001,6 +1028,10 @@ public class TransactionDao {
         }
     }
 
+    /** Order yang sudah Selesai jangan ditandai kotor lagi oleh ▶/Kembali yang terlambat. */
+    private static final String NOT_DONE =
+            "COALESCE(" + DatabaseHelper.COL_DELIVERY_STATUS + ",'')<>'" + Transaction.DELIVERY_DONE + "'";
+
     /**
      * ▶ JALANKAN pengiriman ini: stempel "sedang dikerjakan" (dashboard menyorot kartunya). Ditulis
      * lewat syncUpdate → baris jadi kotor & terdorong ke server pada sinkron berikutnya.
@@ -1014,7 +1045,7 @@ public class TransactionDao {
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_DELIVERY_STARTED_AT, DatabaseHelper.nowIso());
         dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
-                DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
+                DatabaseHelper.COL_TRX_ID + "=? AND " + NOT_DONE, new String[]{String.valueOf(trxId)});
     }
 
     /**
@@ -1037,6 +1068,18 @@ public class TransactionDao {
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_DELIVERY_STARTED_CLEARED_AT, DatabaseHelper.nowIso());
         dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
+                DatabaseHelper.COL_TRX_ID + "=? AND " + NOT_DONE, new String[]{String.valueOf(trxId)});
+    }
+
+    /**
+     * Keluarkan order dari rit karena SERVER yang mengubahnya (dijadwalkan ulang / batal / dipindah / selesai
+     * pihak lain). Tanpa stempel edit: baris lokal masih versi lama, jadi {@link #stopDelivery} di sini akan
+     * mendorong versi lama itu dan membatalkan keputusan server.
+     */
+    public void dropFromRun(long trxId) {
+        ContentValues v = new ContentValues();
+        v.put(DatabaseHelper.COL_DELIVERY_STARTED_CLEARED_AT, DatabaseHelper.nowIso());
+        dbHelper.getWritableDatabase().update(DatabaseHelper.TABLE_TRANSACTIONS, v,
                 DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
     }
 
@@ -1054,7 +1097,8 @@ public class TransactionDao {
         v.putNull(DatabaseHelper.COL_DELIVERY_STARTED_AT);
         v.putNull(DatabaseHelper.COL_DELIVERY_STARTED_CLEARED_AT);
         v.put(DatabaseHelper.COL_DELIVERY_SEQ, 0);
-        v.put(DatabaseHelper.COL_SYNCED, 1);
+        // synced TIDAK disentuh: baris yang masih menunggu terkirim (mis. galon/harga baru diubah) tetap
+        // harus terdorong — memaksanya 1 membuat perubahan itu hilang diam-diam.
         dbHelper.getWritableDatabase().update(DatabaseHelper.TABLE_TRANSACTIONS, v,
                 DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
     }
@@ -1071,7 +1115,8 @@ public class TransactionDao {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_DELIVERY_DEVICE_UUID, deviceUuid);
-        dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
+        // Update polos: edited_at baru pada salinan yang mungkin basi akan mengalahkan suntingan web di LWW.
+        db.update(DatabaseHelper.TABLE_TRANSACTIONS, v,
                 DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
     }
 
@@ -1420,26 +1465,96 @@ public class TransactionDao {
     public void setPickupQty(long id, int qty) {
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_JUMLAH_GALON, Math.max(0, qty));
-        v.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.nowIso());
+        v.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
         v.put(DatabaseHelper.COL_SYNCED, 0);
         dbHelper.getWritableDatabase().update(DatabaseHelper.TABLE_TRANSACTIONS, v,
                 DatabaseHelper.COL_TRX_ID + "=? AND " + DatabaseHelper.COL_TYPE + "='" + Transaction.TYPE_KEMBALI + "'",
                 new String[]{String.valueOf(id)});
     }
 
+    /**
+     * Hapus (void) transaksi beserta semua yang LAHIR darinya — cermin
+     * {@code TransactionController::voidTransaction} di web. Server hanya menghapus baris yang tombstone-nya
+     * dikirim, jadi hutang, pemakaian cashback, dan galon kembali berpasangan harus dibatalkan di sini.
+     *
+     * <p>Pencairan saldo komisi ("[SALDO KOMISI Rp X]") tak ikut: barisnya tak bertaut transaksi, di web pun begitu.
+     */
     public int delete(long id) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
-        String trxUuid = getSyncUuidById(id);
-        // Penjualannya batal → piutang yang lahir dari penjualan itu ikut batal. Tombstone (bukan
-        // hard delete) supaya penghapusannya menyebar ke server & perangkat lain; baris PEMBAYARAN
-        // tak disentuh (cicilan yang terlanjur diterima tetap fakta, sisa hutang jatuh ke 0 sendiri).
-        new CustomerDebtDao(dbHelper).voidForTransaction(trxUuid);
-        // 🎁 Gift yang baru DILEKATKAN ke penjualan ini dilepas SEBELUM barisnya hilang — tanpa ini
-        // gift menunjuk transaksi yang sudah dihapus dan lenyap selamanya dari daftar pending.
-        releaseAttachedGifts(db, id, trxUuid);
-        return dbHelper.syncDelete(db, DatabaseHelper.TABLE_TRANSACTIONS, "transactions",
-                DatabaseHelper.COL_TRX_ID + "=?",
-                new String[]{String.valueOf(id)});
+        db.beginTransaction();
+        try {
+            String trxUuid = getSyncUuidById(id);
+            // Penjualannya batal → piutang yang lahir dari penjualan itu ikut batal. Tombstone (bukan
+            // hard delete) supaya penghapusannya menyebar ke server & perangkat lain; baris PEMBAYARAN
+            // tak disentuh (cicilan yang terlanjur diterima tetap fakta, sisa hutang jatuh ke 0 sendiri).
+            new CustomerDebtDao(dbHelper).voidForTransaction(trxUuid);
+            // Saldo cashback yang membayarnya kembali ke pelanggan.
+            new CustomerCashbackDao(dbHelper).voidUsageForTransaction(trxUuid);
+            // Galon kembali berpasangan: penjualannya batal, pengembaliannya tak boleh tetap terhitung.
+            for (long kid : pairedReturnIds(db, id)) {
+                dbHelper.syncDelete(db, DatabaseHelper.TABLE_TRANSACTIONS, "transactions",
+                        DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(kid)});
+            }
+            // 🎁 Gift yang baru DILEKATKAN ke penjualan ini dilepas SEBELUM barisnya hilang — tanpa ini
+            // gift menunjuk transaksi yang sudah dihapus dan lenyap selamanya dari daftar pending.
+            releaseAttachedGifts(db, id, trxUuid);
+            int n = dbHelper.syncDelete(db, DatabaseHelper.TABLE_TRANSACTIONS, "transactions",
+                    DatabaseHelper.COL_TRX_ID + "=?",
+                    new String[]{String.valueOf(id)});
+            db.setTransactionSuccessful();
+            return n;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /**
+     * Syarat SQL baris KEMBALI pasangan sebuah JUAL: pelanggan + waktu + penanda catatan. Waktunya
+     * dibandingkan sebagai WAKTU LOKAL — salinan yang ditarik dari server berbentuk "…T…Z", sedangkan yang
+     * ditulis HP memakai jam dinding, jadi pasangan yang sama bisa berbeda teks.
+     * Argumen: customer_id, lalu tanggal JUAL lewat {@link #pairKey}.
+     */
+    private static final String PAIRED_RETURN_WHERE = DatabaseHelper.COL_CUSTOMER_ID + "=? AND "
+            + DatabaseHelper.COL_TYPE + "='" + Transaction.TYPE_KEMBALI + "' AND "
+            + Ts.localExpr(DatabaseHelper.COL_TANGGAL) + "=?"
+            + " AND (" + DatabaseHelper.COL_CATATAN + "='Tukar botol galon' OR "
+            + DatabaseHelper.COL_CATATAN + " LIKE 'Galon kembali dari penjualan%')";
+
+    /** Stempel dalam waktu lokal, bentuk yang dibandingkan {@link Ts#localExpr}; tak terurai → apa adanya. */
+    private static String pairKey(String tanggal) {
+        String local = Ts.local(tanggal);
+        return !local.isEmpty() ? local : (tanggal != null ? tanggal : "");
+    }
+
+    /**
+     * _id KEMBALI berpasangan milik JUAL {@code jualId}. Kosong bila ada JUAL LAIN pelanggan itu pada detik
+     * yang sama: tanpa kunci eksplisit tak bisa dipastikan pengembalian itu milik yang mana.
+     */
+    private List<Long> pairedReturnIds(SQLiteDatabase db, long jualId) {
+        List<Long> ids = new ArrayList<>();
+        long customerId = 0;
+        String tanggal = "";
+        try (Cursor c = db.query(DatabaseHelper.TABLE_TRANSACTIONS,
+                new String[]{DatabaseHelper.COL_TYPE, DatabaseHelper.COL_CUSTOMER_ID, DatabaseHelper.COL_TANGGAL},
+                DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(jualId)}, null, null, null)) {
+            if (c.moveToFirst() && Transaction.TYPE_JUAL.equals(c.getString(0))) {
+                customerId = c.getLong(1);
+                tanggal = pairKey(c.getString(2));
+            }
+        }
+        if (customerId <= 0 || tanggal.isEmpty()) return ids;
+        String[] args = {String.valueOf(customerId), tanggal};
+        try (Cursor c = db.rawQuery("SELECT COUNT(DISTINCT COALESCE(" + DatabaseHelper.COL_SYNC_UUID + ","
+                + DatabaseHelper.COL_TRX_ID + ")) FROM " + DatabaseHelper.TABLE_TRANSACTIONS + " WHERE "
+                + DatabaseHelper.COL_CUSTOMER_ID + "=? AND " + DatabaseHelper.COL_TYPE + "='" + Transaction.TYPE_JUAL
+                + "' AND " + Ts.localExpr(DatabaseHelper.COL_TANGGAL) + "=?", args)) {
+            if (c.moveToFirst() && c.getInt(0) > 1) return ids;
+        }
+        try (Cursor c = db.query(DatabaseHelper.TABLE_TRANSACTIONS, new String[]{DatabaseHelper.COL_TRX_ID},
+                PAIRED_RETURN_WHERE, args, null, null, DatabaseHelper.COL_TRX_ID)) {
+            while (c.moveToNext()) ids.add(c.getLong(0));
+        }
+        return ids;
     }
 
     /** Leg saudara kandidat ahli waris gift (lihat {@link #pickGiftHeir}). */
@@ -1597,10 +1712,27 @@ public class TransactionDao {
                                        String paymentMethod, boolean cashBon, Double paidAmount,
                                        String cashBonReason, String byName) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            int n = adjustDelivery(db, trxId, items, returnQty, paymentMethod, cashBon, paidAmount,
+                    cashBonReason, byName);
+            db.setTransactionSuccessful();
+            return n;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private int adjustDelivery(SQLiteDatabase db, long trxId, java.util.List<TransactionItem> items, int returnQty,
+                               String paymentMethod, boolean cashBon, Double paidAmount,
+                               String cashBonReason, String byName) {
         Transaction t = getById(trxId);
         if (t == null) return 0;
 
-        if (items == null || items.isEmpty()) items = t.getItems();
+        // Item tak dikirim = tak dikoreksi: galon, total, dan kolom botol tersimpan dipakai apa adanya (sama
+        // dengan DeliveryFinalize). Menghitung ulang dari baris bisa menggeser angka yang tak diubah siapa pun.
+        boolean corrected = items != null && !items.isEmpty();
+        if (!corrected) items = t.getItems();
         int galon = 0;      // galon AIR — baris 🍶 botol tak dihitung (kind ikut terbawa lewat fromJson/toJson)
         int bottles = 0;
         double itemTotal = 0;
@@ -1608,7 +1740,7 @@ public class TransactionDao {
             for (TransactionItem it : items) {
                 if (it == null || it.jumlah <= 0) continue;
                 if (it.isBottle()) bottles += it.jumlah;
-                else galon += it.jumlah;
+                else if (!it.isFreeSuffix()) galon += it.jumlah;   // baris "(Bonus)" tak masuk jumlah_galon
                 itemTotal += it.getSubtotal();
             }
         }
@@ -1626,6 +1758,7 @@ public class TransactionDao {
         double total = itemTotal + ongkir
                 + (legacyBottles > 0 ? Math.max(0, t.getHargaBotolGalon()) * legacyBottles : 0);
         total -= Math.min(Math.max(0, t.getDiskon()), Math.max(0, total));   // diskon tersimpan tetap berlaku
+        if (!corrected) total = t.getTotalHarga();
 
         // CASH BON = pintasan "diterima Rp0". Bila paidAmount tak dikirim sama sekali (jalur lama),
         // jatuh ke perilaku HUTANG-eksplisit: piutang penuh hanya bila dropdown pembayarannya HUTANG.
@@ -1643,12 +1776,17 @@ public class TransactionDao {
         // hanya penjualan lokasi ini — jadi bayar pas subtotal di sana BUKAN "bayar sebagian". priorDebt
         // tetap batas pelunasan sukarela (toOldDebt di bawah), sama dengan $oldDebtCap di web.
         double doorPrior = t.isCheckoutLeg() && !oldDebtDoor(t).here ? 0 : priorDebt;
+        CustomerCashbackDao cashbackDao = new CustomerCashbackDao(dbHelper);
+        if (corrected) {
+            cashbackDao.capUsageForTransaction(trxUuid,
+                    total - com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(t.getCatatan()));
+        }
         // Saldo cashback / saldo komisi yang SUDAH membayar order ini bukan tagihan pintu: uang diterima
         // dibandingkan dengan saleDue (total − saldo), bukan total_harga — total_harga sendiri tetap utuh.
         // ALOKASI: penjualan HARI INI dilunasi lebih dulu, sisanya baru menutup hutang lama. Keputusannya
         // (hutang, penanda, metode bayar) murni di DoorSettlement.settleOrder supaya teruji di JVM.
         com.crowja.damiupos.util.DoorSettlement.Outcome out = com.crowja.damiupos.util.DoorSettlement.settleOrder(
-                total, new CustomerCashbackDao(dbHelper).usedForTransaction(trxUuid), t.getCatatan(),
+                total, cashbackDao.usedForTransaction(trxUuid), t.getCatatan(),
                 doorPrior, priorDebt, received, payment, cashBonReason);
         double owed = out.pay.owed;
         double toOldDebt = out.pay.toOldDebt;
@@ -1656,20 +1794,22 @@ public class TransactionDao {
         String note = out.note;
 
         ContentValues v = new ContentValues();
-        v.put(DatabaseHelper.COL_ITEMS_JSON, TransactionItem.listToJson(items));
-        // 🍶 jumlah_galon = galon air (botol saja: qty botol), kolom botol mengikuti baris BOTOL — cermin
-        // BottleLine::deriveOnSave server. Baris botol dihapus → botol_qty 0 (push membuang NULL).
-        v.put(DatabaseHelper.COL_JUMLAH_GALON, galon > 0 ? galon : bottles);
-        if (bottles > 0) {
-            v.put(DatabaseHelper.COL_BOTOL_QTY, bottles);
-            v.put(DatabaseHelper.COL_HARGA_BOTOL, TransactionItem.bottleUnitPrice(items));
-            v.put(DatabaseHelper.COL_GALON_OWNERSHIP,
-                    TransactionItem.deriveOwnership(t.getGalonOwnership(), galon, bottles));
-        } else if (t.getBotolQty() != null) {
-            v.put(DatabaseHelper.COL_BOTOL_QTY, 0);
-            v.put(DatabaseHelper.COL_HARGA_BOTOL, 0);
+        if (corrected) {
+            v.put(DatabaseHelper.COL_ITEMS_JSON, TransactionItem.listToJson(items));
+            // 🍶 jumlah_galon = galon air (botol saja: qty botol), kolom botol mengikuti baris BOTOL — cermin
+            // BottleLine::deriveOnSave server. Baris botol dihapus → botol_qty 0 (push membuang NULL).
+            v.put(DatabaseHelper.COL_JUMLAH_GALON, galon > 0 ? galon : bottles);
+            if (bottles > 0) {
+                v.put(DatabaseHelper.COL_BOTOL_QTY, bottles);
+                v.put(DatabaseHelper.COL_HARGA_BOTOL, TransactionItem.bottleUnitPrice(items));
+                v.put(DatabaseHelper.COL_GALON_OWNERSHIP,
+                        TransactionItem.deriveOwnership(t.getGalonOwnership(), galon, bottles));
+            } else if (t.getBotolQty() != null) {
+                v.put(DatabaseHelper.COL_BOTOL_QTY, 0);
+                v.put(DatabaseHelper.COL_HARGA_BOTOL, 0);
+            }
+            v.put(DatabaseHelper.COL_TOTAL_HARGA, total);
         }
-        v.put(DatabaseHelper.COL_TOTAL_HARGA, total);
         if (payment != null && !payment.isEmpty()) v.put(DatabaseHelper.COL_PAYMENT_METHOD, payment);
         v.put(DatabaseHelper.COL_CATATAN, note);
         // Penanda "pernah diubah manual" → badge di antrian web & HP, sama seperti Edit Transaksi.
@@ -1705,7 +1845,13 @@ public class TransactionDao {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         Transaction t = getById(trxId);
         if (t == null) return 0;
-        syncPairedReturn(db, t, returnQty);
+        db.beginTransaction();
+        try {
+            syncPairedReturn(db, t, returnQty);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
         return 1;
     }
 
@@ -1745,15 +1891,11 @@ public class TransactionDao {
         if (tanggal == null || tanggal.isEmpty()) return;
         qty = Math.max(0, qty);
 
-        String where = DatabaseHelper.COL_CUSTOMER_ID + "=? AND " + DatabaseHelper.COL_TYPE + "=?"
-                + " AND " + DatabaseHelper.COL_TANGGAL + "=?"
-                + " AND (" + DatabaseHelper.COL_CATATAN + " = 'Tukar botol galon'"
-                + "      OR " + DatabaseHelper.COL_CATATAN + " LIKE 'Galon kembali dari penjualan%')";
-        String[] args = new String[]{String.valueOf(jual.getCustomerId()), Transaction.TYPE_KEMBALI, tanggal};
+        String[] args = new String[]{String.valueOf(jual.getCustomerId()), pairKey(tanggal)};
 
         long existingId = -1;
         Cursor c = db.query(DatabaseHelper.TABLE_TRANSACTIONS, new String[]{DatabaseHelper.COL_TRX_ID},
-                where, args, null, null, DatabaseHelper.COL_TRX_ID + " ASC", "1");
+                PAIRED_RETURN_WHERE, args, null, null, DatabaseHelper.COL_TRX_ID + " ASC", "1");
         try {
             if (c.moveToFirst()) existingId = c.getLong(0);
         } finally {
@@ -1782,41 +1924,56 @@ public class TransactionDao {
 
     public int updatePaymentMethod(long trxId, String method) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
-        ContentValues v = new ContentValues();
-        v.put(DatabaseHelper.COL_PAYMENT_METHOD, method);
-        int n = dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
-                DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
-        // Ganti metode bayar ke/dari "HUTANG" mengubah piutang → selaraskan buku besarnya, kalau
-        // tidak edit akan meninggalkan piutang hantu (atau menagih penjualan yang sudah dibayar).
-        syncDebtForTransaction(db, trxId, method);
-        return n;
+        db.beginTransaction();
+        try {
+            ContentValues v = new ContentValues();
+            v.put(DatabaseHelper.COL_PAYMENT_METHOD, method);
+            int n = dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
+                    DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
+            // Ganti metode bayar ke/dari "HUTANG" mengubah piutang → selaraskan buku besarnya, kalau
+            // tidak edit akan meninggalkan piutang hantu (atau menagih penjualan yang sudah dibayar).
+            syncDebtForTransaction(db, trxId);
+            db.setTransactionSuccessful();
+            return n;
+        } finally {
+            db.endTransaction();
+        }
     }
 
-    /** Baca pelanggan + total transaksi lalu serahkan penyelarasan ke CustomerDebtDao. */
-    private void syncDebtForTransaction(SQLiteDatabase db, long trxId, String method) {
+    /**
+     * Selaraskan piutang transaksi dengan keadaannya SEKARANG (pelanggan, total, metode, penanda bayar
+     * sebagian) — dipanggil sesudah barisnya ditulis. Cermin {@code App\Support\SaleDue::owed} di web.
+     */
+    private void syncDebtForTransaction(SQLiteDatabase db, long trxId) {
         long customerId = -1;
         double total = 0;
-        String catatan = null;
+        String catatan = null, method = null;
         Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_CUSTOMER_ID + ", "
-                        + DatabaseHelper.COL_TOTAL_HARGA + ", " + DatabaseHelper.COL_CATATAN
+                        + DatabaseHelper.COL_TOTAL_HARGA + ", " + DatabaseHelper.COL_CATATAN + ", "
+                        + DatabaseHelper.COL_PAYMENT_METHOD
                         + " FROM " + DatabaseHelper.TABLE_TRANSACTIONS
-                        + " WHERE " + DatabaseHelper.COL_TRX_ID + "=?",
+                        + " WHERE " + DatabaseHelper.COL_TRX_ID + "=? AND " + DatabaseHelper.COL_TYPE + "='"
+                        + Transaction.TYPE_JUAL + "'",
                 new String[]{String.valueOf(trxId)});
         try {
-            if (c.moveToFirst()) {
-                customerId = c.getLong(0);
-                total = c.getDouble(1);
-                catatan = c.isNull(2) ? null : c.getString(2);
-            }
+            if (!c.moveToFirst()) return;
+            customerId = c.getLong(0);
+            total = c.getDouble(1);
+            catatan = c.isNull(2) ? null : c.getString(2);
+            method = c.isNull(3) ? null : c.getString(3);
         } finally {
             c.close();
         }
         // Hutangnya hanya bagian yang BELUM dibayar saldo cashback / saldo komisi — bukan total_harga.
         String uuid = getSyncUuidById(trxId);
+        double saldoKomisi = com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(catatan);
+        CustomerCashbackDao cashbackDao = new CustomerCashbackDao(dbHelper);
+        cashbackDao.capUsageForTransaction(uuid, total - saldoKomisi);
         double due = com.crowja.damiupos.util.DoorSettlement.saleDue(total,
-                new CustomerCashbackDao(dbHelper).usedForTransaction(uuid),
-                com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(catatan));
-        new CustomerDebtDao(dbHelper).syncForTransaction(customerId, uuid, method, due, null);
+                cashbackDao.usedForTransaction(uuid), saldoKomisi);
+        double owed = com.crowja.damiupos.util.DoorSettlement.owedNow(due, catatan, method);
+        new CustomerDebtDao(dbHelper).syncForTransaction(customerId, uuid,
+                owed > 0 ? Transaction.PAY_HUTANG : method, owed, null);
     }
 
     /** Edit terbatas (staf operator): PINDAHKAN transaksi ke pelanggan lain (ubah "kolom nama
@@ -1825,10 +1982,29 @@ public class TransactionDao {
      *  ter-update. syncUpdate bump edited_at + synced=0 → LWW. Nominal/total tidak berubah. */
     public int updateCustomerId(long trxId, long newCustomerId) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
-        ContentValues v = new ContentValues();
-        v.put(DatabaseHelper.COL_CUSTOMER_ID, newCustomerId);
-        return dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
-                DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
+        db.beginTransaction();
+        try {
+            // Galon kembali berpasangan ikut pindah (dicari SEBELUM pelanggannya berubah), begitu juga
+            // piutangnya — kalau tidak, pelanggan lama tetap ditagih & saldo galon keduanya salah.
+            List<Long> paired = pairedReturnIds(db, trxId);
+            ContentValues v = new ContentValues();
+            v.put(DatabaseHelper.COL_CUSTOMER_ID, newCustomerId);
+            int n = dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
+                    DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
+            if (n > 0) {
+                for (long kid : paired) {
+                    ContentValues kv = new ContentValues();
+                    kv.put(DatabaseHelper.COL_CUSTOMER_ID, newCustomerId);
+                    dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, kv,
+                            DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(kid)});
+                }
+                syncDebtForTransaction(db, trxId);
+            }
+            db.setTransactionSuccessful();
+            return n;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     /** Edit terbatas (staf operator): ubah jumlah galon pada transaksi KEMBALI (galon dikembalikan).
@@ -1855,8 +2031,16 @@ public class TransactionDao {
                 com.crowja.damiupos.model.TransactionItem.listToJson(items));
         v.put(DatabaseHelper.COL_TOTAL_HARGA, totalHarga);
         v.put(DatabaseHelper.COL_JUMLAH_GALON, jumlahGalon);
-        return dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
-                DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
+        db.beginTransaction();
+        try {
+            int n = dbHelper.syncUpdate(db, DatabaseHelper.TABLE_TRANSACTIONS, v,
+                    DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(trxId)});
+            syncDebtForTransaction(db, trxId);   // total turun → piutangnya ikut turun
+            db.setTransactionSuccessful();
+            return n;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     /**
@@ -1974,12 +2158,8 @@ public class TransactionDao {
         Cursor c = db.rawQuery(
                 "SELECT COALESCE(SUM(" + DatabaseHelper.COL_JUMLAH_GALON + "), 0) FROM "
                         + DatabaseHelper.TABLE_TRANSACTIONS
-                        + " WHERE " + DatabaseHelper.COL_CUSTOMER_ID + " = ?"
-                        + " AND " + DatabaseHelper.COL_TYPE + " = ?"
-                        + " AND " + DatabaseHelper.COL_TANGGAL + " = ?"
-                        + " AND (" + DatabaseHelper.COL_CATATAN + " = 'Tukar botol galon'"
-                        + "      OR " + DatabaseHelper.COL_CATATAN + " LIKE 'Galon kembali dari penjualan%')",
-                new String[]{String.valueOf(customerId), Transaction.TYPE_KEMBALI, tanggal});
+                        + " WHERE " + PAIRED_RETURN_WHERE,
+                new String[]{String.valueOf(customerId), pairKey(tanggal)});
         int n = 0;
         if (c.moveToFirst()) n = c.getInt(0);
         c.close();
@@ -1995,7 +2175,7 @@ public class TransactionDao {
                 "JOIN customers c ON t.customer_id = c._id " +
                 "LEFT JOIN products p ON t.product_id = p._id " +
                 "WHERE t.customer_id = ? " +
-                "ORDER BY t.tanggal DESC";
+                "ORDER BY " + Ts.localExpr("t.tanggal") + " DESC";
         Cursor cursor = db.rawQuery(query, new String[]{String.valueOf(customerId)});
         while (cursor.moveToNext()) {
             list.add(cursorToTransaction(cursor));
@@ -2103,7 +2283,7 @@ public class TransactionDao {
     public String getLastJualTanggal(long customerId) {
         Cursor cursor = dbHelper.getReadableDatabase().rawQuery("SELECT tanggal FROM transactions " +
                 "WHERE type='JUAL' AND customer_id=? AND (delivery_status IS NULL OR delivery_status != ?) " +
-                "ORDER BY tanggal DESC, _id DESC LIMIT 1",
+                "ORDER BY " + Ts.localExpr("tanggal") + " DESC, _id DESC LIMIT 1",
                 new String[]{String.valueOf(customerId), Transaction.DELIVERY_TERTUNDA});
         String t = cursor.moveToFirst() ? cursor.getString(0) : null;
         cursor.close();
@@ -2115,7 +2295,7 @@ public class TransactionDao {
         String query = "SELECT items_json FROM transactions " +
                 "WHERE type='JUAL' AND customer_id=? " +
                 "AND (delivery_status IS NULL OR delivery_status != ?) " +
-                "ORDER BY tanggal DESC, _id DESC LIMIT 1";
+                "ORDER BY " + Ts.localExpr("tanggal") + " DESC, _id DESC LIMIT 1";
         Cursor cursor = db.rawQuery(query, new String[]{
                 String.valueOf(customerId), Transaction.DELIVERY_TERTUNDA});
         List<String> names = new ArrayList<>();
@@ -2148,7 +2328,7 @@ public class TransactionDao {
         String q = "SELECT ongkir FROM transactions WHERE type='JUAL' AND customer_id=? "
                 + "AND ongkir_type=? AND ongkir>0"
                 + (destName != null ? " AND COALESCE(delivery_dest_name,'')=?" : "")
-                + " ORDER BY tanggal DESC, _id DESC LIMIT 1";
+                + " ORDER BY " + Ts.localExpr("tanggal") + " DESC, _id DESC LIMIT 1";
         String[] args = destName != null
                 ? new String[]{String.valueOf(customerId), Transaction.ONGKIR_PER_GALON, destName}
                 : new String[]{String.valueOf(customerId), Transaction.ONGKIR_PER_GALON};
@@ -2223,9 +2403,9 @@ public class TransactionDao {
         List<Transaction> list = new ArrayList<>();
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String where = "customer_id=? AND type='JUAL'" +
-                (since != null && !since.isEmpty() ? " AND tanggal >= ?" : "");
+                (since != null && !since.isEmpty() ? " AND " + Ts.localExpr("tanggal") + " >= ?" : "");
         String[] args = since != null && !since.isEmpty()
-                ? new String[]{String.valueOf(customerId), since}
+                ? new String[]{String.valueOf(customerId), pairKey(since)}
                 : new String[]{String.valueOf(customerId)};
         Cursor cursor = db.query(DatabaseHelper.TABLE_TRANSACTIONS, null,
                 where, args, null, null, "tanggal DESC");
@@ -2253,14 +2433,16 @@ public class TransactionDao {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String rid = String.valueOf(resellerId);
         StringBuilder where = new StringBuilder(
-                "type='JUAL' AND (" + DatabaseHelper.COL_TRX_RESELLER_ID + "=? " +
+                // Tertunda belum jadi penjualan, PENDING sudah — aturan yang sama dengan ResellerSaldo di web.
+                "type='JUAL' AND COALESCE(" + DatabaseHelper.COL_DELIVERY_STATUS + ",'')<>'TERTUNDA' AND (" +
+                DatabaseHelper.COL_TRX_RESELLER_ID + "=? " +
                 "OR (customer_id=? AND COALESCE(" + DatabaseHelper.COL_TRX_RESELLER_ID + ",0)=0))");
         List<String> args = new ArrayList<>();
         args.add(rid);
         args.add(rid);
         if (since != null && !since.isEmpty()) {
-            where.append(" AND tanggal >= ?");
-            args.add(since);
+            where.append(" AND ").append(Ts.localExpr("tanggal")).append(" >= ?");
+            args.add(pairKey(since));
         }
         Cursor cursor = db.query(DatabaseHelper.TABLE_TRANSACTIONS, null,
                 where.toString(), args.toArray(new String[0]), null, null, "tanggal DESC");
@@ -2315,13 +2497,26 @@ public class TransactionDao {
                 "JOIN customers c ON t.customer_id = c._id " +
                 "LEFT JOIN products p ON t.product_id = p._id " +
                 "WHERE " + localDate("t.tanggal") + " >= ? AND " + localDate("t.tanggal") + " <= ? " +
-                "ORDER BY t.tanggal ASC";
+                "ORDER BY " + localDt("t.tanggal") + " ASC";
         Cursor cursor = db.rawQuery(query, new String[]{startDate, endDate});
         while (cursor.moveToNext()) {
-            list.add(cursorToTransaction(cursor));
+            Transaction t = cursorToTransaction(cursor);
+            // Laporan shift & penjualan air menyaring order yang belum diantar lewat status ini.
+            mapByIdDelivery(t, reader(cursor));
+            list.add(t);
         }
         cursor.close();
         return list;
+    }
+
+    /** {@link #getByDateRange} tanpa order yang belum diantar — populasi yang sama dengan {@link #getSummaryByDateRange}. */
+    public List<Transaction> getCompletedByDateRange(String startDate, String endDate) {
+        List<Transaction> out = new ArrayList<>();
+        for (Transaction t : getByDateRange(startDate, endDate)) {
+            String ds = t.getDeliveryStatus();
+            if (ds == null || Transaction.DELIVERY_DONE.equals(ds)) out.add(t);
+        }
+        return out;
     }
 
     /**
@@ -2360,7 +2555,7 @@ public class TransactionDao {
     public double[] getSummaryByDateRange(String startDate, String endDate) {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT COUNT(*), " +
-                "COALESCE(SUM(CASE WHEN type='JUAL' THEN jumlah_galon ELSE 0 END),0), " +
+                "COALESCE(SUM(CASE WHEN type='JUAL' THEN " + waterGalonSql("transactions") + " ELSE 0 END),0), " +
                 "COALESCE(SUM(CASE WHEN type='KEMBALI' THEN jumlah_galon ELSE 0 END),0), " +
                 "COALESCE(SUM(CASE WHEN type='JUAL' THEN total_harga ELSE 0 END),0) " +
                 "FROM transactions " +
@@ -2386,7 +2581,7 @@ public class TransactionDao {
         List<String[]> list = new ArrayList<>();
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT " + localMonth("tanggal") + " AS bulan, " +
-                "COALESCE(SUM(jumlah_galon),0) AS total_galon, " +
+                "COALESCE(SUM(" + waterGalonSql("transactions") + "),0) AS total_galon, " +
                 "COALESCE(SUM(total_harga),0) AS total_pendapatan " +
                 "FROM transactions " +
                 "WHERE type='JUAL' AND COALESCE(catatan,'') NOT LIKE '%[PENCAIRAN KOMISI]%' AND "
@@ -2411,7 +2606,7 @@ public class TransactionDao {
         List<String[]> list = new ArrayList<>();
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String query = "SELECT strftime('%d', " + localDt("tanggal") + ") AS hari, " +
-                "COALESCE(SUM(jumlah_galon),0) AS total_galon, " +
+                "COALESCE(SUM(" + waterGalonSql("transactions") + "),0) AS total_galon, " +
                 "COALESCE(SUM(total_harga),0) AS total_pendapatan " +
                 "FROM transactions " +
                 "WHERE type='JUAL' AND COALESCE(catatan,'') NOT LIKE '%[PENCAIRAN KOMISI]%' AND "

@@ -80,6 +80,8 @@ public class ExpenseFormActivity extends AppCompatActivity {
     private ExpenseDao expenseDao;
     private String currentPhotoPath;
     private String originalPhotoPath;   // foto nota saat form dibuka (edit) — utk deteksi penggantian
+    /** File tujuan kamera yang sedang terbuka — baru jadi currentPhotoPath bila benar-benar terisi. */
+    private String pendingCameraPath;
     private long editingId = 0;
     private com.google.android.material.button.MaterialButtonToggleGroup toggleJenis;
     private com.google.android.material.textfield.TextInputLayout tilFuelLiter, tilOdometer;
@@ -231,6 +233,7 @@ public class ExpenseFormActivity extends AppCompatActivity {
                     Toast.LENGTH_SHORT).show();
             return;
         }
+        pendingCameraPath = photoFile.getAbsolutePath();
         Uri photoURI = FileProvider.getUriForFile(this,
                 getApplicationContext().getPackageName() + ".fileprovider",
                 photoFile);
@@ -255,9 +258,7 @@ public class ExpenseFormActivity extends AppCompatActivity {
         String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         String fileName = "EXPENSE_" + timeStamp;
         File storageDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-        File image = File.createTempFile(fileName, ".jpg", storageDir);
-        currentPhotoPath = image.getAbsolutePath();
-        return image;
+        return File.createTempFile(fileName, ".jpg", storageDir);
     }
 
     @Override
@@ -274,23 +275,36 @@ public class ExpenseFormActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_CAMERA) {
+            String captured = pendingCameraPath;
+            pendingCameraPath = null;
+            if (captured == null) return;
+            if (resultCode == RESULT_OK && new File(captured).length() > 0) {
+                currentPhotoPath = captured;
+                showFotoPreview(loadRotatedBitmap(currentPhotoPath));
+            } else {
+                // Batal memotret: buang file kosongnya saja. Foto nota yang sudah ada tetap dipakai —
+                // dulu path-nya tertimpa file kosong ini dan foto lama terhapus saat Simpan.
+                try { new File(captured).delete(); } catch (Exception ignored) {}
+            }
+            return;
+        }
         if (resultCode != RESULT_OK) return;
 
-        if (requestCode == REQUEST_CAMERA) {
-            if (currentPhotoPath != null) {
-                showFotoPreview(loadRotatedBitmap(currentPhotoPath));
-            }
-        } else if (requestCode == REQUEST_PICK_IMAGE && data != null) {
+        if (requestCode == REQUEST_PICK_IMAGE && data != null) {
             Uri uri = data.getData();
             if (uri == null) return;
+            File dest = null;
             try {
-                File dest = createImageFile();
+                dest = createImageFile();
                 copyUriToFile(uri, dest);
-                showFotoPreview(loadRotatedBitmap(currentPhotoPath));
+                showFotoPreview(loadRotatedBitmap(dest.getAbsolutePath()));
+                currentPhotoPath = dest.getAbsolutePath();
             } catch (Exception ex) {
                 Toast.makeText(this, "Gagal salin foto: " + ex.getMessage(),
                         Toast.LENGTH_SHORT).show();
-                currentPhotoPath = null;
+                // Foto sebelumnya (bila ada) tetap dipakai; buang salinan yang gagal.
+                if (dest != null) dest.delete();
             }
         }
     }
@@ -460,12 +474,7 @@ public class ExpenseFormActivity extends AppCompatActivity {
         double liters = 0;
         int pcs = 0;
         if (isAirBaku) {
-            String ls = etLiter.getText() != null ? etLiter.getText().toString().trim() : "";
-            try {
-                liters = ls.isEmpty() ? 0 : Double.parseDouble(ls);
-            } catch (NumberFormatException ex) {
-                liters = 0;
-            }
+            liters = parseAirBakuLiters(etLiter.getText() != null ? etLiter.getText().toString() : "");
             if (liters <= 0) {
                 etLiter.setError("Isi jumlah liter air baku");
                 etLiter.requestFocus();
@@ -535,7 +544,13 @@ public class ExpenseFormActivity extends AppCompatActivity {
                 movedToVehicle ? Long.valueOf(0) : e.getStoredOdometerKm()));
 
         if (editingId > 0) {
-            expenseDao.update(e);
+            if (expenseDao.update(e) <= 0) {
+                // Barisnya terhapus lewat sinkron selama form terbuka → tak ada yang tersimpan.
+                // Form dibiarkan terbuka supaya isiannya masih bisa disalin.
+                Toast.makeText(this, "Pengeluaran ini sudah dihapus. Perubahan TIDAK tersimpan, "
+                        + "catat sebagai pengeluaran baru bila masih perlu.", Toast.LENGTH_LONG).show();
+                return;
+            }
             // Foto nota diganti → kosongkan URL server yang basi supaya file baru di-upload ulang
             // (MediaUploader jalan sebelum push, jadi nota di dashboard tetap mutakhir).
             if (currentPhotoPath != null && !currentPhotoPath.equals(originalPhotoPath)) {
@@ -559,6 +574,22 @@ public class ExpenseFormActivity extends AppCompatActivity {
         // struk pengeluaran langsung persistent di storage web begitu dibuat dari HP.
         com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
         finish();
+    }
+
+    /**
+     * Liter air baku dari form; 0 = kosong / tak valid. Pola ribuan ("5.000", "15,000") dibaca sebagai
+     * ribuan: liter hanya disimpan 2 desimal, jadi 3 angka di belakang pemisah bukan desimal, dan tanpa
+     * ini 5.000 liter tercatat 5 liter. Selain itu pemisah = desimal ("3.5", "3,5", "0.500").
+     */
+    static double parseAirBakuLiters(String raw) {
+        String s = raw != null ? raw.trim() : "";
+        if (s.isEmpty()) return 0;
+        s = s.matches("[1-9]\\d{0,2}([.,]\\d{3})+") ? s.replaceAll("[.,]", "") : s.replace(',', '.');
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /** Tampilkan liter tanpa ".0" kalau bulat. */

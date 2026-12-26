@@ -208,7 +208,7 @@ public class ExportActivity extends AppCompatActivity {
 
         // Fetch data sesuai checkbox
         List<Transaction> transactions = wantPenjualan || wantOmset
-                ? transactionDao.getByDateRange(startDate, endDate)
+                ? transactionDao.getCompletedByDateRange(startDate, endDate)
                 : java.util.Collections.emptyList();
         List<Expense> expenses = wantPengeluaran || wantOmset
                 ? expenseDao.getByDateRange(startDate, endDate)
@@ -257,7 +257,7 @@ public class ExportActivity extends AppCompatActivity {
             int no = 1;
             for (Transaction trx : transactions) {
                 csv.append(no++).append(",");
-                csv.append(escapeCsv(trx.getTanggal())).append(",");
+                csv.append(escapeCsv(com.crowja.damiupos.util.Ts.local(trx.getTanggal()))).append(",");
                 csv.append(escapeCsv(formatCustomer(trx.getCustomerName(), trx.getCustomerPhone()))).append(",");
                 csv.append(escapeCsv(trx.getProductName() != null ? trx.getProductName() : "-")).append(",");
                 csv.append(trx.getType()).append(",");

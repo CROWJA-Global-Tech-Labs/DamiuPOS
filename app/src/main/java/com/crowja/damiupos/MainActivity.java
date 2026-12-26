@@ -1066,8 +1066,9 @@ public class MainActivity extends AppCompatActivity {
         // Guard anti-double-OUT: kalau shift sudah ditutup (mis. popup apresiasi
         // hilang karena rotasi/destroy lalu user menekan Pulang lagi), jangan
         // catat OUT kedua / kirim email kosong — langsung ke login saja.
-        Attendance last = attDao.getLastEvent(uid);
-        if (last != null && Attendance.EVENT_OUT.equals(last.getEvent())) {
+        // Urut WAKTU, bukan _id: OUT lama tulisan web yang baru ditarik ber-_id paling besar dan
+        // dulu membuat Pulang hari ini tak tercatat.
+        if (attDao.isLastEventOut(uid)) {
             proceedToLoginAfterClockOut();
             return;
         }

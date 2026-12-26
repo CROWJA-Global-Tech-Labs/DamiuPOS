@@ -2,6 +2,7 @@ package com.crowja.damiupos.db;
 
 import android.content.ContentValues;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 
 import com.crowja.damiupos.util.Ts;
 
@@ -100,7 +101,7 @@ public class CustomerCashbackDao {
     /** Beri cashback (baris 'credit'). */
     public void give(long customerId, double amount, String reason, String byName) {
         if (customerId <= 0 || amount <= 0) return;
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_CASHBACK_CUSTOMER_ID, customerId);
         v.put(DatabaseHelper.COL_CASHBACK_KIND, "credit");
@@ -143,12 +144,23 @@ public class CustomerCashbackDao {
      */
     public double spend(long customerId, double amount, String trxUuid, String byName) {
         if (customerId <= 0 || amount <= 0) return 0;
-        double avail = balanceFor(customerId);
-        double use = Math.min(amount, avail);
-        use = Math.round(use * 100d) / 100d;
+        // Baca saldo + tulis dalam satu transaksi, supaya saldo yang sama tak terpakai dua kali.
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            double use = spendInTransaction(db, customerId, amount, trxUuid, byName);
+            if (use > 0) db.setTransactionSuccessful();
+            return use;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private double spendInTransaction(SQLiteDatabase db, long customerId, double amount, String trxUuid, String byName) {
+        double use = Math.round(Math.min(amount, balanceFor(customerId)) * 100d) / 100d;
         if (use <= 0) return 0;
 
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_CASHBACK_CUSTOMER_ID, customerId);
         v.put(DatabaseHelper.COL_CASHBACK_KIND, "usage");
@@ -159,8 +171,7 @@ public class CustomerCashbackDao {
         v.put(DatabaseHelper.COL_SYNC_UUID, UUID.randomUUID().toString());
         v.put(DatabaseHelper.COL_EDITED_AT, now);
         v.put(DatabaseHelper.COL_SYNCED, 0);
-        dbHelper.getWritableDatabase().insert(DatabaseHelper.TABLE_CUSTOMER_REFUNDS, null, v);
-        return use;
+        return db.insert(DatabaseHelper.TABLE_CUSTOMER_REFUNDS, null, v) > 0 ? use : 0;
     }
 
     /**
@@ -183,6 +194,52 @@ public class CustomerCashbackDao {
             c.close();
         }
         return sum > 0 ? Math.round(sum * 100d) / 100d : 0;
+    }
+
+    /**
+     * Total penjualan dikoreksi turun di bawah cashback yang membayarnya → kelebihannya kembali ke saldo
+     * pelanggan (baris pemakaian terbaru dikecilkan dulu, yang jadi 0 di-tombstone). Cermin
+     * {@code CashbackBalance::capUsageForTransaction} di web.
+     */
+    public void capUsageForTransaction(String trxUuid, double cap) {
+        double excess = Math.round((usedForTransaction(trxUuid) - Math.max(0, cap)) * 100d) / 100d;
+        if (excess <= 0) return;
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        List<double[]> rows = new ArrayList<>();   // {id, amount}
+        try (Cursor c = db.query(DatabaseHelper.TABLE_CUSTOMER_REFUNDS,
+                new String[]{DatabaseHelper.COL_ID, DatabaseHelper.COL_CASHBACK_AMOUNT},
+                DatabaseHelper.COL_CASHBACK_TRX_UUID + "=? AND " + DatabaseHelper.COL_CASHBACK_KIND + "='usage'",
+                new String[]{trxUuid}, null, null, DatabaseHelper.COL_ID + " DESC")) {
+            while (c.moveToNext()) rows.add(new double[]{c.getLong(0), c.getDouble(1)});
+        }
+        for (double[] r : rows) {
+            if (excess <= 0) return;
+            double cut = Math.min(r[1], excess);
+            double left = Math.round((r[1] - cut) * 100d) / 100d;
+            excess = Math.round((excess - cut) * 100d) / 100d;
+            String[] id = {String.valueOf((long) r[0])};
+            if (left <= 0) {
+                dbHelper.syncDelete(db, DatabaseHelper.TABLE_CUSTOMER_REFUNDS, "customer_refunds",
+                        DatabaseHelper.COL_ID + "=?", id);
+            } else {
+                ContentValues v = new ContentValues();
+                v.put(DatabaseHelper.COL_CASHBACK_AMOUNT, left);
+                dbHelper.syncUpdate(db, DatabaseHelper.TABLE_CUSTOMER_REFUNDS, v, DatabaseHelper.COL_ID + "=?", id);
+            }
+        }
+    }
+
+    /**
+     * Penjualan DIHAPUS → saldo cashback yang membayarnya kembali ke pelanggan. Tombstone, bukan hard delete
+     * seperti {@link #revokeForTransaction}: barisnya bisa sudah ter-push. Cermin
+     * {@code CashbackBalance::dropUsageForTransaction} di web.
+     */
+    public void voidUsageForTransaction(String trxUuid) {
+        if (trxUuid == null || trxUuid.isEmpty()) return;
+        dbHelper.syncDelete(dbHelper.getWritableDatabase(), DatabaseHelper.TABLE_CUSTOMER_REFUNDS,
+                "customer_refunds",
+                DatabaseHelper.COL_CASHBACK_TRX_UUID + "=? AND " + DatabaseHelper.COL_CASHBACK_KIND + "='usage'",
+                new String[]{trxUuid});
     }
 
     /**

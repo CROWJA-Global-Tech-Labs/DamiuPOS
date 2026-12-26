@@ -955,13 +955,23 @@ public class CustomerListActivity extends AppCompatActivity
             Toast.makeText(this, "Hanya Admin yang boleh menghapus pelanggan", Toast.LENGTH_SHORT).show();
             return;
         }
-        Set<Long> ids = adapter.getSelectedIds();
+        Set<Long> ids = new java.util.HashSet<>(adapter.getSelectedIds());
         if (ids.isEmpty()) return;
+        Set<Long> unsent = customerDao.idsWithUnsentRows(ids);
+        if (!unsent.isEmpty()) com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
+        ids.removeAll(unsent);
+        String skipped = unsent.isEmpty() ? "" : unsent.size() + " pelanggan dilewati karena masih punya catatan yang "
+                + "belum terkirim ke server. Sinkron sedang dijalankan; coba lagi sebentar.";
+        if (ids.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Belum bisa dihapus").setMessage(skipped)
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
         int n = ids.size();
         new AlertDialog.Builder(this)
                 .setTitle("Hapus Pelanggan")
                 .setMessage("Hapus " + n + " pelanggan terpilih beserta riwayat transaksinya? "
-                        + "Tindakan ini tidak bisa dibatalkan.")
+                        + "Tindakan ini tidak bisa dibatalkan." + (skipped.isEmpty() ? "" : "\n\n" + skipped))
                 .setPositiveButton("Hapus", (d, w) -> {
                     int deleted = customerDao.deleteMany(ids);
                     adapter.clearSelection();

@@ -325,7 +325,7 @@ public class ResellerDetailActivity extends AppCompatActivity {
         ResellerKomisiCalculator.Result res = null;   // rincian per-transaksi utk salinan INI
         for (Customer c : allResellers) {
             if (!com.crowja.damiupos.db.CustomerDao.dedupKey(c).equals(key)) continue;
-            saldoSrv += c.getSrvSaldo();
+            saldoSrv += c.getSrvSaldo() - wdDao.pendingCashNet(c.getId());
             ResellerKomisiCalculator.Result r = ResellerKomisiCalculator.hitung(dbHelper, c);
             if (c.getId() == customerId) res = r;
             earned += r.totalKomisi;
@@ -799,9 +799,7 @@ public class ResellerDetailActivity extends AppCompatActivity {
                                 : "Saldo komisi akan dikembalikan sebesar Rp ")
                                 + NF.format(Math.round(absAmount)) + ".")
                         .setPositiveButton("Hapus", (d, which) -> {
-                            wdDao.delete(w.id);
-                            // Hapus juga expense (pengeluaran) terkait pencairan ini.
-                            if (w.expenseId > 0) expenseDao.delete(w.expenseId);
+                            wdDao.delete(w.id);   // pengeluaran pasangannya ikut terhapus
                             refresh();
                         })
                         .setNegativeButton("Batal", null)

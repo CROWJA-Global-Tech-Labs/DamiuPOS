@@ -142,9 +142,16 @@ public class ExpenseDetailActivity extends AppCompatActivity {
     }
 
     private void confirmDelete() {
+        // Pengeluaran dari pencairan komisi: menghapusnya sendirian membuat saldo komisi tetap terpotong
+        // padahal uangnya tak lagi tercatat keluar.
+        final com.crowja.damiupos.db.ResellerWithdrawalDao wdDao =
+                new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this));
+        final long wdId = wdDao.idForExpense(expenseId);
         new AlertDialog.Builder(this)
                 .setTitle("Hapus pengeluaran?")
-                .setMessage("Pengeluaran ini akan dihapus permanen. Foto struk juga akan dihapus dari penyimpanan.")
+                .setMessage("Pengeluaran ini akan dihapus permanen. Foto struk juga akan dihapus dari penyimpanan."
+                        + (wdId > 0 ? "\n\nIni pencairan komisi reseller: catatan pencairannya ikut dihapus dan "
+                        + "saldo komisinya kembali." : ""))
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Hapus", (d, w) -> {
                     Expense e = expenseDao.getById(expenseId);
@@ -152,7 +159,7 @@ public class ExpenseDetailActivity extends AppCompatActivity {
                         // Best-effort: hapus file foto biar tidak nyampah
                         try { new File(e.getPhotoPath()).delete(); } catch (Exception ignored) {}
                     }
-                    int n = expenseDao.delete(expenseId);
+                    int n = wdId > 0 ? wdDao.delete(wdId) : expenseDao.delete(expenseId);
                     Toast.makeText(this,
                             n > 0 ? "Pengeluaran dihapus" : "Gagal menghapus",
                             Toast.LENGTH_SHORT).show();

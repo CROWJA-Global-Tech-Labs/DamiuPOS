@@ -195,7 +195,7 @@ public final class CheckoutStrukText {
         if (items != null && !items.isEmpty()) {
             for (TransactionItem it : items) {
                 if (it.jumlah <= 0) continue;
-                if (!it.isBottle()) totalGalon += it.jumlah;
+                if (!it.isBottle() && !it.isFreeSuffix()) totalGalon += it.jumlah;   // bonus tak kena ongkir
                 itemsSum += it.jumlah * it.hargaPerGalon;
                 sb.append("\n").append(it.productName != null ? it.productName : "Produk")
                         .append(" ").append(it.jumlah)

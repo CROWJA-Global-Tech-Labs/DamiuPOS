@@ -114,6 +114,15 @@ public final class DepositDialog {
     }
 
     private static void submit(Activity a, SyncSettings cfg, String date, long amount, AlertDialog dlg) {
+        // Dikunci sampai server menjawab (pola KoreksiPinjamDialog): tiap POST = satu setoran baru.
+        final Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+        final Button neg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+        // Ketuk ganda "Simpan" bisa menumpuk dua konfirmasi → hanya yang pertama boleh mengirim.
+        if (!pos.isEnabled()) return;
+        pos.setEnabled(false);
+        pos.setText("Menyimpan…");
+        dlg.setCancelable(false);
+        if (neg != null) neg.setEnabled(false);
         String staffUuid = LocationReporter.currentStaffUuid(a);
         Toast.makeText(a, "Menyimpan setoran…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
@@ -137,7 +146,14 @@ public final class DepositDialog {
             final String fm = msg;
             a.runOnUiThread(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
-                if (fok) dlg.dismiss();
+                if (fok) {
+                    dlg.dismiss();
+                } else {
+                    pos.setEnabled(true);
+                    pos.setText("Simpan");
+                    dlg.setCancelable(true);
+                    if (neg != null) neg.setEnabled(true);
+                }
                 new AlertDialog.Builder(a).setTitle(fok ? "✅ Setoran Dicatat" : "⚠️ Setoran Belum Dicatat")
                         .setMessage(fm).setPositiveButton("OK", null).show();
             });

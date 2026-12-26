@@ -40,6 +40,32 @@ public final class DoorSettlement {
         }
     }
 
+    private static final Pattern PARTIAL_PAID = Pattern.compile("\\[BAYAR SEBAGIAN Rp ([0-9.]+)\\]");
+
+    /** Uang yang sudah diterima menurut penanda "[BAYAR SEBAGIAN Rp X]"; null = tak ada penanda. */
+    static Double partialPaid(String catatan) {
+        if (catatan == null) return null;
+        Matcher m = PARTIAL_PAID.matcher(catatan);
+        if (!m.find()) return null;
+        try {
+            return Double.valueOf(m.group(1).replace(".", ""));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Piutang yang SEHARUSNYA bertaut penjualan menurut keadaannya sekarang: bayar sebagian (metode tetap
+     * Tunai/QRIS) = sisa tagihan − yang diterima; HUTANG = seluruh sisa tagihan; selain itu 0. Dipakai saat
+     * metode/total/pelanggan diedit supaya kasbon yang benar tak terhapus. Cermin {@code SaleDue::owed} di web.
+     */
+    public static double owedNow(double saleDue, String catatan, String payment) {
+        double due = Math.max(0, fin(saleDue));
+        Double paid = partialPaid(catatan);
+        if (paid != null) return Math.max(0, round2(due - paid));
+        return "HUTANG".equals(payment) ? round2(due) : 0;
+    }
+
     /** Nama saldo yang membayar di muka, untuk teks popup ("saldo cashback" / "saldo komisi"). */
     public static String prepaidLabel(double cashbackUsed, double saldoKomisiUsed) {
         boolean cb = Math.round(cashbackUsed) > 0;
@@ -177,6 +203,16 @@ public final class DoorSettlement {
      */
     public static boolean quickPayNeedsAdjustment(double saleDue, double doorPrior, double paid, boolean cashBon) {
         return cashBon || Math.round(doorPrior) > 0 || Math.round(paid) != Math.round(saleDue);
+    }
+
+    /**
+     * Order ini masih membawa catatan "belum lunas" dari percobaan Selesai sebelumnya (penanda [BAYAR SEBAGIAN] /
+     * [CASH BON], atau metode HUTANG)? Bila ya, pembayaran pas pun harus ditulis — kalau tidak, piutang lamanya
+     * tetap menagih pelanggan yang sudah melunasi.
+     */
+    public static boolean hasUnpaidTrace(String catatan, String payment) {
+        String n = catatan != null ? catatan : "";
+        return n.contains(CASH_BON_MARKER) || n.contains(PARTIAL_PAYMENT_MARKER) || "HUTANG".equalsIgnoreCase(payment);
     }
 
     /**

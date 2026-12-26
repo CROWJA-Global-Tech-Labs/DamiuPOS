@@ -77,7 +77,7 @@ public class CustomerDao {
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new java.util.Date());
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_ISSUE_FLAGS, flags);
-        v.put(DatabaseHelper.COL_ISSUE_NOTE, note != null && !note.trim().isEmpty() ? note.trim() : null);
+        v.put(DatabaseHelper.COL_ISSUE_NOTE, note != null ? note.trim() : "");   // "" bukan null: null tak ter-push
         v.put(DatabaseHelper.COL_ISSUE_REPORTED_AT, now);
         v.put(DatabaseHelper.COL_ISSUE_REPORTED_BY, reporter);
         v.putNull(DatabaseHelper.COL_ISSUE_RESOLVED_AT);   // laporan baru membuka kembali masalah
@@ -103,7 +103,7 @@ public class CustomerDao {
         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new java.util.Date());
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_PRIORITY_AT, now);
-        v.put(DatabaseHelper.COL_PRIORITY_REASON, reason != null && !reason.trim().isEmpty() ? reason.trim() : null);
+        v.put(DatabaseHelper.COL_PRIORITY_REASON, reason != null ? reason.trim() : "");
         v.put(DatabaseHelper.COL_PRIORITY_BY, by);
         v.putNull(DatabaseHelper.COL_PRIORITY_CLEARED_AT);   // penandaan baru mengaktifkan kembali
         dbHelper.syncUpdate(db, DatabaseHelper.TABLE_CUSTOMERS, v,
@@ -297,12 +297,37 @@ public class CustomerDao {
         return out;
     }
 
+    /**
+     * Nilai kolom teks tersinkron yang boleh DIKOSONGKAN. Push melewati kolom NULL (server lalu
+     * mempertahankan nilai lamanya dan pull berikutnya mengembalikannya), jadi "dikosongkan" harus
+     * ditulis sebagai string kosong: server menyimpannya sebagai NULL, pembaca lokal menganggapnya kosong.
+     */
+    static String clearable(String s) {
+        return s == null ? "" : s;
+    }
+
+    /**
+     * Catatan Order yang dikosongkan ditulis "" HANYA bila memang ada catatan lokal yang dihapus. Lokal yang
+     * masih NULL bisa berarti catatan web belum tertarik — menulis "" di situ akan menghapusnya di server.
+     */
+    private void putOrderNote(ContentValues v, long customerId, String note) {
+        String n = note != null ? note.trim() : "";
+        if (n.isEmpty()) {
+            try (Cursor c = dbHelper.getReadableDatabase().query(DatabaseHelper.TABLE_CUSTOMERS,
+                    new String[]{DatabaseHelper.COL_ORDER_NOTE}, DatabaseHelper.COL_ID + "=?",
+                    new String[]{String.valueOf(customerId)}, null, null, null)) {
+                if (!c.moveToFirst() || c.isNull(0)) return;
+            }
+        }
+        v.put(DatabaseHelper.COL_ORDER_NOTE, n);
+    }
+
     /** Ubah Catatan Order (instruksi pengiriman tetap) dari popup Detail Pelanggan. Tersinkron
-     *  dua-arah — cermin CustomerFormActivity.save() (kosong → null, bukan string kosong). */
+     *  dua-arah — cermin CustomerFormActivity.save() (kosong → "", lihat {@link #clearable}). */
     public void updateOrderNote(long customerId, String note) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues v = new ContentValues();
-        v.put(DatabaseHelper.COL_ORDER_NOTE, note != null && !note.trim().isEmpty() ? note.trim() : null);
+        putOrderNote(v, customerId, note);
         dbHelper.syncUpdate(db, DatabaseHelper.TABLE_CUSTOMERS, v,
                 DatabaseHelper.COL_ID + "=?", new String[]{String.valueOf(customerId)});
     }
@@ -394,19 +419,21 @@ public class CustomerDao {
         values.put(DatabaseHelper.COL_NAME, customer.getName());
         values.put(DatabaseHelper.COL_PHONE, customer.getPhone());
         values.put(DatabaseHelper.COL_ADDRESS, customer.getAddress());
-        values.put(DatabaseHelper.COL_ORDER_NOTE, customer.getOrderNote());
+        putOrderNote(values, customer.getId(), customer.getOrderNote());
         values.put(DatabaseHelper.COL_PHOTO_PATH, customer.getPhotoPath());
         values.put(DatabaseHelper.COL_LATITUDE, customer.getLatitude());
         values.put(DatabaseHelper.COL_LONGITUDE, customer.getLongitude());
         values.put(DatabaseHelper.COL_IS_RESELLER, customer.isReseller() ? 1 : 0);
         values.put(DatabaseHelper.COL_WAJIB_ONGKIR, customer.isWajibOngkir() ? 1 : 0);
         values.put(DatabaseHelper.COL_KOMISI_ADD_TO_PRICE, customer.isKomisiAddToPrice() ? 1 : 0);
-        values.put(DatabaseHelper.COL_LINKED_RESELLER_UUID, customer.getLinkedResellerUuid());
+        values.put(DatabaseHelper.COL_LINKED_RESELLER_UUID, clearable(customer.getLinkedResellerUuid()));
         if (customer.getDeliveredByAgent() != null) {
             values.put(DatabaseHelper.COL_DELIVERED_BY_AGENT, customer.getDeliveredByAgent() ? 1 : 0);
         }
         values.put(DatabaseHelper.COL_CUST_ASSIGN_DEVICE, customer.getAssignedDeviceUuid());
-        values.put(DatabaseHelper.COL_GALON_PINJAM_ADJUST, customer.getGalonPinjamAdjust());
+        // galon_pinjam_adjust SENGAJA tak ditulis di sini: form pelanggan membangun Customer baru
+        // (adjust 0), jadi menulisnya menghapus koreksi "Galon Dipinjam". Penulisnya hanya
+        // updateGalonPinjamAdjust().
         putProductPrices(values, customer);
         putLocations(values, customer);
         putPhones(values, customer);
@@ -445,6 +472,33 @@ public class CustomerDao {
      *
      * @return jumlah row yang terhapus
      */
+    /** Yang ikut hilang dari HP saat pelanggannya dihapus (CASCADE) atau kehilangan pemiliknya. */
+    private static final String[][] OWNED_ROWS = {
+            {DatabaseHelper.TABLE_TRANSACTIONS, DatabaseHelper.COL_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_RESELLER_WD, DatabaseHelper.COL_WD_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_CUSTOMER_DEBTS, DatabaseHelper.COL_DEBT_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_CUSTOMER_REFUNDS, DatabaseHelper.COL_CASHBACK_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_CUSTOMER_GIFTS, DatabaseHelper.COL_GIFT_CUSTOMER_ID},
+    };
+
+    /**
+     * Pelanggan di {@code ids} yang masih punya catatan BELUM TERKIRIM. Menghapusnya sekarang melenyapkan catatan
+     * itu dari HP sebelum server pernah menerimanya. HP yang tak tersambung server tak punya "terkirim" → kosong.
+     */
+    public java.util.Set<Long> idsWithUnsentRows(java.util.Collection<Long> ids) {
+        java.util.Set<Long> out = new java.util.HashSet<>();
+        if (ids == null || ids.isEmpty()
+                || !new com.crowja.damiupos.sync.SyncSettings(new SettingsDao(dbHelper)).isEnrolled()) return out;
+        SQLiteDatabase db = dbHelper.getReadableDatabase();
+        for (String[] t : OWNED_ROWS) {
+            try (Cursor c = db.rawQuery("SELECT DISTINCT " + t[1] + " FROM " + t[0] + " WHERE "
+                    + DatabaseHelper.COL_SYNCED + "=0", null)) {
+                while (c.moveToNext()) if (ids.contains(c.getLong(0))) out.add(c.getLong(0));
+            }
+        }
+        return out;
+    }
+
     public int deleteMany(java.util.Collection<Long> ids) {
         if (ids == null || ids.isEmpty()) return 0;
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -602,7 +656,9 @@ public class CustomerDao {
         String where; String[] args;
         if (!digits.isEmpty()) {
             String tail = digits.length() > 7 ? digits.substring(digits.length() - 7) : digits;
-            where = "c." + DatabaseHelper.COL_PHONE + " LIKE ?";
+            // Nomor bisa tersimpan berformat ("0812-3456-7890"): cocokkan tanpa pemisahnya.
+            where = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c." + DatabaseHelper.COL_PHONE
+                    + ",' ',''),'-',''),'.',''),'(',''),')','') LIKE ?";
             args = new String[]{"%" + tail + "%"};
         } else {
             String name = base.getName() == null ? "" : base.getName().trim();
@@ -654,10 +710,10 @@ public class CustomerDao {
         if (base == null) return 0;
         String key = dedupKey(base);
         double srv = 0, earned = 0, net = 0;
-        ResellerWithdrawalDao wd = online ? null : new ResellerWithdrawalDao(dbHelper);
+        ResellerWithdrawalDao wd = new ResellerWithdrawalDao(dbHelper);
         for (Customer c : groupCandidates(base)) {
             if (!dedupKey(c).equals(key)) continue;
-            srv += c.getSrvSaldo();
+            srv += c.getSrvSaldo() - wd.pendingCashNet(c.getId());   // pencairan yang belum sampai server
             if (!online) {
                 earned += ResellerKomisiCalculator.hitung(dbHelper, c).totalKomisi;
                 net += wd.getTotalWithdrawn(c.getId());
@@ -694,7 +750,7 @@ public class CustomerDao {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         for (Long id : mergedGroupIds(customerId)) {
             ContentValues v = new ContentValues();
-            v.put(DatabaseHelper.COL_LINKED_RESELLER_UUID, resellerUuid);
+            v.put(DatabaseHelper.COL_LINKED_RESELLER_UUID, clearable(resellerUuid));
             dbHelper.syncUpdate(db, DatabaseHelper.TABLE_CUSTOMERS, v, DatabaseHelper.COL_ID + "=?",
                     new String[]{String.valueOf(id)});
         }
@@ -2054,11 +2110,12 @@ public class CustomerDao {
         return renamed;
     }
 
-    /** Tulis harga khusus per produk sebagai JSON { product_uuid: harga }. Kosong/null = clear. */
+    /** Tulis harga khusus per produk sebagai JSON { product_uuid: harga }. Kosong/null = clear,
+     *  ditulis "" (bukan NULL) supaya penghapusan harga khusus ikut terkirim — lihat {@link #clearable}. */
     private void putProductPrices(ContentValues values, Customer customer) {
         java.util.Map<String, Double> map = customer.getProductPrices();
         if (map == null || map.isEmpty()) {
-            values.putNull(DatabaseHelper.COL_PRODUCT_PRICES);
+            values.put(DatabaseHelper.COL_PRODUCT_PRICES, "");
             return;
         }
         try {
@@ -2068,10 +2125,9 @@ public class CustomerDao {
                     o.put(e.getKey(), e.getValue().doubleValue());
                 }
             }
-            if (o.length() > 0) values.put(DatabaseHelper.COL_PRODUCT_PRICES, o.toString());
-            else values.putNull(DatabaseHelper.COL_PRODUCT_PRICES);
+            values.put(DatabaseHelper.COL_PRODUCT_PRICES, o.length() > 0 ? o.toString() : "");
         } catch (org.json.JSONException ex) {
-            values.putNull(DatabaseHelper.COL_PRODUCT_PRICES);
+            // Gagal menyusun JSON: biarkan nilai tersimpan apa adanya daripada menghapus harga khusus.
         }
     }
 
@@ -2364,7 +2420,11 @@ public class CustomerDao {
         int idxAddPrice = cursor.getColumnIndex(DatabaseHelper.COL_KOMISI_ADD_TO_PRICE);
         if (idxAddPrice >= 0) c.setKomisiAddToPrice(cursor.getInt(idxAddPrice) == 1);
         int idxLinkedR = cursor.getColumnIndex(DatabaseHelper.COL_LINKED_RESELLER_UUID);
-        if (idxLinkedR >= 0 && !cursor.isNull(idxLinkedR)) c.setLinkedResellerUuid(cursor.getString(idxLinkedR));
+        if (idxLinkedR >= 0 && !cursor.isNull(idxLinkedR)) {
+            String linked = cursor.getString(idxLinkedR);
+            // "" = tautan dilepas (ditulis begitu agar ikut terkirim) → sama dengan tak tertaut.
+            c.setLinkedResellerUuid(linked == null || linked.trim().isEmpty() ? null : linked);
+        }
         int idxByAgent = cursor.getColumnIndex(DatabaseHelper.COL_DELIVERED_BY_AGENT);
         if (idxByAgent >= 0 && !cursor.isNull(idxByAgent)) c.setDeliveredByAgent(cursor.getInt(idxByAgent) == 1);
         int idxAssignDev = cursor.getColumnIndex(DatabaseHelper.COL_CUST_ASSIGN_DEVICE);
@@ -2586,18 +2646,18 @@ public class CustomerDao {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         String sql = "SELECT c." + DatabaseHelper.COL_ID + ", c." + DatabaseHelper.COL_NAME
                 + ", c." + DatabaseHelper.COL_PHONE
-                + ", substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10) AS reg_day"
+                + ", substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10) AS reg_day"
                 + ", substr(MIN(CASE WHEN t." + DatabaseHelper.COL_TOTAL_HARGA + "=0"
-                + "   AND substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10)=substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)"
-                + "   THEN t." + DatabaseHelper.COL_TANGGAL + " END),1,10) AS promo_day"
+                + "   AND substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10)=substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10)"
+                + "   THEN " + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + " END),1,10) AS promo_day"
                 + ", COALESCE(SUM(CASE WHEN t." + DatabaseHelper.COL_TOTAL_HARGA + "=0"
-                + "   AND substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10)=substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)"
+                + "   AND substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10)=substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10)"
                 + "   THEN t." + DatabaseHelper.COL_JUMLAH_GALON + " ELSE 0 END),0) AS galon"
                 + ", MIN(CASE WHEN t." + DatabaseHelper.COL_TOTAL_HARGA + ">0"
-                + "   AND substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10)>substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)"
+                + "   AND substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10)>substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10)"
                 // Order TERTUNDA (dijeda dari web) bukan konversi — selaras agg server & halaman web.
                 + "   AND COALESCE(t." + DatabaseHelper.COL_DELIVERY_STATUS + ",'')<>'TERTUNDA'"
-                + "   THEN substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10) END) AS local_repeat"
+                + "   THEN substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10) END) AS local_repeat"
                 + ", c." + DatabaseHelper.COL_SRV_FIRST_PAID
                 + ", c." + DatabaseHelper.COL_SRV_PROMO_GALON
                 + ", c." + DatabaseHelper.COL_SRV_PROMO_PAID
@@ -2654,7 +2714,9 @@ public class CustomerDao {
                 // ORDER KEMBALI (konversi sejati) = pembelian berbayar pertama di hari LEBIH BARU
                 // dari akuisisi — yang PALING AWAL antara transaksi lokal & agg server (srv sudah
                 // strictly-after dari server). Berlaku untuk akuisisi gratis MAUPUN berbayar.
-                String srvDay = (srvPaid != null && srvPaid.length() >= 10) ? srvPaid.substring(0, 10) : null;
+                String srvLocal = Ts.local(srvPaid);
+                if (srvLocal.isEmpty() && srvPaid != null) srvLocal = srvPaid;
+                String srvDay = srvLocal.length() >= 10 ? srvLocal.substring(0, 10) : null;
                 if (srvDay != null && regDay != null && srvDay.compareTo(regDay) <= 0) srvDay = null;   // defensif
                 String repeat = localRepeat;
                 if (srvDay != null && (repeat == null || srvDay.compareTo(repeat) < 0)) repeat = srvDay;
@@ -2724,16 +2786,16 @@ public class CustomerDao {
                 + ", c." + DatabaseHelper.COL_INTRO_WA_SENT_AT
                 + ", c." + DatabaseHelper.COL_CUST_ASSIGN_DEVICE
                 + ", substr(MIN(CASE WHEN t." + DatabaseHelper.COL_TOTAL_HARGA + "=0"
-                + "   AND substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10)=substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)"
-                + "   THEN t." + DatabaseHelper.COL_TANGGAL + " END),1,10) AS promo_day"
+                + "   AND substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10)=substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10)"
+                + "   THEN " + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + " END),1,10) AS promo_day"
                 // ORDER KEMBALI (konversi) — definisi PERSIS sama dengan layar Pelanggan Promosi &
                 // laporan web: pembelian BERBAYAR pertama di hari LEBIH BARU dari hari daftar,
                 // TERTUNDA tak dihitung. Dipakai untuk mengeluarkan pelanggan yang sudah order ulang
                 // dari antrean perkenalan.
                 + ", MIN(CASE WHEN t." + DatabaseHelper.COL_TOTAL_HARGA + ">0"
-                + "   AND substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10)>substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)"
+                + "   AND substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10)>substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10)"
                 + "   AND COALESCE(t." + DatabaseHelper.COL_DELIVERY_STATUS + ",'')<>'TERTUNDA'"
-                + "   THEN substr(t." + DatabaseHelper.COL_TANGGAL + ",1,10) END) AS local_repeat"
+                + "   THEN substr(" + Ts.localExpr("t." + DatabaseHelper.COL_TANGGAL) + ",1,10) END) AS local_repeat"
                 + " FROM " + DatabaseHelper.TABLE_CUSTOMERS + " c"
                 + " LEFT JOIN " + DatabaseHelper.TABLE_TRANSACTIONS + " t ON t." + DatabaseHelper.COL_CUSTOMER_ID + "=c." + DatabaseHelper.COL_ID
                 + "   AND t." + DatabaseHelper.COL_TYPE + "='JUAL'"
@@ -2750,14 +2812,14 @@ public class CustomerDao {
                 + " AND NOT (c." + DatabaseHelper.COL_INTRO_WA_SENT_AT + " IS NULL AND ("
                 + "     local_repeat IS NOT NULL"
                 + "     OR (c." + DatabaseHelper.COL_SRV_FIRST_PAID + " IS NOT NULL"
-                + "         AND substr(c." + DatabaseHelper.COL_SRV_FIRST_PAID + ",1,10)"
-                + "             > substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10))))"
+                + "         AND substr(" + Ts.localExpr("c." + DatabaseHelper.COL_SRV_FIRST_PAID) + ",1,10)"
+                + "             > substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10))))"
                 // BELUM dikirim lebih dulu (yang paling lama menunggu di atas), lalu yang SUDAH
                 // (paling baru dikirim di atas) — urutan yang sama dipakai layar untuk memisahkan
                 // kedua kelompoknya, jadi tak ada penyortiran kedua di sisi Java.
                 + " ORDER BY (c." + DatabaseHelper.COL_INTRO_WA_SENT_AT + " IS NOT NULL) ASC,"
                 + " CASE WHEN c." + DatabaseHelper.COL_INTRO_WA_SENT_AT + " IS NULL"
-                + "   THEN COALESCE(promo_day, substr(c." + DatabaseHelper.COL_CREATED_AT + ",1,10)) END ASC,"
+                + "   THEN COALESCE(promo_day, substr(" + Ts.localExpr("c." + DatabaseHelper.COL_CREATED_AT) + ",1,10)) END ASC,"
                 + " c." + DatabaseHelper.COL_INTRO_WA_SENT_AT + " DESC,"
                 + " c." + DatabaseHelper.COL_ID + " ASC";
         java.util.List<IntroPendingRow> out = new java.util.ArrayList<>();

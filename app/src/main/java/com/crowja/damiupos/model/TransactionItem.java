@@ -61,6 +61,22 @@ public class TransactionItem {
         return n.equals("botol galon") || n.equals("botol galon kosong") || n.equals("beli botol galon");
     }
 
+    private static final java.util.regex.Pattern FREE_SUFFIX =
+            java.util.regex.Pattern.compile("\\s*\\((?:bonus|gratis)\\)\\s*$", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Baris gratis "Beli N Gratis 1" buatan HP ("Aqua (Bonus)", Rp0): tak dihitung ke jumlah_galon. Baris hadiah
+     * (gift) tak termasuk — ia tetap galon. Cermin BottleLine::isFreeSuffix di server.
+     */
+    public boolean isFreeSuffix() {
+        return !gift && hargaPerGalon <= 0 && productName != null && FREE_SUFFIX.matcher(productName).find();
+    }
+
+    /** Nama produk tanpa akhiran "(Bonus)"/"(Gratis)". */
+    public String baseName() {
+        return productName == null ? "" : FREE_SUFFIX.matcher(productName).replaceFirst("").trim();
+    }
+
     /** Σ qty air (baris bukan botol). */
     public static int waterQty(List<TransactionItem> items) {
         int s = 0;

@@ -140,7 +140,11 @@
         <activity android:name=".CustomerFormActivity" />
         <activity android:name=".CustomerDetailActivity" />
         <activity android:name=".GiftHistoryActivity" />
-        <activity android:name=".TransactionActivity" />
+        <!-- Transaksi Baru memegang isian yang belum tersimpan (jumlah & harga per jenis air, reseller, tanggal,
+             gift yang dikonfirmasi): configChanges supaya rotasi / mode gelap sistem tidak membuat ulang activity. -->
+        <activity
+            android:name=".TransactionActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
         <activity android:name=".TransactionListActivity" />
         <activity android:name=".ReportActivity" />
         <activity android:name=".ExportActivity" />

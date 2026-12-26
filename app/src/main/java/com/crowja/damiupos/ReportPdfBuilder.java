@@ -69,7 +69,7 @@ public final class ReportPdfBuilder {
             if (depotName == null || depotName.isEmpty()) depotName = "DAMIU POS";
 
             List<Transaction> transactions = wantPenjualan || wantOmset
-                    ? transactionDao.getByDateRange(startDate, endDate)
+                    ? transactionDao.getCompletedByDateRange(startDate, endDate)
                     : Collections.emptyList();
             List<Expense> expenses = wantPengeluaran || wantOmset
                     ? expenseDao.getByDateRange(startDate, endDate)
@@ -157,7 +157,7 @@ public final class ReportPdfBuilder {
                 } else if (com.crowja.damiupos.model.TransactionItem.onlyBottles(trx.getItems())) {
                     prodName = com.crowja.damiupos.model.TransactionItem.NAME_BOTOL;   // 🍶 pesanan botol saja
                 }
-                String tanggal = trx.getTanggal() != null ? trx.getTanggal() : "";
+                String tanggal = com.crowja.damiupos.util.Ts.local(trx.getTanggal());
                 if (tanggal.length() >= 16) tanggal = tanggal.substring(0, 16);
                 String[] cells = new String[]{
                         String.valueOf(no++), tanggal,

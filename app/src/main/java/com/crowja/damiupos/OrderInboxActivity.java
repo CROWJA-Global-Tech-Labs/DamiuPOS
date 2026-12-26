@@ -312,11 +312,13 @@ public class OrderInboxActivity extends AppCompatActivity {
 
     /** Simpan sender_phone yg di-correct user ke DB inbox row. */
     private void saveSenderPhone(OrderInbox o, String phone) {
-        android.database.sqlite.SQLiteDatabase db =
-                DatabaseHelper.getInstance(this).getWritableDatabase();
+        // syncUpdate, bukan db.update: tanpa tanda kotor nomor ini tak pernah terkirim dan pull
+        // berikutnya mengembalikan nomor lama dari server.
+        DatabaseHelper dbHelper = DatabaseHelper.getInstance(this);
         android.content.ContentValues v = new android.content.ContentValues();
         v.put(com.crowja.damiupos.db.DatabaseHelper.COL_INBOX_SENDER_PHONE, phone);
-        db.update(com.crowja.damiupos.db.DatabaseHelper.TABLE_ORDER_INBOX, v,
+        dbHelper.syncUpdate(dbHelper.getWritableDatabase(),
+                com.crowja.damiupos.db.DatabaseHelper.TABLE_ORDER_INBOX, v,
                 com.crowja.damiupos.db.DatabaseHelper.COL_INBOX_ID + "=?",
                 new String[]{String.valueOf(o.getId())});
         o.setSenderPhone(phone);
@@ -412,12 +414,13 @@ public class OrderInboxActivity extends AppCompatActivity {
 
     /** Update customer_id pada inbox row di DB. */
     private void linkCustomerToInbox(OrderInbox o, long customerId) {
-        // OrderInboxDao tidak punya updateCustomerId — pakai SQL langsung
-        android.database.sqlite.SQLiteDatabase db =
-                DatabaseHelper.getInstance(this).getWritableDatabase();
+        // OrderInboxDao tidak punya updateCustomerId. Lewat syncUpdate supaya tautannya ikut terkirim
+        // (customer_uuid) dan tak dilepas lagi oleh pull berikutnya.
+        DatabaseHelper dbHelper = DatabaseHelper.getInstance(this);
         android.content.ContentValues v = new android.content.ContentValues();
         v.put(com.crowja.damiupos.db.DatabaseHelper.COL_INBOX_CUSTOMER_ID, customerId);
-        db.update(com.crowja.damiupos.db.DatabaseHelper.TABLE_ORDER_INBOX, v,
+        dbHelper.syncUpdate(dbHelper.getWritableDatabase(),
+                com.crowja.damiupos.db.DatabaseHelper.TABLE_ORDER_INBOX, v,
                 com.crowja.damiupos.db.DatabaseHelper.COL_INBOX_ID + "=?",
                 new String[]{String.valueOf(o.getId())});
         o.setCustomerId(customerId);

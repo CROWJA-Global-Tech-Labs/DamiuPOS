@@ -304,12 +304,18 @@ public class CustomerDebtDao {
      */
     public double pay(long customerId, double amount, String trxUuid, String byName, String reason) {
         if (customerId <= 0 || amount <= 0) return 0;
-        double sisa = balanceFor(customerId);
-        double bayar = Math.min(amount, sisa);
-        bayar = Math.round(bayar * 100d) / 100d;
-        if (bayar <= 0) return 0;
-        write(customerId, KIND_PAYMENT, bayar, reason, trxUuid, byName);
-        return bayar;
+        // Baca sisa + tulis dalam satu transaksi: sinkron yang menyela di antaranya bisa membuat hutang
+        // yang sama tercatat lunas dua kali.
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            double bayar = Math.round(Math.min(amount, balanceFor(customerId)) * 100d) / 100d;
+            if (bayar <= 0 || !write(customerId, KIND_PAYMENT, bayar, reason, trxUuid, byName)) return 0;
+            db.setTransactionSuccessful();
+            return bayar;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     /**
@@ -484,7 +490,8 @@ public class CustomerDebtDao {
                 new String[]{trxUuid});
     }
 
-    private void write(long customerId, String kind, double amount, String reason, String trxUuid, String byName) {
+    /** @return true bila barisnya benar-benar tertulis (insert menelan galat SQL dan mengembalikan -1). */
+    private boolean write(long customerId, String kind, double amount, String reason, String trxUuid, String byName) {
         // ALASAN HUTANG = ID transaksi struk (App\Support\ReceiptNumber) bila baris ini lahir dari
         // penjualan yang bisa dikenali — cermin App\Support\DebtBalance::write di web. Hanya untuk
         // baris `debt` (bukan `payment` — reason pembayaran tetap teks manusiawi); transaksi lama/
@@ -499,7 +506,7 @@ public class CustomerDebtDao {
             if (receiptNo != null && !receiptNo.isEmpty()) reason = receiptNo;
             checkoutUuid = refs[1];
         }
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_DEBT_CUSTOMER_ID, customerId);
         v.put(DatabaseHelper.COL_DEBT_KIND, kind);
@@ -512,6 +519,6 @@ public class CustomerDebtDao {
         v.put(DatabaseHelper.COL_SYNC_UUID, UUID.randomUUID().toString());
         v.put(DatabaseHelper.COL_EDITED_AT, now);
         v.put(DatabaseHelper.COL_SYNCED, 0);
-        dbHelper.getWritableDatabase().insert(DatabaseHelper.TABLE_CUSTOMER_DEBTS, null, v);
+        return dbHelper.getWritableDatabase().insert(DatabaseHelper.TABLE_CUSTOMER_DEBTS, null, v) > 0;
     }
 }

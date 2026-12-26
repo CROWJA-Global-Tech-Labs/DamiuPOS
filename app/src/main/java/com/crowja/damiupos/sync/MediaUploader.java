@@ -104,7 +104,7 @@ final class MediaUploader {
                         // terunggah pada siklus berikutnya.
                         android.content.ContentValues cv = new android.content.ContentValues();
                         cv.put(DatabaseHelper.COL_PHOTO_URL, url);
-                        cv.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.nowIso());
+                        cv.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
                         cv.put(DatabaseHelper.COL_SYNCED, 0);
                         db.update(table, cv,
                                 DatabaseHelper.COL_SYNC_UUID + "=? AND " + DatabaseHelper.COL_PHOTO_PATH + "=?",

@@ -14,6 +14,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "damiu_pos.db";
     private static final int DATABASE_VERSION = 116;
 
+    /** Versi skema aplikasi ini — cadangan berskema lebih baru tak bisa dipulihkan ke sini. */
+    public static int getSchemaVersion() { return DATABASE_VERSION; }
+
     // ---- Online sync bookkeeping (v26) ----------------------------------------
     // Added to every syncable table; the server keys rows by sync_uuid, resolves
     // conflicts by edited_at (last-write-wins), and `synced`=0 marks a local row
@@ -1748,10 +1751,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // gagal "no such column" (tertelan try/catch pemanggil) — reconcile TAK PERNAH berjalan
             // di perangkat mana pun. tanggal (bisa di-backdate staf) dipakai sbg pendekatan terbaik
             // untuk baris LAMA; baris baru dapat CURRENT_TIMESTAMP asli lewat kolomnya sendiri.
-            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_CREATED_AT
-                    + " TEXT DEFAULT CURRENT_TIMESTAMP");
-            tryExec(db, "UPDATE " + TABLE_TRANSACTIONS + " SET " + COL_CREATED_AT + "=" + COL_TANGGAL
-                    + " WHERE " + COL_CREATED_AT + " IS NULL");
+            addTransactionCreatedAt(db);
         }
         if (oldVersion < 84) {
             // Desa/Kecamatan hasil reverse-geocode koordinat — pull-only, server-authoritative
@@ -2155,13 +2155,45 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     /** Wall-clock now as the LWW key ("yyyy-MM-dd HH:mm:ss.SSSnnn", 6 decimals to
      *  match the server's microsecond format). */
     public static String nowIso() {
-        return SYNC_TS.format(new java.util.Date()) + "000";
+        return isoFrom(System.currentTimeMillis());
     }
 
     /** Wall-clock ISO (format sama dgn {@link #nowIso()}) untuk epoch-millis tertentu — mis. tenggang
      *  masa depan (sekarang + 24 jam). */
     public static String isoFrom(long epochMillis) {
-        return SYNC_TS.format(new java.util.Date(epochMillis)) + "000";
+        // SimpleDateFormat tak thread-safe, sedangkan stempel ini diminta dari UI, sinkron, dan
+        // thread latar sekaligus: tanpa kunci, dua pemanggil bisa saling menimpa Calendar-nya dan
+        // edited_at (kunci LWW) atau tenggang +24 jam tertulis dengan waktu pemanggil lain.
+        synchronized (SYNC_TS) {
+            return SYNC_TS.format(new java.util.Date(epochMillis)) + "000";
+        }
+    }
+
+    /** Stempel edited_at: jam HP, dikoreksi ke jam server bila melenceng ({@link com.crowja.damiupos.util.ServerClock}). */
+    public static String editStamp() {
+        return isoFrom(editMillis());
+    }
+
+    private static long editMillis() {
+        return com.crowja.damiupos.util.ServerClock.now(
+                System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime());
+    }
+
+    /**
+     * edited_at untuk suntingan baris yang sudah ada: tak pernah lebih tua dari stempelnya sekarang. Baris yang
+     * baru ditarik bisa berstempel sedikit di depan jam HP; suntingan atasnya lalu dianggap basi dan dibuang server.
+     */
+    private String editStampAfter(SQLiteDatabase db, String table, String where, String[] args) {
+        long now = editMillis();
+        try (Cursor c = db.query(table, new String[]{COL_EDITED_AT}, where, args, null, null, null, "200")) {
+            while (c.moveToNext()) {
+                long prev = com.crowja.damiupos.util.Ts.micros(c.getString(0));
+                if (prev != Long.MIN_VALUE && prev / 1000L >= now) now = prev / 1000L + 1L;
+            }
+        } catch (android.database.SQLException ignored) {
+            // Stempel jam biasa sudah cukup; jangan gagalkan penulisannya.
+        }
+        return isoFrom(now);
     }
 
     // ---- Sync-aware write helpers (DAOs route writes through these) -----------
@@ -2171,14 +2203,14 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (!v.containsKey(COL_SYNC_UUID) || v.getAsString(COL_SYNC_UUID) == null) {
             v.put(COL_SYNC_UUID, java.util.UUID.randomUUID().toString());
         }
-        v.put(COL_EDITED_AT, nowIso());
+        v.put(COL_EDITED_AT, editStamp());
         v.put(COL_SYNCED, 0);
         return db.insert(table, null, v);
     }
 
     /** Update + bump edited_at and mark dirty. */
     public int syncUpdate(SQLiteDatabase db, String table, ContentValues v, String where, String[] args) {
-        v.put(COL_EDITED_AT, nowIso());
+        v.put(COL_EDITED_AT, editStampAfter(db, table, where, args));
         v.put(COL_SYNCED, 0);
         return db.update(table, v, where, args);
     }
@@ -2216,7 +2248,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         ContentValues v = new ContentValues();
         v.put(COL_TS_ENTITY, entity);
         v.put(COL_SYNC_UUID, syncUuid);
-        v.put(COL_EDITED_AT, nowIso());
+        v.put(COL_EDITED_AT, editStamp());
         v.put(COL_SYNCED, 0);
         if (delByName != null && !delByName.isEmpty()) v.put(COL_DELETED_BY_NAME, delByName);
         if (delByDevice != null && !delByDevice.isEmpty()) v.put(COL_DELETED_BY_DEVICE, delByDevice);
@@ -2234,10 +2266,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         tryExec(db, "ALTER TABLE " + TABLE_CUSTOMERS + " ADD COLUMN " + COL_CUST_BONUS_ENABLED + " INTEGER DEFAULT 0");
         // Self-heal yang sama untuk transactions.created_at (lihat blok oldVersion<83) — device yang
         // sempat instal FRESH sebelum perbaikan ini tak pernah melewati onUpgrade sama sekali.
-        tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_CREATED_AT
-                + " TEXT DEFAULT CURRENT_TIMESTAMP");
-        tryExec(db, "UPDATE " + TABLE_TRANSACTIONS + " SET " + COL_CREATED_AT + "=" + COL_TANGGAL
-                + " WHERE " + COL_CREATED_AT + " IS NULL");
+        addTransactionCreatedAt(db);
         // Self-heal yang sama untuk users.pin_hash (hanya ada di jalur onUpgrade oldVersion<66) —
         // device yang instal FRESH tak pernah melewati onUpgrade sama sekali, jadi kolomnya hilang
         // total. Akibatnya SEMUA insert staf baru dari pull ("staff" entity) gagal diam-diam ("table
@@ -2248,6 +2277,19 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         tryExec(db, "ALTER TABLE " + TABLE_USERS + " ADD COLUMN " + COL_USER_PIN_HASH + " TEXT");
         // Self-heal yang sama untuk kolom bensin pengeluaran (v115).
         addExpenseFuelColumns(db);
+    }
+
+    /**
+     * transactions.created_at untuk perangkat yang tabelnya dibuat sebelum kolom itu ada. Ditambah
+     * TANPA default: SQLite menolak "ADD COLUMN ... DEFAULT CURRENT_TIMESTAMP" pada tabel yang sudah
+     * berisi ("non-constant default") dan tryExec menelan galatnya, sehingga di HP lama kolomnya tak
+     * pernah ada dan rekonsiliasi sinkron (yang memfilter created_at) selalu gagal diam-diam. Baris
+     * tanpa nilai memakai tanggal-nya; pembaca wajib COALESCE(created_at, tanggal).
+     */
+    private static void addTransactionCreatedAt(SQLiteDatabase db) {
+        tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_CREATED_AT + " TEXT");
+        tryExec(db, "UPDATE " + TABLE_TRANSACTIONS + " SET " + COL_CREATED_AT + "=" + COL_TANGGAL
+                + " WHERE " + COL_CREATED_AT + " IS NULL");
     }
 
     private void addExpenseFuelColumns(SQLiteDatabase db) {

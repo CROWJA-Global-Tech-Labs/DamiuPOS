@@ -60,6 +60,8 @@ public class ReceiptActivity extends AppCompatActivity {
     public static final String EXTRA_HARGA_BOTOL = "harga_botol";
     public static final String EXTRA_OWNERSHIP = "galon_ownership";
     public static final String EXTRA_TOTAL_HARGA = "total_harga";
+    /** Tanggal transaksi seperti tersimpan (waktu lokal HP atau ISO-UTC server) — lihat strukTanggal(). */
+    public static final String EXTRA_TANGGAL = "trx_tanggal";
     public static final String EXTRA_CATATAN = "catatan";
     public static final String EXTRA_PAYMENT_METHOD = "payment_method";
     /** Cash bon (HUTANG) sudah dilunasi — dipakai supaya label struk tampilkan "· LUNAS". */
@@ -421,6 +423,7 @@ public class ReceiptActivity extends AppCompatActivity {
         // Gift yang di-klaim transaksi ini → struk yang dibuka ulang tetap menampilkan hadiahnya.
         i.putExtra(EXTRA_GIFT_TRX_UUID, dao.getSyncUuidById(id));
         i.putExtra(EXTRA_RECEIPT_NO, t.getReceiptNo());
+        i.putExtra(EXTRA_TANGGAL, t.getTanggal());
         // Lookup phone
         com.crowja.damiupos.db.CustomerDao cDao = new com.crowja.damiupos.db.CustomerDao(DatabaseHelper.getInstance(this));
         com.crowja.damiupos.model.Customer c = cDao.getById(t.getCustomerId());
@@ -600,6 +603,7 @@ public class ReceiptActivity extends AppCompatActivity {
         // kampanye server, akun WA pengirim struk.
         putStrExtra(i, EXTRA_GIFT_TRX_UUID, legs.get(0).uuid, override);
         putStrExtra(i, EXTRA_RECEIPT_NO, primary.getReceiptNo(), override);
+        putStrExtra(i, EXTRA_TANGGAL, primary.getTanggal(), override);
         putStrExtra(i, EXTRA_DELIVERY_TOKEN, primary.getDeliveryToken(), override);
         putStrExtra(i, EXTRA_PAYMENT_METHOD, primary.getPaymentMethod(), override);
         if (override || !i.hasExtra(EXTRA_IS_NEW_CUSTOMER)) {
@@ -817,6 +821,17 @@ public class ReceiptActivity extends AppCompatActivity {
         toggle.check(R.id.btnStrukTeks);
     }
 
+    /**
+     * Tanggal TRANSAKSI untuk dicetak di struk. Dulu selalu jam struk dibuka, jadi struk lama / bertanggal
+     * mundur yang dibuka ulang terkirim dengan tanggal hari ini. Baris tarikan server berbentuk ISO-UTC →
+     * lewat Ts. Tanpa tanggal tersimpan (mis. pencairan uang yang baru dicatat) = sekarang.
+     */
+    private String strukTanggal() {
+        long ms = com.crowja.damiupos.util.Ts.millis(getIntent().getStringExtra(EXTRA_TANGGAL));
+        Date d = ms == Long.MAX_VALUE ? new Date() : new Date(ms);
+        return new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(d);
+    }
+
     private void populateReceiptCard() {
         if (receiptCard == null) return;
         Intent in = getIntent();
@@ -863,7 +878,7 @@ public class ReceiptActivity extends AppCompatActivity {
                 : (loneLegChip.isEmpty() ? "Penjualan" : "Penjualan · " + loneLegChip)));
 
         // --- Meta tanggal + nomor ---
-        cardText(R.id.rcMetaDate, new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(new Date()));
+        cardText(R.id.rcMetaDate, strukTanggal());
         long trxId = in.getLongExtra(EXTRA_TRANSACTION_ID, -1);
         // ID transaksi unik (App\Support\ReceiptNumber) WAJIB dicetak bila ada; baris lama sebelum
         // fitur ini (tanpa receipt_no) jatuh ke nomor urut harian lama.
@@ -941,7 +956,7 @@ public class ReceiptActivity extends AppCompatActivity {
                     addCardRow(items, it.productName != null ? it.productName : "-",
                             it.jumlah + " × Rp " + nf.format(it.hargaPerGalon),
                             "Rp " + nf.format(it.getSubtotal()), dotColor);
-                    if (!it.isBottle()) totalGalon += it.jumlah;   // 🍶 botol tak kena ongkir per galon
+                    if (!it.isBottle() && !it.isFreeSuffix()) totalGalon += it.jumlah;   // 🍶 botol & bonus tak kena ongkir per galon
                 }
             } else {
                 String pname = in.getStringExtra(EXTRA_PRODUCT_NAME);
@@ -1104,7 +1119,7 @@ public class ReceiptActivity extends AppCompatActivity {
                     addCardRow(legItems, it.productName != null ? it.productName : "-",
                             it.jumlah + " × Rp " + nf.format(it.hargaPerGalon),
                             "Rp " + nf.format(it.getSubtotal()), dotColor);
-                    if (!it.isBottle()) galon += it.jumlah;   // 🍶 botol tak kena ongkir per galon
+                    if (!it.isBottle() && !it.isFreeSuffix()) galon += it.jumlah;   // 🍶 botol & bonus tak kena ongkir per galon
                 }
             } else if (l.jumlah > 0) {
                 addCardRow(legItems, l.productName != null && !l.productName.isEmpty() ? l.productName : "Air minum",
@@ -1234,14 +1249,18 @@ public class ReceiptActivity extends AppCompatActivity {
         java.util.List<com.crowja.damiupos.db.CustomerGiftDao.Gift> gifts =
                 giftDao.pendingProductForCustomer(custId);
         if (gifts.isEmpty()) return;
+        // Dasarnya baris TERSIMPAN, bukan extras layar ini: daftar yang disusun di bawah MENIMPA items_json,
+        // jadi baris "(Bonus)" / gift pertama yang tak ada di extras akan ikut terhapus dari transaksinya.
+        final com.crowja.damiupos.model.Transaction stored = giftLeg != null ? null
+                : new TransactionDao(DatabaseHelper.getInstance(this)).getById(trxId);
+        if (giftLeg == null && stored == null) return;
         giftOffered = true;
 
         final com.crowja.damiupos.db.CustomerGiftDao.Gift gift = gifts.get(0);
-        final java.util.List<TransactionItem> items = giftLeg != null
-                ? new java.util.ArrayList<>(giftLeg.items)
-                : new java.util.ArrayList<>(
-                        TransactionItem.listFromJson(getIntent().getStringExtra(EXTRA_ITEMS_JSON)));
-        final double baseTotal = giftLeg != null ? giftLeg.total : getIntent().getDoubleExtra(EXTRA_TOTAL_HARGA, 0);
+        final java.util.List<TransactionItem> items = new java.util.ArrayList<>();
+        if (giftLeg != null) items.addAll(giftLeg.items);
+        else if (stored.getItems() != null) items.addAll(stored.getItems());
+        final double baseTotal = giftLeg != null ? giftLeg.total : stored.getTotalHarga();
         showProductGiftOptions(giftDao, gift, trxId, trxUuid, items, baseTotal, "🎁 Pelanggan punya gift", "Nanti saja",
                 (newItems, newTotal) -> {
                     // Struk digambar ulang dari extras → perbarui dulu, lalu susun ulang layar ini.
@@ -1287,6 +1306,7 @@ public class ReceiptActivity extends AppCompatActivity {
         for (int i = 0; i < items.size(); i++) {
             TransactionItem it = items.get(i);
             if (it.isBottle()) continue;   // 🍶 botol galon bukan air — tak bisa jadi gift
+            if (it.hargaPerGalon <= 0) continue;   // baris bonus/gift yang sudah gratis, bukan yang dibeli
             if (it.productName != null && !it.productName.equals(gift.itemName)) {
                 labels.add("➕ Tambah gratis (tukar): " + gift.qty + " pcs " + it.productName);
                 swapIdx.add(i);
@@ -1295,7 +1315,7 @@ public class ReceiptActivity extends AppCompatActivity {
         }
         for (int i = 0; i < items.size(); i++) {
             TransactionItem it = items.get(i);
-            if (!it.isBottle() && it.jumlah >= gift.qty) {
+            if (!it.isBottle() && it.hargaPerGalon > 0 && it.jumlah >= gift.qty) {
                 labels.add("🏷️ Gratiskan " + gift.qty + " pcs dari " + it.productName
                         + " (total −Rp " + NumberFormat.getInstance(new Locale("id", "ID")).format(Math.round(gift.qty * it.hargaPerGalon)) + ")");
                 swapIdx.add(-1);
@@ -1309,7 +1329,12 @@ public class ReceiptActivity extends AppCompatActivity {
                     int swap = swapIdx.get(which);
                     int free = freeIdx.get(which);
                     double total = baseTotal;
-                    int galon = TransactionItem.waterQty(items);   // galon AIR (baris 🍶 botol tak dihitung)
+                    TransactionDao tdaoGift = new TransactionDao(DatabaseHelper.getInstance(this));
+                    com.crowja.damiupos.model.Transaction storedTrx = tdaoGift.getById(trxId);
+                    if (storedTrx == null) return;   // barisnya sudah terhapus → gift tetap pending
+                    // Galon AIR berangkat dari kolom tersimpan, bukan Σ baris: "(Bonus)" ada di item tapi
+                    // tak dihitung di jumlah_galon. Order botol saja menyimpan jumlah BOTOL di kolom itu → 0.
+                    int galon = TransactionItem.waterQty(items) > 0 ? storedTrx.getJumlahGalon() : 0;
 
                     if (free >= 0) {
                         // Gratiskan: baris dipecah jadi sisa berbayar + baris Rp 0. Galon tidak
@@ -1331,7 +1356,6 @@ public class ReceiptActivity extends AppCompatActivity {
                         galon += gift.qty;
                     }
 
-                    TransactionDao tdaoGift = new TransactionDao(DatabaseHelper.getInstance(this));
                     tdaoGift.applyGiftItems(trxId, items, total, galon);
                     // Order yang masih di antrean delivery (PENDING/TERTUNDA) belum sungguh sampai
                     // ke pelanggan — gift-nya baru DILEKATKAN, "sungguh diberikan" menunggu Selesai
@@ -1530,7 +1554,7 @@ public class ReceiptActivity extends AppCompatActivity {
         }
 
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
-        String tanggal = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(new Date());
+        String tanggal = strukTanggal();
 
         SettingsDao settingsDao = new SettingsDao(DatabaseHelper.getInstance(this));
         String depotName = settingsDao.getDepotName();
@@ -1685,7 +1709,7 @@ public class ReceiptActivity extends AppCompatActivity {
                 sb.append(leftRight(
                         "  " + it.jumlah + " x Rp " + nf.format(it.hargaPerGalon),
                         "Rp " + nf.format(it.getSubtotal()))).append("\n");
-                if (!it.isBottle()) totalGalon += it.jumlah;   // 🍶 botol tak kena ongkir per galon
+                if (!it.isBottle() && !it.isFreeSuffix()) totalGalon += it.jumlah;   // 🍶 botol & bonus tak kena ongkir per galon
             }
         } else {
             // Legacy single-product fallback (dilewati untuk kunjungan tanpa barang: jumlah 0)
@@ -1798,7 +1822,7 @@ public class ReceiptActivity extends AppCompatActivity {
         Intent in = getIntent();
         List<CheckoutStrukText.Leg> legs = checkoutLegs;
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
-        String tanggal = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(new Date());
+        String tanggal = strukTanggal();
         SettingsDao settingsDao = new SettingsDao(DatabaseHelper.getInstance(this));
         StringBuilder sb = new StringBuilder();
         appendPrinterHeader(sb, settingsDao.getDepotName(), settingsDao.getDepotAddress(), settingsDao.getDepotPhone());
@@ -1901,7 +1925,7 @@ public class ReceiptActivity extends AppCompatActivity {
     /** Struk Pencairan Komisi reseller (AIR = galon, UANG = tunai). */
     private String buildPayoutReceipt() {
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
-        String tanggal = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(new Date());
+        String tanggal = strukTanggal();
         SettingsDao settingsDao = new SettingsDao(DatabaseHelper.getInstance(this));
         String depotName = settingsDao.getDepotName();
         String depotAddress = settingsDao.getDepotAddress();
@@ -2366,11 +2390,21 @@ public class ReceiptActivity extends AppCompatActivity {
             // penyimpanan (tarif per galon HP / nilai datar / order web yang meleburnya ke total), dan
             // "Gratis Ongkir" hanya diklaim bila baris yang DICETAK berjumlah pas dengan *Total*.
             // Rumusnya di CheckoutStrukText.rincianItems — dipakai juga tiap lokasi struk gabungan.
+            // Baris "(Bonus)" dicetak terpisah sesudahnya: rincianItems mengalikan tarif ongkir dengan SEMUA
+            // galon di daftar, padahal galon bonus tak ditagih ongkir (Σ baris jadi melebihi *Total*).
+            List<TransactionItem> bonusRows = new ArrayList<>();
+            if (items != null) {
+                for (TransactionItem it : items) if (it.isFreeSuffix()) bonusRows.add(it);
+                items.removeAll(bonusRows);
+            }
             sb.append(CheckoutStrukText.rincianItems(items,
                     in.getStringExtra(EXTRA_PRODUCT_NAME), in.getIntExtra(EXTRA_JUMLAH, 0),
                     in.getDoubleExtra(EXTRA_HARGA_PER_GALON, 0), ongkir, ongkirType, total + diskonWa,
                     "BELI".equals(in.getStringExtra(EXTRA_OWNERSHIP)), in.getDoubleExtra(EXTRA_HARGA_BOTOL, 0),
                     isDeliveryOrder(in), nf));
+            for (TransactionItem b : bonusRows) {
+                sb.append("\n").append(b.productName).append(" ").append(b.jumlah).append(" x Rp0 = Rp0");
+            }
             // Diskon SETELAH baris item (ongkir diturunkan dari total KOTOR di atas): Σ baris − diskon = *Total*.
             if (diskonWa > 0.5) sb.append("\nDiskon -Rp").append(nf.format(diskonWa));
             // Metode pembayaran DILEBUR ke baris Total (satu baris) — "*Total: Rp5.000 (Bayar
@@ -2401,19 +2435,24 @@ public class ReceiptActivity extends AppCompatActivity {
                         : "Sisa Pembayaran Sebelumnya";
                 sb.append("\nSisa Pembayaran (").append(debtKet).append("): Rp").append(nf.format(Math.round(debtPaidNow)));
             }
-            // SALDO CASHBACK yang dipakai membayar order ini -> pelanggan harus melihat berapa yang
+            // SALDO KOMISI &/atau CASHBACK yang dipakai membayar order ini -> pelanggan harus melihat berapa yang
             // dipotong dan berapa sisa yang benar-benar dibayar. Bila ada potongan, label pembayaran
             // PINDAH ke baris "Sisa dibayar" (Total tetap kotor). Urutan & kata-katanya cermin
             // App\Support\StrukWa::rincian di web -- dulu blok ini tak ada sama sekali di HP,
             // jadi pelanggan menerima "Total: Rp30.000" tanpa keterangan bahwa itu sudah lunas dari saldonya.
+            // Keduanya dikurangkan, sama seperti kartu gambar & struk gabungan: dulu hanya cashback, jadi
+            // reseller yang membayar dari saldo komisi tetap ditagih penuh di pesan WA.
             double cashbackDipotong = in.getDoubleExtra(EXTRA_CASHBACK_DIPOTONG, 0);
+            double saldoDipotong = in.getDoubleExtra(EXTRA_SALDO_DIPOTONG, 0);
+            boolean adaPotongan = cashbackDipotong > 0 || saldoDipotong > 0;
             double grandTotal = total + debtPaidNow;
             sb.append("\n*Total: Rp").append(nf.format(Math.round(grandTotal))).append("*")
-                    .append(cashbackDipotong > 0 || debtPaidNow > 0 ? "" : (payLabel != null ? payLabel : ""));
-            if (cashbackDipotong > 0) {
-                sb.append("\nDipotong saldo cashback: -Rp").append(nf.format(Math.round(cashbackDipotong)));
+                    .append(adaPotongan || debtPaidNow > 0 ? "" : (payLabel != null ? payLabel : ""));
+            if (adaPotongan) {
+                if (saldoDipotong > 0) sb.append("\nDipotong saldo komisi: -Rp").append(nf.format(Math.round(saldoDipotong)));
+                if (cashbackDipotong > 0) sb.append("\nDipotong saldo cashback: -Rp").append(nf.format(Math.round(cashbackDipotong)));
                 sb.append("\n*Sisa dibayar: Rp")
-                        .append(nf.format(Math.round(Math.max(0, grandTotal - cashbackDipotong))))
+                        .append(nf.format(Math.round(Math.max(0, grandTotal - saldoDipotong - cashbackDipotong))))
                         .append("*").append(debtPaidNow > 0 ? "" : (payLabel != null ? payLabel : ""));
             }
             String payInfo = payInfoLine(pay);
@@ -3136,7 +3175,9 @@ public class ReceiptActivity extends AppCompatActivity {
                 com.crowja.damiupos.model.Transaction.PAY_QRIS,
                 com.crowja.damiupos.model.Transaction.PAY_TRANSFER };
         final String[] labels = { "Tunai", "QRIS", "Transfer" };
-        int sel = 0;
+        // -1 = metode tersimpan tak ada di daftar (mis. HUTANG): dulu "Tunai" terpilih sendiri, jadi menekan
+        // Simpan begitu saja mengubah penjualan hutang menjadi tunai & menghapus piutangnya.
+        int sel = -1;
         for (int i = 0; i < methods.length; i++) {
             if (methods[i].equals(t.getPaymentMethod())) { sel = i; break; }
         }
@@ -3170,22 +3211,38 @@ public class ReceiptActivity extends AppCompatActivity {
             }
             if (targetIds.size() > 1) title = "Ubah Metode Pembayaran · " + targetIds.size() + " lokasi";
         }
-        new AlertDialog.Builder(this)
+        if (com.crowja.damiupos.model.Transaction.PAY_HUTANG.equals(t.getPaymentMethod())) title += " · sekarang Hutang";
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle(title)
-                .setSingleChoiceItems(labels, sel, (d, w) -> choice[0] = w)
+                .setSingleChoiceItems(labels, sel, (d, w) -> {
+                    choice[0] = w;
+                    ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                })
                 .setPositiveButton("Simpan", (d, w) -> {
+                    if (choice[0] < 0) return;
+                    final String picked = methods[choice[0]];
                     TransactionDao payDao = new TransactionDao(DatabaseHelper.getInstance(this));
+                    int changed = 0;
                     for (long id : targetIds) {
-                        payDao.updatePaymentMethod(id, methods[choice[0]]);
+                        com.crowja.damiupos.model.Transaction row = payDao.getById(id);
+                        if (row == null || picked.equals(row.getPaymentMethod())) continue;   // sudah metode itu
+                        payDao.updatePaymentMethod(id, picked);
+                        changed++;
+                    }
+                    if (changed == 0) {
+                        Toast.makeText(this, "Metode pembayaran tidak berubah", Toast.LENGTH_SHORT).show();
+                        return;
                     }
                     com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
-                    Toast.makeText(this, targetIds.size() > 1
-                            ? "Metode pembayaran diperbarui untuk " + targetIds.size() + " lokasi"
+                    Toast.makeText(this, changed > 1
+                            ? "Metode pembayaran diperbarui untuk " + changed + " lokasi"
                             : "Metode pembayaran diperbarui", Toast.LENGTH_SHORT).show();
                     recreate();   // muat ulang struk dengan nilai baru
                 })
                 .setNegativeButton("Batal", null)
                 .show();
+        // Simpan baru aktif setelah staf benar-benar mengetuk salah satu metode.
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private void showEditKembaliGalon(com.crowja.damiupos.model.Transaction t) {

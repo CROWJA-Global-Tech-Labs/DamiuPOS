@@ -13,6 +13,7 @@ import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.model.Expense;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.model.TransactionItem;
+import com.crowja.damiupos.util.Ts;
 
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
@@ -31,8 +32,6 @@ public final class ShiftReporter {
 
     private ShiftReporter() {}
 
-    private static final SimpleDateFormat SDF_DB =
-            new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
     private static final SimpleDateFormat SDF_DATE =
             new SimpleDateFormat("yyyy-MM-dd", Locale.US);
     private static final SimpleDateFormat SDF_TIME =
@@ -348,24 +347,18 @@ public final class ShiftReporter {
 
     // ---------------------------------------------------------------- utils
 
-    private static long parseMillis(String ts, long fallback) {
-        if (ts == null) return fallback;
-        try {
-            Date d = SDF_DB.parse(ts);
-            return d != null ? d.getTime() : fallback;
-        } catch (Exception e) {
-            return fallback;
-        }
+    /** Lewat Ts: absen tulisan web tiba sebagai ISO UTC. Parser satu-format dulu gagal lalu memakai
+     *  "sekarang", sehingga Pulang dari web tak menutup jam kerja hari itu. */
+    static long parseMillis(String ts, long fallback) {
+        long ms = Ts.millis(ts);
+        return ms == Long.MAX_VALUE ? fallback : ms;
     }
 
-    private static String formatTime(String ts) {
+    /** Jam:menit LOKAL. */
+    static String formatTime(String ts) {
         if (ts == null) return "-";
-        try {
-            Date d = SDF_DB.parse(ts);
-            return d != null ? SDF_TIME.format(d) : ts;
-        } catch (Exception e) {
-            return ts.length() >= 16 ? ts.substring(11, 16) : ts;
-        }
+        String v = Ts.hm(ts);
+        return v.isEmpty() ? ts : v;
     }
 
     private static String formatDateId(String yyyyMmDd) {

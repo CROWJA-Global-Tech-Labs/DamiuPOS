@@ -5,11 +5,15 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 
 import com.crowja.damiupos.model.Attendance;
+import com.crowja.damiupos.util.Ts;
 
 import java.util.ArrayList;
 import java.util.List;
 
 public class AttendanceDao {
+
+    /** Kolom ts sebagai waktu LOKAL — ts campuran dua format (lihat {@link Ts}), jangan dibandingkan mentah. */
+    private static final String LOCAL_TS = Ts.localExpr(DatabaseHelper.COL_ATT_TS);
 
     private final DatabaseHelper dbHelper;
 
@@ -88,19 +92,6 @@ public class AttendanceDao {
         return null;
     }
 
-    /** Event terakhir user (null kalau belum pernah absen). */
-    public Attendance getLastEvent(long userId) {
-        SQLiteDatabase db = dbHelper.getReadableDatabase();
-        Cursor c = db.query(DatabaseHelper.TABLE_ATTENDANCE, null,
-                DatabaseHelper.COL_ATT_USER_ID + "=?",
-                new String[]{String.valueOf(userId)},
-                null, null, DatabaseHelper.COL_ATT_ID + " DESC", "1");
-        Attendance a = null;
-        if (c.moveToFirst()) a = fromCursor(c);
-        c.close();
-        return a;
-    }
-
     /**
      * True bila event TERAKHIR user (urut waktu) adalah OUT → user sudah dipulangkan, termasuk
      * lewat "Pulangkan" di dashboard web (event OUT hasil sync). Dipakai SyncEngine untuk
@@ -143,25 +134,38 @@ public class AttendanceDao {
     }
 
     /**
-     * Timestamp awal shift berjalan: event IN pertama SETELAH OUT terakhir.
+     * Waktu LOKAL awal shift berjalan: event IN pertama SETELAH OUT terakhir.
      * Kalau belum pernah OUT → IN pertama. Null kalau tidak ada IN.
+     *
+     * <p>"Setelah" diukur dari WAKTU, bukan _id: OUT tulisan web (mis. pulang otomatis 23:59) baru
+     * ditarik belakangan sehingga _id-nya lebih besar dari IN pagi ini, dan shift yang sedang
+     * berjalan terbaca kosong. _id hanya pemisah untuk event pada detik yang sama.
      */
     public String getCurrentShiftStart(long userId) {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
-        String sql = "SELECT MIN(" + DatabaseHelper.COL_ATT_TS + ") FROM " +
-                DatabaseHelper.TABLE_ATTENDANCE +
-                " WHERE " + DatabaseHelper.COL_ATT_USER_ID + "=?" +
-                " AND " + DatabaseHelper.COL_ATT_EVENT + "='" + Attendance.EVENT_IN + "'" +
-                " AND " + DatabaseHelper.COL_ATT_ID + " > COALESCE((SELECT MAX(" +
-                DatabaseHelper.COL_ATT_ID + ") FROM " + DatabaseHelper.TABLE_ATTENDANCE +
-                " WHERE " + DatabaseHelper.COL_ATT_USER_ID + "=?" +
-                " AND " + DatabaseHelper.COL_ATT_EVENT + "='" + Attendance.EVENT_OUT + "'), 0)";
-        Cursor c = db.rawQuery(sql, new String[]{
-                String.valueOf(userId), String.valueOf(userId)});
-        String ts = null;
-        if (c.moveToFirst()) ts = c.getString(0);
-        c.close();
-        return ts;
+        String outTs = "";
+        long outId = 0;
+        try (Cursor c = db.rawQuery(
+                "SELECT " + LOCAL_TS + ", " + DatabaseHelper.COL_ATT_ID + " FROM " + DatabaseHelper.TABLE_ATTENDANCE
+                        + " WHERE " + DatabaseHelper.COL_ATT_USER_ID + "=?"
+                        + " AND " + DatabaseHelper.COL_ATT_EVENT + "='" + Attendance.EVENT_OUT + "'"
+                        + " ORDER BY " + LOCAL_TS + " DESC, " + DatabaseHelper.COL_ATT_ID + " DESC LIMIT 1",
+                new String[]{String.valueOf(userId)})) {
+            if (c.moveToFirst() && !c.isNull(0)) {
+                outTs = c.getString(0);
+                outId = c.getLong(1);
+            }
+        }
+        try (Cursor c = db.rawQuery(
+                "SELECT " + LOCAL_TS + " FROM " + DatabaseHelper.TABLE_ATTENDANCE
+                        + " WHERE " + DatabaseHelper.COL_ATT_USER_ID + "=?"
+                        + " AND " + DatabaseHelper.COL_ATT_EVENT + "='" + Attendance.EVENT_IN + "'"
+                        + " AND (" + LOCAL_TS + ">? OR (" + LOCAL_TS + "=? AND "
+                        + DatabaseHelper.COL_ATT_ID + ">" + outId + "))"
+                        + " ORDER BY " + LOCAL_TS + " ASC, " + DatabaseHelper.COL_ATT_ID + " ASC LIMIT 1",
+                new String[]{String.valueOf(userId), outTs, outTs})) {
+            return c.moveToFirst() ? c.getString(0) : null;
+        }
     }
 
     /** Semua event user dalam shift berjalan (sejak IN pertama setelah OUT terakhir). */
@@ -171,9 +175,9 @@ public class AttendanceDao {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         Cursor c = db.query(DatabaseHelper.TABLE_ATTENDANCE, null,
                 DatabaseHelper.COL_ATT_USER_ID + "=? AND " +
-                        DatabaseHelper.COL_ATT_TS + ">=?",
+                        LOCAL_TS + ">=?",
                 new String[]{String.valueOf(userId), start},
-                null, null, DatabaseHelper.COL_ATT_ID + " ASC");
+                null, null, LOCAL_TS + " ASC, " + DatabaseHelper.COL_ATT_ID + " ASC");
         List<Attendance> out = new ArrayList<>();
         while (c.moveToNext()) out.add(fromCursor(c));
         c.close();
@@ -181,18 +185,21 @@ public class AttendanceDao {
     }
 
     /**
-     * Semua event user dalam rentang tanggal [startDate 00:00, endDate 23:59:59],
+     * Semua event user dalam rentang tanggal LOKAL [startDate 00:00, endDate 23:59:59],
      * urut kronologis. {@code startDate}/{@code endDate} format "yyyy-MM-dd".
+     *
+     * <p>Disaring & diurutkan lewat {@link #LOCAL_TS}: ts mentah baris asal-web (ISO UTC) jatuh ke
+     * tanggal UTC atau terbuang di tepi rentang, dan _id-nya tak mengikuti urutan kejadian.
      */
     public List<Attendance> getEventsByUserBetween(long userId, String startDate, String endDate) {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         Cursor c = db.query(DatabaseHelper.TABLE_ATTENDANCE, null,
                 DatabaseHelper.COL_ATT_USER_ID + "=? AND " +
-                        DatabaseHelper.COL_ATT_TS + ">=? AND " +
-                        DatabaseHelper.COL_ATT_TS + "<=?",
+                        LOCAL_TS + ">=? AND " +
+                        LOCAL_TS + "<=?",
                 new String[]{String.valueOf(userId), startDate + " 00:00:00",
                         endDate + " 23:59:59"},
-                null, null, DatabaseHelper.COL_ATT_ID + " ASC");
+                null, null, LOCAL_TS + " ASC, " + DatabaseHelper.COL_ATT_ID + " ASC");
         List<Attendance> out = new ArrayList<>();
         while (c.moveToNext()) out.add(fromCursor(c));
         c.close();
@@ -202,8 +209,9 @@ public class AttendanceDao {
     /**
      * Apakah user sudah punya event MASUK (IN) bertanggal HARI INI (waktu lokal perangkat)?
      * Dipakai jaring absensi otomatis di TransactionDao: staf yang jelas bekerja (bikin transaksi)
-     * tapi belum absen masuk hari ini akan dibuatkan MASUK otomatis. date(ts) mengambil bagian
-     * tanggal dari ts lokal ("yyyy-MM-dd HH:mm:ss") — event yang dibuat perangkat ini selalu lokal.
+     * tapi belum absen masuk hari ini akan dibuatkan MASUK otomatis. Tanggalnya diambil dari
+     * {@link #LOCAL_TS}: MASUK hasil sinkron berupa ISO UTC, jadi absen sebelum 07:00 WIB bertanggal
+     * kemarin bila dibaca mentah dan MASUK ganda ikut tercatat.
      */
     public boolean hasInToday(long userId) {
         String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
@@ -213,7 +221,7 @@ public class AttendanceDao {
                 "SELECT 1 FROM " + DatabaseHelper.TABLE_ATTENDANCE +
                         " WHERE " + DatabaseHelper.COL_ATT_USER_ID + "=?" +
                         " AND " + DatabaseHelper.COL_ATT_EVENT + "='" + Attendance.EVENT_IN + "'" +
-                        " AND date(" + DatabaseHelper.COL_ATT_TS + ")=? LIMIT 1",
+                        " AND date(" + LOCAL_TS + ")=? LIMIT 1",
                 new String[]{String.valueOf(userId), today});
         boolean has = c.moveToFirst();
         c.close();

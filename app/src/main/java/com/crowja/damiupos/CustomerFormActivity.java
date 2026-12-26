@@ -2381,6 +2381,9 @@ public class CustomerFormActivity extends AppCompatActivity {
         }
 
         Customer customer = new Customer(nama, telepon, alamat);
+        // Baris tersimpan (mode edit): form membangun Customer BARU, jadi nilai yang tak ada kolomnya
+        // di form harus disalin dari sini supaya simpan tak diam-diam mengosongkannya.
+        Customer existingC = editId != -1 ? customerDao.getById(editId) : null;
         String catatanOrder = etCatatanOrder.getText() != null ? etCatatanOrder.getText().toString().trim() : "";
         customer.setOrderNote(catatanOrder.isEmpty() ? null : catatanOrder);
         // Multi-nomor: nomor utama (etTelepon) + nomor tambahan. DAO (putPhones) mencerminkan
@@ -2414,7 +2417,10 @@ public class CustomerFormActivity extends AppCompatActivity {
         // Hanya ditulis bila dicentang, atau sebelumnya memang punya nilai — null = "tak diketahui", tak ikut dikirim.
         boolean handled = cbDeliveredByAgent != null && cbDeliveredByAgent.isChecked()
                 && !isReseller && linkedResellerUuid != null && !linkedResellerUuid.isEmpty();
-        if (handled || customer.getDeliveredByAgent() != null) customer.setDeliveredByAgent(handled);
+        // Pembandingnya baris TERSIMPAN (customer di atas baru dibuat, getter-nya selalu null):
+        // tanpa itu centang yang dilepas tak pernah tertulis dan pelanggan tetap "diantar agen".
+        boolean hadDeliveredByAgent = existingC != null && existingC.getDeliveredByAgent() != null;
+        if (handled || hadDeliveredByAgent) customer.setDeliveredByAgent(handled);
         // Komisi-ke-harga hanya berlaku kalau pelanggan reseller.
         customer.setKomisiAddToPrice(isReseller
                 && cbKomisiAddToPrice != null && cbKomisiAddToPrice.isChecked());
@@ -2427,14 +2433,13 @@ public class CustomerFormActivity extends AppCompatActivity {
             customer.setResellerSince(existingResellerSince); // simpan utk histori
         }
         // Harga khusus per produk: kumpulkan input → Map (kosong → null = ikut harga produk standar).
-        customer.setProductPrices(collectProductPrices());
+        customer.setProductPrices(keepUnlistedPrices(collectProductPrices(), existingC));
 
         if (editId != -1) {
             customer.setId(editId);
             // Penugasan perangkat (override) diatur dari web (web-authoritative, di-skip saat push).
             // Form HP tak menyuntingnya, jadi salin nilai lama supaya update tak mengosongkannya
             // secara lokal (jadi transaksi memakai default yang benar sampai pull berikutnya).
-            Customer existingC = customerDao.getById(editId);
             if (existingC != null) {
                 customer.setAssignedDeviceUuid(existingC.getAssignedDeviceUuid());
             }
@@ -2576,6 +2581,22 @@ public class CustomerFormActivity extends AppCompatActivity {
             if (Math.abs(v - r.def) > 0.001) map.put(r.uuid, v);
         }
         return map.isEmpty() ? null : map;
+    }
+
+    /** Harga khusus yang produknya tak punya baris di form (produk belum tersinkron ke HP ini)
+     *  dibawa apa adanya: form hanya boleh mengubah harga yang benar-benar ditampilkannya. */
+    private java.util.Map<String, Double> keepUnlistedPrices(java.util.Map<String, Double> typed, Customer existing) {
+        java.util.Map<String, Double> saved = existing != null ? existing.getProductPrices() : null;
+        if (saved == null || saved.isEmpty()) return typed;
+        java.util.Set<String> listed = new java.util.HashSet<>();
+        for (PriceRow r : priceRows) listed.add(r.uuid);
+        java.util.Map<String, Double> out = typed;
+        for (java.util.Map.Entry<String, Double> e : saved.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null || listed.contains(e.getKey())) continue;
+            if (out == null) out = new java.util.HashMap<>();
+            out.put(e.getKey(), e.getValue());
+        }
+        return out;
     }
 
     /** Tampilkan harga tanpa ".0" untuk nilai bulat. */

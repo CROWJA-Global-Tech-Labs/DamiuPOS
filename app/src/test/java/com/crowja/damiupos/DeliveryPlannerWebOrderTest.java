@@ -55,15 +55,20 @@ public class DeliveryPlannerWebOrderTest {
     }
 
     @Test public void runningRitFollowsRouteNotPriorityLevel() {
+        // Ambil galon yang diberi nomor rute server ikut delivery_seq; yang tanpa nomor paling akhir.
         Transaction pickup = order("Ambil", 0, 2, "2026-10-15 08:00:00", 0.1, 0);
         pickup.setType(Transaction.TYPE_KEMBALI);
+        Transaction pickupLater = order("Ambil nanti", 0, 0, "2026-10-15 08:00:00", 0.1, 0);
+        pickupLater.setType(Transaction.TYPE_KEMBALI);
         List<Transaction> stops = Arrays.asList(
                 order("Slamet", 14, 3, "2026-10-15 08:00:00", 3.0, 1),
+                pickupLater,
                 pickup,
                 order("Baru", 2, 0, "2026-10-15 08:00:00", 0.2, 1),
                 order("Pak bakdi", 1, 1, "2026-10-15 08:00:00", 0.1, 1));
 
-        assertEquals(Arrays.asList("Pak bakdi", "Slamet", "Baru", "Ambil"), names(DeliveryPlanner.runRouteOrder(stops)));
+        assertEquals(Arrays.asList("Pak bakdi", "Ambil", "Slamet", "Baru", "Ambil nanti"),
+                names(DeliveryPlanner.runRouteOrder(stops)));
     }
 
     @Test public void starCustomerStaysAboveLevel() {
