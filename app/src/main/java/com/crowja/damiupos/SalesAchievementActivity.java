@@ -21,6 +21,7 @@ import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncSettings;
+import com.crowja.damiupos.util.GalonText;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
@@ -73,7 +74,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
     };
 
     private ChipGroup chips;
-    private TextView tvRange, tvTotalGalon, tvDelta, tvTotalMeta, tvEmpty, tvStaffHeader;
+    private TextView tvRange, tvTotalGalon, tvDelta, tvTotalMeta, tvEmpty, tvStaffHeader, tvTargetNote;
     private MaterialButton btnDevices;
     private MaterialCardView cardChart;
     private LinearLayout chartBars;
@@ -117,6 +118,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
         tvTotalMeta = findViewById(R.id.tvTotalMeta);
         tvEmpty = findViewById(R.id.tvEmpty);
         tvStaffHeader = findViewById(R.id.tvStaffHeader);
+        tvTargetNote = findViewById(R.id.tvTargetNote);
         btnDevices = findViewById(R.id.btnDevices);
         cardChart = findViewById(R.id.cardChart);
         chartBars = findViewById(R.id.chartBars);
@@ -336,6 +338,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
         tvEmpty.setText(msg);
         tvEmpty.setVisibility(View.VISIBLE);
         tvStaffHeader.setVisibility(View.GONE);
+        tvTargetNote.setVisibility(View.GONE);
     }
 
     private void render(JSONObject res) {
@@ -354,17 +357,19 @@ public class SalesAchievementActivity extends AppCompatActivity {
         }
 
         JSONObject t = res.optJSONObject("totals");
-        int galon = t != null ? t.optInt("galon", 0) : 0;
-        tvTotalGalon.setText(num(galon));
+        double galon = t != null ? t.optDouble("galon", 0) : 0;
+        tvTotalGalon.setText(GalonText.num(galon));
 
         StringBuilder meta = new StringBuilder();
         if (t != null) {
             meta.append("Rp ").append(num((long) t.optDouble("revenue", 0)))
                     .append("  ·  ").append(num(t.optInt("trx", 0))).append(" transaksi")
                     .append("  ·  ").append(num(t.optInt("staff", 0))).append(" karyawan");
-            if (t.optInt("galon_promo", 0) > 0) {
-                meta.append("\n").append(num(t.optInt("galon_promo", 0))).append(" galon promosi (gratis)");
+            if (t.optDouble("galon_promo", 0) > 0) {
+                meta.append("\n").append(GalonText.num(t.optDouble("galon_promo", 0))).append(" galon promosi (gratis)");
             }
+            String late = GalonText.late(t.optDouble("galon_late", 0), null);
+            if (!late.isEmpty()) meta.append("\n").append(late);
         }
         tvTotalMeta.setText(meta.toString());
 
@@ -374,7 +379,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
             double d = t.optDouble("delta_pct", 0);
             boolean up = d >= 0;
             tvDelta.setText((up ? "▲ " : "▼ ") + String.format(Locale.US, "%.1f", Math.abs(d)).replace('.', ',')
-                    + "% dibanding periode sebelumnya (" + num(t.optInt("prev_galon", 0)) + " galon)");
+                    + "% dibanding periode sebelumnya (" + GalonText.num(t.optDouble("prev_galon", 0)) + " galon)");
             tvDelta.setTextColor(up ? 0xFF2E7D32 : 0xFFC62828);
             tvDelta.setVisibility(View.VISIBLE);
         } else {
@@ -414,6 +419,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
         JSONObject tp = res.optJSONObject("target_period");
         tvStaffHeader.setText(anyTarget && tp != null
                 ? "Per Karyawan  ·  Target " + tp.optString("label", "") : "Per Karyawan");
+        tvTargetNote.setVisibility(!empty && anyTarget ? View.VISIBLE : View.GONE);
         tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty) {
             // Periode cut-off yang BARU MULAI wajar kosong (hari pertama periode belum ada
@@ -489,9 +495,9 @@ public class SalesAchievementActivity extends AppCompatActivity {
 
     private class Adapter extends RecyclerView.Adapter<Adapter.VH> {
         private final List<JSONObject> data = new ArrayList<>();
-        private int totalGalon = 0;
+        private double totalGalon = 0;
 
-        void setData(List<JSONObject> rows, int total) {
+        void setData(List<JSONObject> rows, double total) {
             data.clear();
             data.addAll(rows);
             totalGalon = total;
@@ -511,16 +517,16 @@ public class SalesAchievementActivity extends AppCompatActivity {
             h.tvRank.setText(String.valueOf(position + 1));
             h.tvName.setText(r.optString("name", "—"));
 
-            int galon = r.optInt("galon", 0);
-            h.tvGalon.setText(num(galon));
+            double galon = r.optDouble("galon", 0);
+            h.tvGalon.setText(GalonText.num(galon));
 
             StringBuilder meta = new StringBuilder();
             meta.append("Rp ").append(num((long) r.optDouble("revenue", 0)))
                     .append("  ·  ").append(num(r.optInt("trx", 0))).append(" trx")
                     .append("  ·  ").append(String.format(Locale.US, "%.1f", r.optDouble("galon_per_day", 0))
                             .replace('.', ',')).append(" galon/hari");
-            if (r.optInt("galon_promo", 0) > 0) {
-                meta.append("  ·  ").append(num(r.optInt("galon_promo", 0))).append(" promosi");
+            if (r.optDouble("galon_promo", 0) > 0) {
+                meta.append("  ·  ").append(GalonText.num(r.optDouble("galon_promo", 0))).append(" promosi");
             }
             if (!r.isNull("delta_pct")) {
                 double d = r.optDouble("delta_pct", 0);
@@ -529,9 +535,15 @@ public class SalesAchievementActivity extends AppCompatActivity {
             }
             h.tvMeta.setText(meta.toString());
 
+            // Diantar telat: bagian dari galon terjual di atas, hanya keterangan. "none" = tanpa karyawan.
+            String late = GalonText.late(r.optDouble("galon_late", 0),
+                    "none".equals(r.optString("key")) ? null : r.optBoolean("late_no_points", false));
+            h.tvLate.setText(late);
+            h.tvLate.setVisibility(late.isEmpty() ? View.GONE : View.VISIBLE);
+
             // Lebar bilah = pangsa terhadap total cabang. Dihitung pada saat layout siap karena
             // lebar induknya belum diketahui saat bind.
-            final double share = totalGalon > 0 ? (galon / (double) totalGalon) : 0;
+            final double share = totalGalon > 0 ? (galon / totalGalon) : 0;
             h.barShare.post(() -> {
                 View parent = (View) h.barShare.getParent();
                 int full = parent.getWidth() - parent.getPaddingStart() - parent.getPaddingEnd();
@@ -540,15 +552,16 @@ public class SalesAchievementActivity extends AppCompatActivity {
                 h.barShare.setLayoutParams(lp);
             });
 
-            // Target periode gaji: Target · Berjalan · Kurang (Lebih bila sudah tercapai).
+            // Target periode gaji: Target · Poin · Kurang (Lebih bila sudah tercapai). Yang dinilai Poin Galon
+            // (dasar slip), bukan galon terjual di kepala kartu.
             JSONObject t = r.optJSONObject("target");
             if (t != null && t.optInt("target", 0) > 0) {
                 h.tvTargetValue.setText(num(t.optInt("target", 0)));
-                h.tvRunValue.setText(trimNum(t.optDouble("actual", 0)));
+                h.tvRunValue.setText(GalonText.num(t.optDouble("actual", 0)));
                 double lack = t.optDouble("target", 0) - t.optDouble("actual", 0);
                 boolean done = t.optBoolean("achieved", false) || lack <= 0;
                 h.tvShortLabel.setText(done ? "Lebih" : "Kurang");
-                h.tvShortValue.setText(trimNum(Math.abs(lack)));
+                h.tvShortValue.setText(GalonText.num(Math.abs(lack)));
                 h.tvShortValue.setTextColor(done ? 0xFF2E7D32 : 0xFFC62828);
                 h.rowTarget.setVisibility(View.VISIBLE);
             } else {
@@ -585,7 +598,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
         public int getItemCount() { return data.size(); }
 
         class VH extends RecyclerView.ViewHolder {
-            TextView tvRank, tvName, tvGalon, tvMeta, tvProducts;
+            TextView tvRank, tvName, tvGalon, tvMeta, tvLate, tvProducts;
             TextView tvTargetValue, tvRunValue, tvShortValue, tvShortLabel;
             View barShare, rowTarget;
 
@@ -595,6 +608,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
                 tvName = v.findViewById(R.id.tvName);
                 tvGalon = v.findViewById(R.id.tvGalon);
                 tvMeta = v.findViewById(R.id.tvMeta);
+                tvLate = v.findViewById(R.id.tvLate);
                 tvProducts = v.findViewById(R.id.tvProducts);
                 barShare = v.findViewById(R.id.barShare);
                 rowTarget = v.findViewById(R.id.rowTarget);
