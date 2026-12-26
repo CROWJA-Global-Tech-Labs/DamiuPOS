@@ -42,14 +42,28 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tvGalon"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:textColor="?attr/colorPrimary"
-                android:textSize="17sp"
-                android:textStyle="bold" />
+                android:gravity="end"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvGalon"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="galon terjual"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Bilah pangsa terhadap total cabang pada rentang ini. -->
@@ -68,7 +82,17 @@
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
-        <!-- Target penjualan periode gaji (server: SalesTarget, angka sama dengan slip): Target · Berjalan ·
+        <!-- Galon yang diantar telat: sudah termasuk di galon terjual, hanya keterangan. GONE bila tak ada. -->
+        <TextView
+            android:id="@+id/tvLate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:textColor="#B45309"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- Target penjualan periode gaji (server: SalesTarget, angka sama dengan slip): Target · Poin ·
              Kurang (atau Lebih bila sudah tercapai). GONE bila karyawan ini tak punya target aktif. -->
         <LinearLayout
             android:id="@+id/rowTarget"
@@ -116,7 +140,7 @@
                     android:id="@+id/tvRunLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Berjalan"
+                    android:text="Poin"
                     android:textColor="@color/grey_medium"
                     android:textSize="11sp" />
 

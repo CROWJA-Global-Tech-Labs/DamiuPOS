@@ -1,5 +1,6 @@
 package com.crowja.damiupos;
 
+import com.crowja.damiupos.util.GalonText;
 import com.crowja.damiupos.util.ThemeColors;
 import com.crowja.damiupos.util.KeepSelection;
 import android.Manifest;
@@ -8801,11 +8802,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       JSONObject week = data.optJSONObject("week");
       JSONObject weekPrev = data.optJSONObject("week_prev");
       if (week != null) {
-         card.addView(this.achievementGalonLine("📦 Galon pekan ini", week.optInt("galon", 0)));
+         card.addView(this.achievementGalonLine("pekan ini", week));
          any = true;
       }
       if (weekPrev != null) {
-         card.addView(this.achievementGalonLine("📦 Galon pekan lalu", weekPrev.optInt("galon", 0)));
+         card.addView(this.achievementGalonLine("pekan lalu", weekPrev));
          any = true;
       }
       card.setVisibility(any ? View.VISIBLE : View.GONE);
@@ -8813,12 +8814,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    private TextView achievementLine(String label, JSONObject o) {
       int target = o.optInt("target", 0);
-      int actual = o.optInt("actual", 0);
+      double actual = o.optDouble("actual", 0);
       double pct = o.optDouble("pct", 0.0);
       boolean achieved = o.optBoolean("achieved", false);
       String suffix = target <= 0 ? "" : (achieved ? " ✅ Tercapai" : " ⏳ Belum tercapai");
       TextView tv = new TextView(this);
-      tv.setText(label + ": " + actual + "/" + target + " galon (" + String.format(Locale.US, "%.0f", pct) + "%)" + suffix);
+      tv.setText(label + ": " + GalonText.num(actual) + "/" + GalonText.num(target) + " poin (" + String.format(Locale.US, "%.0f", pct) + "%)" + suffix);
       tv.setTextSize(13f);
       tv.setTextColor(target > 0 && achieved ? -15368131 : -12102295);
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -8827,9 +8828,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return tv;
    }
 
-   private TextView achievementGalonLine(String label, int galon) {
+   /** Galon terjual + keterangan telat. Server lama belum mengirim "sold": yang ada hanya poin, jadi disebut poin. */
+   private TextView achievementGalonLine(String period, JSONObject o) {
       TextView tv = new TextView(this);
-      tv.setText(label + ": " + galon + " galon");
+      if (o.has("sold")) {
+         String late = GalonText.late(o.optDouble("late", 0), o.optBoolean("late_no_points", false));
+         tv.setText("📦 Galon terjual " + period + ": " + GalonText.num(o.optDouble("sold", 0)) + (late.isEmpty() ? "" : "\n" + late));
+      } else {
+         tv.setText("📦 Poin " + period + ": " + GalonText.num(o.optDouble("galon", 0)));
+      }
       tv.setTextSize(13f);
       tv.setTextColor(-12102295);
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
