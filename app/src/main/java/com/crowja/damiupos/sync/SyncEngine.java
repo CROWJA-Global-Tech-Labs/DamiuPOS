@@ -62,6 +62,9 @@ public class SyncEngine {
     private static final Spec[] SPECS = {
             new Spec("customers", DatabaseHelper.TABLE_CUSTOMERS, new String[]{
                     DatabaseHelper.COL_NAME, DatabaseHelper.COL_PHONE, DatabaseHelper.COL_ADDRESS,
+                    // Catatan Order (instruksi antar tetap) — dua arah. Dulu tak ada di daftar ini, jadi
+                    // catatan HP tak pernah sampai ke web dan sebaliknya (lihat K_REPULL_ORDER_NOTE_V117).
+                    DatabaseHelper.COL_ORDER_NOTE,
                     DatabaseHelper.COL_LATITUDE, DatabaseHelper.COL_LONGITUDE,
                     DatabaseHelper.COL_IS_RESELLER, DatabaseHelper.COL_RESELLER_SINCE,
                     DatabaseHelper.COL_KOMISI_ADD_TO_PRICE, DatabaseHelper.COL_LINKED_RESELLER_UUID,
@@ -942,8 +945,11 @@ public class SyncEngine {
      *  expenses), with the local table + how far back to look. Keep small: only what would be a real
      *  loss if it never reached the dashboard. */
     private static final String[][] RECONCILE = {
-        {"transactions", DatabaseHelper.TABLE_TRANSACTIONS},
-        {"expenses", DatabaseHelper.TABLE_EXPENSES},
+        // {entitas, tabel, ekspresi waktu dibuat}. Transaksi: created_at bisa NULL di HP lama (kolomnya
+        // ditambah tanpa default) → jatuh ke tanggal, supaya penjualan baru tetap ikut diperiksa.
+        {"transactions", DatabaseHelper.TABLE_TRANSACTIONS,
+                "COALESCE(" + DatabaseHelper.COL_CREATED_AT + "," + DatabaseHelper.COL_TANGGAL + ")"},
+        {"expenses", DatabaseHelper.TABLE_EXPENSES, DatabaseHelper.COL_CREATED_AT},
     };
     private static final int RECONCILE_DAYS = 30;
     private static final int RECONCILE_CAP = 1500;   // per entity; server also caps at 2000
@@ -961,18 +967,23 @@ public class SyncEngine {
         // Map entity → its uuid list we're asking about (also lets us re-queue by table afterwards).
         for (String[] ent : RECONCILE) {
             JSONArray uuids = new JSONArray();
-            Cursor c = db.rawQuery(
-                    "SELECT " + DatabaseHelper.COL_SYNC_UUID + " FROM " + ent[1]
-                    + " WHERE " + DatabaseHelper.COL_SYNC_UUID + " IS NOT NULL"
-                    + " AND " + DatabaseHelper.COL_CREATED_AT + " >= datetime('now','-" + RECONCILE_DAYS + " days')"
-                    + " ORDER BY " + DatabaseHelper.COL_CREATED_AT + " DESC LIMIT " + RECONCILE_CAP,
-                    null);
+            // Per entitas: kegagalan membaca satu tabel tak boleh mematikan pemeriksaan tabel lainnya.
             try {
-                while (c.moveToNext()) {
-                    String u = c.getString(0);
-                    if (u != null && !u.isEmpty()) uuids.put(u);
-                }
-            } finally { c.close(); }
+                Cursor c = db.rawQuery(
+                        "SELECT " + DatabaseHelper.COL_SYNC_UUID + " FROM " + ent[1]
+                        + " WHERE " + DatabaseHelper.COL_SYNC_UUID + " IS NOT NULL"
+                        + " AND " + ent[2] + " >= datetime('now','-" + RECONCILE_DAYS + " days')"
+                        + " ORDER BY " + ent[2] + " DESC LIMIT " + RECONCILE_CAP,
+                        null);
+                try {
+                    while (c.moveToNext()) {
+                        String u = c.getString(0);
+                        if (u != null && !u.isEmpty()) uuids.put(u);
+                    }
+                } finally { c.close(); }
+            } catch (android.database.SQLException e) {
+                android.util.Log.w("SyncEngine", "reconcile: gagal membaca " + ent[1], e);
+            }
             if (uuids.length() > 0) entities.put(ent[0], uuids);
         }
         if (entities.length() == 0) return false;
@@ -1095,11 +1106,7 @@ public class SyncEngine {
         if (batchCount > 0 || settingsArr.length() > 0) {
             flushPush(db, entities, sentRows, sentTombs,
                     settingsArr.length() > 0 ? settingsArr : null);
-            if (!dirtySettings.isEmpty()) {
-                List<String> keys = new ArrayList<>();
-                for (String[] kv : dirtySettings) keys.add(kv[0]);
-                settingsDao.markSharedSynced(keys);
-            }
+            if (!dirtySettings.isEmpty()) settingsDao.markSharedSynced(dirtySettings);
         }
 
         return total + settingsArr.length();
@@ -1172,21 +1179,53 @@ public class SyncEngine {
         // was silently marked synced and never retried → a real sale (whose struk already reached the
         // customer) could vanish from the dashboard. Now a non-acked row stays dirty and retries; the
         // reconcile pass is the final backstop for anything still missing.
-        // null = legacy server without a `results` map → treat all sent rows as acked (old behaviour).
+        // Respons tanpa `results` bukan konfirmasi (proxy / halaman login wifi) → semua baris tetap kotor.
         Set<String> acked = ackedUuids(resp);
         for (String[] row : sentRows) {
-            if (acked != null && !acked.contains(row[1])) continue;   // not confirmed → keep dirty, retry
+            if (!acked.contains(row[1])) continue;   // not confirmed → keep dirty, retry
             db.execSQL("UPDATE " + row[0] + " SET " + DatabaseHelper.COL_SYNCED + "=1"
                     + " WHERE " + DatabaseHelper.COL_SYNC_UUID + "=? AND "
                     + DatabaseHelper.COL_EDITED_AT + "=?", new Object[]{row[1], row[2]});
         }
+        settlePushedWithdrawals(db, resp);
         for (String[] tomb : sentTombs) {
-            if (acked != null && !acked.contains(tomb[1])) continue;   // delete not confirmed → keep tombstone
+            if (!acked.contains(tomb[1])) continue;   // delete not confirmed → keep tombstone
             db.delete(DatabaseHelper.TABLE_SYNC_TOMBSTONES,
                     DatabaseHelper.COL_TS_ENTITY + "=? AND " + DatabaseHelper.COL_SYNC_UUID + "=?",
                     new String[]{tomb[0], tomb[1]});
         }
+        com.crowja.damiupos.util.ServerClock.sync(resp.optString("server_time", ""),
+                android.os.SystemClock.elapsedRealtime());
+        rewindForKeptServer(resp);
         requeueMissingCustomers(db, resp);
+    }
+
+    /** Pencairan komisi yang BARU tersimpan di server → srv_saldo lokal ikut dipotong (lihat DAO-nya). */
+    private void settlePushedWithdrawals(SQLiteDatabase db, JSONObject resp) {
+        JSONObject results = resp.optJSONObject("results");
+        JSONArray arr = results != null ? results.optJSONArray("reseller_withdrawals") : null;
+        for (int i = 0; arr != null && i < arr.length(); i++) {
+            JSONObject r = arr.optJSONObject(i);
+            if (r != null && "created".equals(r.optString("status", ""))) {
+                new com.crowja.damiupos.db.ResellerWithdrawalDao(dbHelper).onPushed(db, r.optString("uuid", ""));
+            }
+        }
+    }
+
+    /** Baris yang versinya dimenangkan server → mundurkan kursor tarik entitasnya supaya versi itu ikut ditarik. */
+    private void rewindForKeptServer(JSONObject resp) {
+        JSONObject results = resp.optJSONObject("results");
+        if (results == null) return;
+        for (Spec s : SPECS) {
+            JSONArray arr = results.optJSONArray(s.entity);
+            for (int i = 0; arr != null && i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r == null || !"kept_server".equals(r.optString("status", "")) || r.isNull("updated_at")) continue;
+                String back = com.crowja.damiupos.util.SyncValues.rewindCursor(
+                        cfg.getCursor(s.entity), r.optString("updated_at", ""));
+                if (back != null) cfg.setCursor(s.entity, back);
+            }
+        }
     }
 
     /** The ONLY per-row status that must keep a row dirty (unexpected, likely-transient failure — a
@@ -1197,12 +1236,11 @@ public class SyncEngine {
     private static final String STATUS_RETRY = "error";
 
     /** Uuids the server settled (any status EXCEPT "error") across every entity in the push response's
-     *  `results` map, or NULL when there is no `results` map (older server) → caller acks all sent
-     *  rows, preserving the previous HTTP-200-means-success behaviour. */
+     *  `results` map; empty when there is no `results` map — nothing was confirmed, so nothing is acked. */
     private static Set<String> ackedUuids(JSONObject resp) {
-        JSONObject results = resp != null ? resp.optJSONObject("results") : null;
-        if (results == null) return null;   // legacy server → caller acks all
         Set<String> ok = new HashSet<>();
+        JSONObject results = resp != null ? resp.optJSONObject("results") : null;
+        if (results == null) return ok;
         for (java.util.Iterator<String> it = results.keys(); it.hasNext(); ) {
             JSONArray arr = results.optJSONArray(it.next());
             if (arr == null) continue;
@@ -1246,9 +1284,10 @@ public class SyncEngine {
 
     // ------------------------------------------------------------------ PULL
 
-    /** Batas aman iterasi drain (500 baris/halaman → 60 = 30 000 baris/entitas per sync).
+    /** Batas aman iterasi drain (500 baris/halaman). Entitas anak ditarik sesudah
+     *  induknya habis, jadi batas ini menampung halaman keduanya.
      *  Mencegah loop tak berujung kalau server keliru selalu melaporkan has_more. */
-    private static final int MAX_PULL_PAGES = 60;
+    private static final int MAX_PULL_PAGES = 120;
 
     /** Penanda tarik-ulang sekali untuk DB v102 (checkout multi-lokasi) — lihat {@link #pull}.
      *  Kunci setelan lokal (bukan SHAREABLE_KEYS), tak pernah ter-push. */
@@ -1266,6 +1305,13 @@ public class SyncEngine {
     private static final String K_REPULL_EXPENSE_FUEL_V115 = "sync_repull_expense_fuel_v115";
 
     private static final String K_REPULL_DELIVERED_BY_AGENT_V116 = "sync_repull_delivered_by_agent_v116";
+
+    /** Catatan Order mulai ikut sinkron: pelanggan ditarik ulang sekali supaya catatan web sampai ke HP. */
+    private static final String K_REPULL_ORDER_NOTE_V117 = "sync_repull_order_note_v117";
+    /** "1" selama tarik-ulang itu belum tuntas — bertahan lintas sinkron yang terputus di tengah. */
+    private static final String K_ORDER_NOTE_SEEDING = "sync_order_note_seeding";
+    /** Tarik-ulang Catatan Order sedang berjalan: catatan lokal & server dipadukan, bukan ditimpa. */
+    private boolean seedingOrderNotes = false;
 
     private int pull() throws Exception {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1404,10 +1450,26 @@ public class SyncEngine {
             settingsDao.set(K_REPULL_DEADLINE_V106, "1");
         }
 
-        int applied = 0;
+        // Catatan Order (customers.order_note) baru ikut sinkron, SEKALI: tarik ulang pelanggan dari
+        // epoch supaya catatan yang ditulis di web sampai ke HP ini. Selama tarik-ulang itu berjalan
+        // catatan lokal tak boleh tertimpa catatan server yang kosong — catatan HP belum pernah
+        // terkirim — jadi keduanya dipadukan di applyRowsInner dan baris yang berubah ditandai kotor
+        // agar terdorong. Penandanya bertahan sampai drain tuntas (sinkron bisa putus di tengah).
+        if (!"1".equals(settingsDao.get(K_REPULL_ORDER_NOTE_V117, "0"))) {
+            cfg.setCursor("customers", "1970-01-01 00:00:00.000000");
+            settingsDao.set(K_ORDER_NOTE_SEEDING, "1");
+            settingsDao.set(K_REPULL_ORDER_NOTE_V117, "1");
+        }
+        seedingOrderNotes = "1".equals(settingsDao.get(K_ORDER_NOTE_SEEDING, "0"));
+
+        int applied = retryDeferredDeletes(db);
         boolean firstPage = true;
         boolean more;
         int guard = 0;
+        // Entitas yang halamannya belum habis. Entitas yang MERUJUKnya ditahan dulu: transaksi yang tiba sebelum
+        // pelanggannya (halaman 1 vs halaman 3) dulu gagal disimpan diam-diam padahal kursornya terlanjur maju.
+        Set<String> undrained = new HashSet<>();
+        boolean heldAsked = false;
 
         // Kuras SEMUA halaman dalam satu sync: server membatasi tiap respons (limit 500) dan
         // melaporkan has_more per entitas. Tanpa loop ini, satu sync cuma menarik 1 halaman/entitas
@@ -1416,9 +1478,12 @@ public class SyncEngine {
             more = false;
             JSONArray names = new JSONArray();
             JSONObject cursors = new JSONObject();
+            Set<String> asked = new HashSet<>();
             for (Spec s : SPECS) {
+                if (waitsForParent(s, undrained)) continue;
                 names.put(s.entity);
                 cursors.put(s.entity, cfg.getCursor(s.entity));
+                asked.add(s.entity);
             }
             names.put(SETTINGS_ENTITY);
             cursors.put(SETTINGS_ENTITY, cfg.getCursor(SETTINGS_ENTITY));
@@ -1426,14 +1491,24 @@ public class SyncEngine {
             body.put("entities", names);
             body.put("cursors", cursors);
             putOperator(body);
-            if (firstPage) putHeldDeliveries(db, body);
+            if (!heldAsked && asked.contains("transactions")) putHeldDeliveries(db, body);
 
             JSONObject resp = api.pull(body);
             JSONObject entities = resp.optJSONObject("entities");
             JSONObject newCursors = resp.optJSONObject("cursors");
             JSONObject hasMore = resp.optJSONObject("has_more");
+            com.crowja.damiupos.util.ServerClock.sync(resp.optString("server_time", ""),
+                    android.os.SystemClock.elapsedRealtime());
 
+            undrained = new HashSet<>();
             for (Spec s : SPECS) {
+                if (!asked.contains(s.entity) || waitsForParent(s, undrained)) {
+                    // Induknya masih bersambung (atau baru habis di halaman ini) → minta lagi dari kursor yang sama.
+                    if (waitsForParent(s, undrained)) undrained.add(s.entity);
+                    more = true;
+                    continue;
+                }
+                if ("transactions".equals(s.entity)) heldAsked = true;
                 JSONArray arr = entities != null ? entities.optJSONArray(s.entity) : null;
                 if (arr != null) {
                     applied += applyRows(db, s, arr);
@@ -1451,7 +1526,10 @@ public class SyncEngine {
                 if (newCursors != null) {
                     cfg.setCursor(s.entity, newCursors.optString(s.entity, cfg.getCursor(s.entity)));
                 }
-                if (hasMore != null && hasMore.optBoolean(s.entity, false)) more = true;
+                if (hasMore != null && hasMore.optBoolean(s.entity, false)) {
+                    more = true;
+                    undrained.add(s.entity);
+                }
             }
 
             // Branch-shared settings (app_settings) + stok galon hanya perlu diproses SEKALI:
@@ -1509,6 +1587,10 @@ public class SyncEngine {
         if (!more) {
             for (Map.Entry<String, java.util.Set<String>> e : fullResync.entrySet()) {
                 applied += pruneStaleRows(db, e.getKey(), e.getValue());
+            }
+            if (seedingOrderNotes) {
+                settingsDao.set(K_ORDER_NOTE_SEEDING, "0");
+                seedingOrderNotes = false;
             }
         }
 
@@ -1639,6 +1721,97 @@ public class SyncEngine {
         }
     }
 
+    /** {tabel induk, tabel anak, kolom}: anak ikut terhapus saat induknya dihapus (FK ON DELETE CASCADE). */
+    private static final String[][] CASCADE_CHILDREN = {
+            {DatabaseHelper.TABLE_CUSTOMERS, DatabaseHelper.TABLE_TRANSACTIONS, DatabaseHelper.COL_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_CUSTOMERS, DatabaseHelper.TABLE_RESELLER_RATES, DatabaseHelper.COL_RR_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_CUSTOMERS, DatabaseHelper.TABLE_RESELLER_WD, DatabaseHelper.COL_WD_CUSTOMER_ID},
+            {DatabaseHelper.TABLE_USERS, DatabaseHelper.TABLE_ATTENDANCE, DatabaseHelper.COL_ATT_USER_ID},
+    };
+
+    /** Penghapusan dari server yang ditunda: JSON array "entitas|uuid". Setelan lokal, tak pernah ter-push. */
+    private static final String K_DEFERRED_DELETES = "sync_deferred_deletes";
+
+    private static boolean isCascadeLink(String table, String col) {
+        for (String[] ch : CASCADE_CHILDREN) if (ch[1].equals(table) && ch[2].equals(col)) return true;
+        return false;
+    }
+
+    private static boolean hasUnsyncedChildren(SQLiteDatabase db, String table, long localId) {
+        for (String[] ch : CASCADE_CHILDREN) {
+            if (!ch[0].equals(table)) continue;
+            try (Cursor c = db.rawQuery("SELECT 1 FROM " + ch[1] + " WHERE " + ch[2] + "=? AND "
+                    + DatabaseHelper.COL_SYNCED + "=0 LIMIT 1", new String[]{String.valueOf(localId)})) {
+                if (c.moveToFirst()) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Ada penghapusan yang ditunda? Dibaca sekali per pull supaya baris biasa tak menambah kueri. */
+    private boolean hasDeferred = false;
+
+    private JSONArray deferredDeletes() {
+        try {
+            return new JSONArray(settingsDao.get(K_DEFERRED_DELETES, "[]"));
+        } catch (org.json.JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    private void deferDelete(String entity, String uuid) {
+        JSONArray arr = deferredDeletes();
+        String key = entity + "|" + uuid;
+        for (int i = 0; i < arr.length(); i++) if (key.equals(arr.optString(i))) return;
+        arr.put(key);
+        hasDeferred = true;
+        settingsDao.set(K_DEFERRED_DELETES, arr.toString());
+    }
+
+    /** Dijalankan sesudah push: yang anaknya sudah terkirim semua dihapus sekarang, sisanya menunggu lagi. */
+    private int retryDeferredDeletes(SQLiteDatabase db) {
+        JSONArray arr = deferredDeletes();
+        hasDeferred = false;
+        if (arr.length() == 0) return 0;
+        int n = 0;
+        JSONArray keep = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            String key = arr.optString(i, "");
+            int bar = key.indexOf('|');
+            Spec s = bar > 0 ? specFor(key.substring(0, bar)) : null;
+            if (s == null) continue;
+            String uuid = key.substring(bar + 1);
+            long id = localIdForUuid(db, s.table, uuid);
+            if (id > 0 && hasUnsyncedChildren(db, s.table, id)) {
+                keep.put(key);
+            } else if (id > 0) {
+                n += db.delete(s.table, DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{uuid});
+            }
+        }
+        settingsDao.set(K_DEFERRED_DELETES, keep.toString());
+        hasDeferred = keep.length() > 0;
+        return n;
+    }
+
+    /** Baris yang dipulihkan di server batal dihapus. */
+    private void cancelDeferredDelete(String entity, String uuid) {
+        JSONArray arr = deferredDeletes(), keep = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            if (!(entity + "|" + uuid).equals(arr.optString(i))) keep.put(arr.optString(i));
+        }
+        settingsDao.set(K_DEFERRED_DELETES, keep.toString());
+    }
+
+    /** Entitas ini merujuk (langsung) entitas yang halamannya belum habis ditarik? */
+    private static boolean waitsForParent(Spec s, Set<String> undrained) {
+        if (undrained.isEmpty()) return false;
+        for (Ref ref : s.refs) {
+            if (ref.refTable.equals(s.table)) continue;
+            for (Spec p : SPECS) if (p.table.equals(ref.refTable) && undrained.contains(p.entity)) return true;
+        }
+        return false;
+    }
+
     private int applyRowsInner(SQLiteDatabase db, Spec s, JSONArray arr) {
         int applied = 0;
         for (int i = 0; i < arr.length(); i++) {
@@ -1661,6 +1834,11 @@ public class SyncEngine {
             c.close();
 
             if (deletedAt != null && !deletedAt.isEmpty()) {
+                if (localId != -1 && hasUnsyncedChildren(db, s.table, localId)) {
+                    // Menghapusnya sekarang ikut melenyapkan transaksi yang belum terkirim (ON DELETE CASCADE).
+                    deferDelete(s.entity, uuid);
+                    continue;
+                }
                 if (localId != -1) {
                     db.delete(s.table, DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{uuid});
                 }
@@ -1721,6 +1899,7 @@ public class SyncEngine {
                 continue;   // don't clobber a newer un-pushed local edit
             }
 
+            if (hasDeferred && localId != -1) cancelDeferredDelete(s.entity, uuid);
             ContentValues v = new ContentValues();
             v.put(DatabaseHelper.COL_SYNC_UUID, uuid);
             v.put(DatabaseHelper.COL_EDITED_AT, editedAt);
@@ -1733,8 +1912,11 @@ public class SyncEngine {
             }
             for (Ref ref : s.refs) {
                 String refUuid = obj.isNull(ref.serverField) ? null : obj.optString(ref.serverField, null);
-                long refLocal = (refUuid != null && !refUuid.isEmpty())
-                        ? localIdForUuid(db, ref.refTable, refUuid) : 0;
+                boolean hasRef = refUuid != null && !refUuid.isEmpty();
+                long refLocal = hasRef ? localIdForUuid(db, ref.refTable, refUuid) : 0;
+                // Baris yang sudah ada: rujukan yang belum dikenal HP ini (atau kosong pada kolom wajib) jangan
+                // menimpa tautan lama dengan 0 — kolom wajib malah menggagalkan seluruh halaman tarikan.
+                if (refLocal == 0 && localId != -1 && (hasRef || isCascadeLink(s.table, ref.localCol))) continue;
                 v.put(ref.localCol, refLocal);
             }
             // Sumber komisi galon kembali (cron/agent/admin/self) — pull-only, sengaja di luar dataCols supaya tak di-push.
@@ -1783,6 +1965,24 @@ public class SyncEngine {
                 v.put(DatabaseHelper.COL_KECAMATAN, obj.isNull("kecamatan") ? null : obj.optString("kecamatan", null));
                 // ✨ Prioritas Dinamis (butir kriteria server) — pull-only, di luar dataCols supaya tak ikut di-push.
                 putDynamicPriorities(v, obj);
+
+                // Tarik-ulang pertama Catatan Order: padukan dengan catatan yang sudah ada di HP ini.
+                // Bila hasilnya beda dari catatan server, baris ditandai kotor supaya terdorong —
+                // semua kolom lain baru saja disegarkan dari server, jadi tak ada nilai basi yang ikut.
+                if (seedingOrderNotes && localId != -1) {
+                    String localNote = null;
+                    Cursor nc = db.query(s.table, new String[]{DatabaseHelper.COL_ORDER_NOTE},
+                            DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{uuid}, null, null, null);
+                    if (nc.moveToFirst()) localNote = nc.getString(0);
+                    nc.close();
+                    String serverNote = v.getAsString(DatabaseHelper.COL_ORDER_NOTE);
+                    String keep = com.crowja.damiupos.util.SyncValues.seedOrderNote(serverNote, localNote);
+                    if (!keep.equals(serverNote == null ? "" : serverNote.trim())) {
+                        v.put(DatabaseHelper.COL_ORDER_NOTE, keep);
+                        v.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
+                        v.put(DatabaseHelper.COL_SYNCED, 0);
+                    }
+                }
 
                 // PELANGGAN PERKENALAN BARU masuk lewat pull (INSERT = benar-benar baru di HP ini,
                 // dedup alami — cermin pulledIncompleteQueueCustomers): pelanggan promosi marketing
@@ -1912,7 +2112,12 @@ public class SyncEngine {
                                 } catch (Throwable ignored) {}
                             } else if (com.crowja.damiupos.model.Transaction.DELIVERY_TERTUNDA.equals(newStatus)) {
                                 boolean running = false;
-                                try { running = settingsDao.getDeliveryRunningTrxIds().contains(localId); } catch (Throwable ignored) {}
+                                try {
+                                    java.util.LinkedHashSet<Long> keep =
+                                            new java.util.LinkedHashSet<>(settingsDao.getDeliveryRunningTrxIds());
+                                    running = keep.remove(localId);   // ditunda = keluar dari rit berjalan
+                                    if (running) settingsDao.setDeliveryRunningTrxIds(keep);
+                                } catch (Throwable ignored) {}
                                 // Dilaporkan gagal oleh kurir HP ini sendiri: bukan kabar untuknya.
                                 if (!com.crowja.damiupos.util.FailingStops.contains(localId)) {
                                     pulledRescheduled.add(new String[]{custName,
@@ -1927,8 +2132,10 @@ public class SyncEngine {
 
             if (localId != -1) {
                 db.update(s.table, v, DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{uuid});
-            } else {
-                db.insert(s.table, null, v);
+            } else if (db.insert(s.table, null, v) == -1) {
+                // Rincian galatnya sudah dicatat db.insert; di sini baris mana yang tak masuk.
+                android.util.Log.w("SyncEngine", "pull " + s.entity + "/" + uuid + " tidak tersimpan di HP ini");
+                continue;
             }
             applied++;
         }
@@ -2070,7 +2277,9 @@ public class SyncEngine {
             DatabaseHelper.COL_GALON_COMMISSION,
             // ⛽ Sama: server lama tak mengirim kolom bensin pengeluaran.
             DatabaseHelper.COL_EXPENSE_IS_FUEL, DatabaseHelper.COL_EXPENSE_FUEL_LITERS,
-            DatabaseHelper.COL_EXPENSE_ODOMETER_KM));
+            DatabaseHelper.COL_EXPENSE_ODOMETER_KM,
+            // Catatan Order: kunci yang tak dikirim server ≠ catatan dikosongkan.
+            DatabaseHelper.COL_ORDER_NOTE));
 
     /** agg_jual_orders (jumlah ORDER JUAL, checkout N leg = 1) → srv_jual_orders HANYA bila server
      *  mengirimnya: kunci absen (server lama) membiarkan kolom NULL = "belum diketahui", bukan 0 —
@@ -2092,7 +2301,13 @@ public class SyncEngine {
 
     private static String str(Cursor c, String col) {
         int idx = c.getColumnIndex(col);
-        return idx >= 0 ? c.getString(idx) : null;
+        if (idx < 0) return null;
+        // Nilai REAL dibaca sebagai double: getString() memotongnya jadi 6 angka penting ("%g"),
+        // sehingga nominal ≥ 1 juta yang tak bulat dan koordinat terkirim ke server sudah berubah.
+        if (c.getType(idx) == Cursor.FIELD_TYPE_FLOAT) {
+            return com.crowja.damiupos.util.SyncValues.realText(c.getDouble(idx));
+        }
+        return c.getString(idx);
     }
 
     private static long getLong(Cursor c, String col) {

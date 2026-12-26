@@ -4022,7 +4022,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             this.showGalonTypeDialog(q);
             return true;
          case 6:
-            this.showEditItemsDialog(q.optString("uuid", ""), safe(q.optString("name", "")), this.slugQtyOf(q));
+            this.showEditItemsDialog(q.optString("uuid", ""), safe(q.optString("name", "")), this.slugQtyOf(q),
+                  hasFreeLines(q.optJSONArray("items_detail")));
             return true;
          case 8:
             this.onRemoteCompleteOther(q);
@@ -4308,11 +4309,42 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * "✏️ Ubah Item" pesanan antrean perangkat lain / Pesanan Terbuka: jumlah per produk (prefill pesanan sekarang),
     * dikirim ke server (POST /api/transactions/{uuid}/items) yang menghitung harga & total lalu menyinkronkannya.
     */
-   private void showEditItemsDialog(String uuid, String custName, Map<String, Integer> current) {
+   private void showEditItemsDialog(String uuid, String custName, Map<String, Integer> current, boolean freeLines) {
+      if (freeLines) {
+         editItemsBlocked(this, "baris gratis / hadiah");
+         return;
+      }
       showEditItemsDialog(this, uuid, custName, current, () -> {
          this.loadOtherDevices();
          this.loadData();
       });
+   }
+
+   /** Pesanan yang tak bisa diwakili dialog "Ubah Item" (server mengganti SEMUA baris dengan isian dialog ini). */
+   static void editItemsBlocked(android.app.Activity act, String what) {
+      (new AlertDialog.Builder(act)).setTitle("✏️ Ubah Item")
+            .setMessage("Pesanan ini berisi " + what + ". Mengubahnya dari sini akan menghapus atau menagihkan baris itu. "
+                  + "Ubah lewat ✏️ Ubah Pesanan di HP pemegangnya, atau lewat Dashboard.")
+            .setPositiveButton("Mengerti", (DialogInterface.OnClickListener) null).show();
+   }
+
+   /** Ada baris Rp0 (bonus/hadiah, bukan botol) di rincian server {name, qty, price}? */
+   static boolean hasFreeLines(JSONArray lines) {
+      for (int i = 0; lines != null && i < lines.length(); i++) {
+         JSONObject l = lines.optJSONObject(i);
+         if (l != null && l.optDouble("qty", 0) > 0 && l.optDouble("price", 0) <= 0
+               && !TransactionItem.isBottleName(l.optString("name", ""))) return true;
+      }
+      return false;
+   }
+
+   private static boolean hasFreeLines(Transaction t) {
+      if (t.getItems() != null) {
+         for (TransactionItem it : t.getItems()) {
+            if (it != null && it.jumlah > 0 && it.hargaPerGalon <= 0 && !it.isBottle()) return true;
+         }
+      }
+      return false;
    }
 
    /** Versi statis — dipakai juga Detail Transaksi di Detail Pelanggan (pesanan yang tak ada di HP ini). */
@@ -4353,6 +4385,16 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          row.addView(et);
          box.addView(row);
          inputs.put(pu, et);
+      }
+      StringBuilder unknown = new StringBuilder();
+      for (Map.Entry<String, Integer> e : current.entrySet()) {
+         if (e.getValue() != null && e.getValue() > 0) {
+            unknown.append(unknown.length() > 0 ? ", " : "").append(e.getKey()).append(" ×").append(e.getValue());
+         }
+      }
+      if (unknown.length() > 0) {
+         editItemsBlocked(act, "produk yang tidak ada di katalog HP ini (" + unknown + ")");
+         return;
       }
       ScrollView sv = new ScrollView(act);
       sv.addView(box);
@@ -6418,8 +6460,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             StringBuilder why = new StringBuilder();
             for(Long id : gone) {
                String[] r = this.dao.runGoneReason(id);
-               if (r[1] != null) why.append("• ").append(r[0]).append(" — ").append(r[1]).append('\n');
-               this.dao.stopDelivery(id);
+               if (r[1] != null) {
+                  why.append("• ").append(r[0]).append(" — ").append(r[1]).append('\n');
+                  this.dao.dropFromRun(id);   // berubah di pihak lain → jangan dorong balik versi HP ini
+               } else {
+                  this.dao.stopDelivery(id);
+               }
             }
 
             this.runningIds.removeAll(gone);
@@ -7152,7 +7198,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                      || FailingStops.contains(e.getValue())) continue;
                Transaction t = this.findInList(e.getValue());
                why.append("• ").append(t != null ? safe(t.getCustomerName()) : "Order").append(" — ").append(v.optString("message")).append('\n');
-               this.dao.stopDelivery(e.getValue());
+               this.dao.dropFromRun(e.getValue());
                this.runningIds.remove(e.getValue());
                changed = true;
             }
@@ -7640,7 +7686,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          if (t == null) continue;
          String u = this.dao.getSyncUuidById(t.getId());
          if (u == null || !pending.contains(u)) continue;
-         if (!this.runningIds.contains(t.getId())) {
+         if (!this.runningIds.contains(t.getId()) && !t.hasPendingVoidRequest()) {
             this.dao.startDelivery(t.getId());
             this.runningIds.add(t.getId());
             added++;
@@ -8308,6 +8354,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          if (t == null || this.runningIds.contains(t.getId())) continue;
          String u = this.dao.getSyncUuidById(t.getId());
          if (u != null) seen.add(u);
+         if (t.hasPendingVoidRequest()) continue;   // sedang diajukan batal → tak boleh ikut diantar
          CheckBox cb = new CheckBox(this);
          cb.setText(runPickLabel(t));
          box.addView(cb);
@@ -10413,7 +10460,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          }
          // Nominal pas sisa penjualan, tanpa hutang lama di pintu & bukan kasbon → tak ada yang dicatat ulang.
          // Ada hutang lama → selalu dicatat (pelunasan / penanda), sama dengan DeliveryFinalize di web.
-         if (DoorSettlement.quickPayNeedsAdjustment(saleDue, prior, isBon ? 0.0 : paid, isBon)) {
+         // Jejak kasbon/bayar sebagian dari percobaan sebelumnya → ditulis juga, supaya piutang basinya terhapus.
+         if (DoorSettlement.quickPayNeedsAdjustment(saleDue, prior, isBon ? 0.0 : paid, isBon)
+               || DoorSettlement.hasUnpaidTrace(latest != null ? latest.getCatatan() : t.getCatatan(), pm)) {
             String by = (new SettingsDao(DatabaseHelper.getInstance(this))).getCurrentUserName();
             this.dao.applyDeliveryAdjustment(t.getId(), null, returnQty, pm, isBon, paid, why, by);
          }
@@ -11428,6 +11477,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       Intent intent = CameraIntents.preferBackCamera(new Intent("android.media.action.IMAGE_CAPTURE"));
       if (intent.resolveActivity(this.getPackageManager()) == null) {
          Transaction t = this.findQueueTrx(trxId);
+         if (t == null) t = this.findOwnQueueTrxFromDb(trxId);
          // Foto WAJIB (Cash Bon / pesanan reseller / setelan cabang) → TAK ada jalan pintas. Dulu
          // order tetap diselesaikan tanpa foto di sini, jadi "wajib" bisa dilewati cukup dengan HP
          // tanpa aplikasi kamera. Hanya foto opsional yang masih boleh dilewati seperti sebelumnya.
@@ -11545,6 +11595,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          this.pendingProofPath = null;
          if (resultCode == -1 && path != null && (new File(path)).exists() && (new File(path)).length() != 0L) {
             Transaction t = this.findQueueTrx(trxId);
+            // Layar dibuat ulang selama kamera terbuka → daftar masih kosong; ambil dari DB.
+            if (t == null) t = this.findOwnQueueTrxFromDb(trxId);
             if (t == null) {
                Toast.makeText(this, "Order sudah tidak di antrian.", 0).show();
             } else {
@@ -11559,7 +11611,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                }
             }
 
-            Toast.makeText(this, "Foto bukti wajib — order belum ditandai Selesai.", 1).show();
+            Transaction t = this.findQueueTrx(trxId);
+            if (t == null) t = this.findOwnQueueTrxFromDb(trxId);
+            if (t != null && !DeliveryProofPolicy.isRequired(this.proofReason(t))) {
+               // Foto opsional yang batal diambil: tanya lagi (diam = selesai tanpa foto), jangan tinggalkan
+               // order di antrean padahal uang & galonnya sudah dicatat.
+               this.askOptionalProof(t, revoke);
+            } else {
+               Toast.makeText(this, "Foto bukti wajib — order belum ditandai Selesai.", 1).show();
+            }
          }
       }
    }
@@ -11593,16 +11653,18 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          t = fresh;
       }
 
-      boolean notifyUnpaid = this.isCashBon(t);
-      this.dao.markDelivered(t.getId(), revokeCredit);
+      // false = sudah diselesaikan/dihapus lebih dulu (ketukan ganda, pull dari pihak lain) → tak dicatat dua kali.
+      boolean completed = this.dao.markDelivered(t.getId(), revokeCredit);
+      boolean notifyUnpaid = completed && this.isCashBon(t);
       if (this.runningIds.remove(t.getId())) {
          this.persistRunning();
       }
 
       SyncScheduler.syncNow(this.getApplicationContext());
       this.loadData();
-      Toast.makeText(this, "Order selesai • " + formatDuration(ms), 0).show();
-      this.promptStoppedGalonZero(t);
+      Toast.makeText(this, completed ? "Order selesai • " + formatDuration(ms)
+            : "Order ini sudah diselesaikan / dibatalkan sebelumnya — tidak dicatat ulang.", completed ? 0 : 1).show();
+      if (completed) this.promptStoppedGalonZero(t);
       if (notifyUnpaid) {
          this.sendCashBonNoticeWa(t, proofPath);
       }
@@ -12054,7 +12116,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          this.directPickupTrxId = -1L;
          this.askPickupOutcome(t, revokeCredit);
       } else {
-         this.doComplete(t, revokeCredit);
+         // Lewat konfirmasi lengkap (terlambat, galon kembali, uang diterima) — bukan langsung selesai.
+         this.complete(t, revokeCredit);
       }
    }
 
@@ -14703,7 +14766,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void showEditPaymentMethod(Transaction t) {
       String[] methods = new String[]{"TUNAI", "QRIS", "TRANSFER"};
       String[] labels = new String[]{"Tunai", "QRIS", "Transfer"};
-      int sel = 0;
+      int sel = -1;   // HUTANG / belum diisi: jangan pilihkan Tunai — menyimpannya menghapus piutang
 
       for(int i = 0; i < methods.length; ++i) {
          if (methods[i].equals(t.getPaymentMethod())) {
@@ -14714,6 +14777,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       int[] choice = new int[]{sel};
       (new AlertDialog.Builder(this)).setTitle("Ubah Metode Pembayaran").setSingleChoiceItems(labels, sel, (d, w) -> choice[0] = w).setPositiveButton("Simpan", (d, w) -> {
+         if (choice[0] < 0) {
+            Toast.makeText(this, "Belum ada metode yang dipilih — tidak ada yang diubah.", 0).show();
+            return;
+         }
          this.dao.updatePaymentMethod(t.getId(), methods[choice[0]]);
          SyncScheduler.syncNow(this.getApplicationContext());
          Toast.makeText(this, "Metode pembayaran diperbarui", 0).show();
@@ -17686,7 +17753,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                      return true;
                   case 4:
                      DeliveryQueueActivity.this.showEditItemsDialog(DeliveryQueueActivity.this.trxUuid(t),
-                           safe(t.getCustomerName()), DeliveryQueueActivity.this.slugQtyOf(t));
+                           safe(t.getCustomerName()), DeliveryQueueActivity.this.slugQtyOf(t), hasFreeLines(t));
                      return true;
                   case 1:
                      DeliveryQueueActivity.this.showQueuePreview(t);

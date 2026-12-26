@@ -40,7 +40,8 @@ public class GalonStockDao {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(DatabaseHelper.COL_STOCK_JUMLAH, jumlah);
-        values.put(DatabaseHelper.COL_STOCK_CATATAN, catatan);
+        // "" bukan NULL: push melewati kolom NULL, jadi catatan yang dihapus muncul lagi saat pull.
+        values.put(DatabaseHelper.COL_STOCK_CATATAN, catatan != null ? catatan : "");
         values.put(DatabaseHelper.COL_STOCK_PHOTO_PATH, photoPath);
         return dbHelper.syncUpdate(db, DatabaseHelper.TABLE_GALON_STOCK, values,
                 DatabaseHelper.COL_STOCK_ID + "=?",
@@ -143,7 +144,7 @@ public class GalonStockDao {
         Cursor cursor = db.rawQuery(
                 "SELECT _id, jumlah, catatan, tanggal, photo_path FROM " +
                         DatabaseHelper.TABLE_GALON_STOCK +
-                        " ORDER BY tanggal DESC", null);
+                        " ORDER BY " + com.crowja.damiupos.util.Ts.localExpr("tanggal") + " DESC", null);
         while (cursor.moveToNext()) {
             list.add(new String[]{
                     String.valueOf(cursor.getLong(0)),  // id

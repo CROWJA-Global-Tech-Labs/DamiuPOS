@@ -99,7 +99,8 @@ public class StockHistoryAdapter extends RecyclerView.Adapter<StockHistoryAdapte
                 tvStockCatatan.setVisibility(View.GONE);
             }
 
-            String tanggal = item[3];
+            String lokal = com.crowja.damiupos.util.Ts.local(item[3]);   // baris dari server berjam UTC
+            String tanggal = lokal.isEmpty() ? item[3] : lokal;
             if (tanggal != null && tanggal.length() >= 10) {
                 tvStockTanggal.setText(tanggal.substring(0, 10));
             } else {

@@ -59,11 +59,77 @@ public class ResellerWithdrawalDao {
         return dbHelper.syncInsert(db, DatabaseHelper.TABLE_RESELLER_WD, v);
     }
 
+    /**
+     * Hapus pencairan BESERTA pengeluaran pasangannya, dua-duanya atau tidak sama sekali. srv_saldo ikut
+     * dikembalikan bila pencairannya sudah terhitung di sana (lihat {@link #settleSrvSaldo}).
+     */
     public int delete(long id) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
-        return dbHelper.syncDelete(db, DatabaseHelper.TABLE_RESELLER_WD, "reseller_withdrawals",
-                DatabaseHelper.COL_WD_ID + "=?",
-                new String[]{String.valueOf(id)});
+        db.beginTransaction();
+        try {
+            long expenseId = 0;
+            try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_WD_CUSTOMER_ID + "," + DatabaseHelper.COL_WD_TYPE
+                    + "," + DatabaseHelper.COL_WD_AMOUNT + "," + DatabaseHelper.COL_WD_EXPENSE_ID + ","
+                    + DatabaseHelper.COL_SYNCED + " FROM " + DatabaseHelper.TABLE_RESELLER_WD
+                    + " WHERE " + DatabaseHelper.COL_WD_ID + "=?", new String[]{String.valueOf(id)})) {
+                if (c.moveToFirst()) {
+                    expenseId = c.getLong(3);
+                    if (c.getInt(4) == 1 && TYPE_UANG.equals(c.getString(1))) {
+                        settleSrvSaldo(db, c.getLong(0), -c.getDouble(2));
+                    }
+                }
+            }
+            int n = dbHelper.syncDelete(db, DatabaseHelper.TABLE_RESELLER_WD, "reseller_withdrawals",
+                    DatabaseHelper.COL_WD_ID + "=?", new String[]{String.valueOf(id)});
+            if (expenseId > 0) new ExpenseDao(dbHelper).delete(expenseId);
+            db.setTransactionSuccessful();
+            return n;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /** Pencairan yang tertaut ke pengeluaran ini; 0 bila tak ada. */
+    public long idForExpense(long expenseId) {
+        if (expenseId <= 0) return 0;
+        try (Cursor c = dbHelper.getReadableDatabase().rawQuery("SELECT " + DatabaseHelper.COL_WD_ID + " FROM "
+                + DatabaseHelper.TABLE_RESELLER_WD + " WHERE " + DatabaseHelper.COL_WD_EXPENSE_ID + "=? LIMIT 1",
+                new String[]{String.valueOf(expenseId)})) {
+            return c.moveToFirst() ? c.getLong(0) : 0;
+        }
+    }
+
+    /**
+     * Net pencairan UANG yang belum diterima server, jadi belum mengurangi srv_saldo. Hanya UANG: server
+     * tidak memotong saldo rupiah untuk pencairan AIR (App.Support.ResellerSaldo::map).
+     */
+    public double pendingCashNet(long customerId) {
+        try (Cursor c = dbHelper.getReadableDatabase().rawQuery("SELECT COALESCE(SUM(" + DatabaseHelper.COL_WD_AMOUNT
+                + "),0) FROM " + DatabaseHelper.TABLE_RESELLER_WD + " WHERE " + DatabaseHelper.COL_WD_CUSTOMER_ID
+                + "=? AND " + DatabaseHelper.COL_WD_TYPE + "='" + TYPE_UANG + "' AND " + DatabaseHelper.COL_SYNCED + "=0",
+                new String[]{String.valueOf(customerId)})) {
+            return c.moveToFirst() ? c.getDouble(0) : 0;
+        }
+    }
+
+    /** Pencairan ini baru TERSIMPAN di server → potong srv_saldo lokal. Dipanggil SyncEngine. */
+    public void onPushed(SQLiteDatabase db, String uuid) {
+        try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_WD_CUSTOMER_ID + "," + DatabaseHelper.COL_WD_AMOUNT
+                + " FROM " + DatabaseHelper.TABLE_RESELLER_WD + " WHERE " + DatabaseHelper.COL_SYNC_UUID + "=? AND "
+                + DatabaseHelper.COL_WD_TYPE + "='" + TYPE_UANG + "'", new String[]{uuid})) {
+            if (c.moveToFirst()) settleSrvSaldo(db, c.getLong(0), c.getDouble(1));
+        }
+    }
+
+    /**
+     * Server tidak mengirim ulang baris pelanggan saat pencairan masuk, jadi srv_saldo di HP tertahan di angka
+     * lama dan komisi yang sama bisa dicairkan lagi. Koreksi di sini; baris pelanggan berikutnya yang ditarik
+     * menimpanya dengan angka server. Kolom ini pull-only → tak menandai baris kotor.
+     */
+    private static void settleSrvSaldo(SQLiteDatabase db, long customerId, double amount) {
+        db.execSQL("UPDATE " + DatabaseHelper.TABLE_CUSTOMERS + " SET " + DatabaseHelper.COL_SRV_SALDO + "=COALESCE("
+                + DatabaseHelper.COL_SRV_SALDO + ",0)-? WHERE " + DatabaseHelper.COL_ID + "=?",
+                new Object[]{amount, customerId});
     }
 
     /**

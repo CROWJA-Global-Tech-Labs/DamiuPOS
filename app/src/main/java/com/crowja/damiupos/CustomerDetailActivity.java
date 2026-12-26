@@ -616,10 +616,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
             }
             return;
         }
-        Customer own = customerDao.getById(customerId);
-        if (own == null) return;
         final int shown = currentCustomer.getSaldoGalon();
-        final int ownAdjust = own.getGalonPinjamAdjust();
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         input.setText(String.valueOf(shown));
@@ -640,8 +637,13 @@ public class CustomerDetailActivity extends AppCompatActivity {
                         Toast.makeText(this, "Angka tidak valid", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    if (target == shown) return;
-                    customerDao.updateGalonPinjamAdjust(customerId, ownAdjust + (target - shown));
+                    // Hitung dari angka TERKINI: sinkron bisa mengubahnya selama dialog ini terbuka.
+                    Customer fresh = customerDao.getByIdMerged(customerId);
+                    Customer freshOwn = customerDao.getById(customerId);
+                    if (fresh == null || freshOwn == null) return;
+                    int now = fresh.getSaldoGalon();
+                    if (target == now) { loadData(); return; }
+                    customerDao.updateGalonPinjamAdjust(customerId, freshOwn.getGalonPinjamAdjust() + (target - now));
                     com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
                     Toast.makeText(this, "Galon Dipinjam disetel ke " + target, Toast.LENGTH_SHORT).show();
                     loadData();
@@ -2112,8 +2114,14 @@ public class CustomerDetailActivity extends AppCompatActivity {
             ed.setTextColor(com.crowja.damiupos.util.ThemeColors.primary(this));
             ed.setPadding(dp(22), dp(8), dp(22), dp(4));
             final org.json.JSONObject trx = t;
-            ed.setOnClickListener(v -> DeliveryQueueActivity.showEditItemsDialog(this, trxUuid,
-                    currentCustomer != null ? currentCustomer.getName() : "", slugQtyOfLines(trx), null));
+            ed.setOnClickListener(v -> {
+                if (DeliveryQueueActivity.hasFreeLines(trx.optJSONArray("lines"))) {
+                    DeliveryQueueActivity.editItemsBlocked(this, "baris gratis / hadiah");
+                    return;
+                }
+                DeliveryQueueActivity.showEditItemsDialog(this, trxUuid,
+                        currentCustomer != null ? currentCustomer.getName() : "", slugQtyOfLines(trx), null);
+            });
             col.addView(ed);
         }
         androidx.appcompat.app.AlertDialog.Builder b = new androidx.appcompat.app.AlertDialog.Builder(this)
@@ -2627,6 +2635,17 @@ public class CustomerDetailActivity extends AppCompatActivity {
     }
 
     private void confirmDelete() {
+        if (!customerDao.idsWithUnsentRows(java.util.Collections.singleton(customerId)).isEmpty()) {
+            com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
+            new AlertDialog.Builder(this)
+                    .setTitle("Pelanggan belum bisa dihapus")
+                    .setMessage("Masih ada transaksi atau catatan saldo pelanggan ini yang belum terkirim ke server. "
+                            + "Kalau dihapus sekarang, catatannya hilang. Sinkron sedang dijalankan; coba lagi sebentar "
+                            + "saat HP tersambung internet.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.konfirmasi_hapus)
                 .setMessage(R.string.yakin_hapus_pelanggan)

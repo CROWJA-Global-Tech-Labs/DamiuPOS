@@ -274,6 +274,9 @@ public class SettingsDao {
     }
 
     public void set(String key, String value) {
+        // Setelan cabang yang nilainya tak berubah jangan ditandai kotor: layar Pengaturan menulis SEMUA
+        // isiannya, dan stempel barunya akan menimpa perubahan web pada setelan yang tak disentuh staf.
+        if (value != null && SHAREABLE_KEYS.contains(key) && value.equals(get(key, null))) return;
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(DatabaseHelper.COL_SETTING_KEY, key);
@@ -282,7 +285,7 @@ public class SettingsDao {
         // everything else stays synced=1 (clean) so device-local/secret keys are
         // never pushed to the cloud.
         if (SHAREABLE_KEYS.contains(key)) {
-            values.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.nowIso());
+            values.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
             values.put(DatabaseHelper.COL_SYNCED, 0);
         } else {
             values.put(DatabaseHelper.COL_SYNCED, 1);
@@ -326,13 +329,15 @@ public class SettingsDao {
     }
 
     /** Mark the given setting keys as pushed (synced=1). */
-    public void markSharedSynced(List<String> keys) {
+    public void markSharedSynced(List<String[]> sent) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_SYNCED, 1);
-        for (String k : keys) {
+        for (String[] kv : sent) {
+            // edited_at ikut dicocokkan: setelan yang diubah lagi selama pengiriman tetap kotor.
             db.update(DatabaseHelper.TABLE_SETTINGS, v,
-                    DatabaseHelper.COL_SETTING_KEY + "=?", new String[]{k});
+                    DatabaseHelper.COL_SETTING_KEY + "=? AND COALESCE(" + DatabaseHelper.COL_EDITED_AT + ",'')=?",
+                    new String[]{kv[0], kv[2] != null ? kv[2] : ""});
         }
     }
 

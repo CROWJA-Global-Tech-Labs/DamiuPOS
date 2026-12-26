@@ -174,17 +174,16 @@ public class CustomerGiftDao {
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_GIFT_ITEM_TYPE, "product".equals(itemType) ? "product" : "custom");
         if ("product".equals(itemType)) v.put(DatabaseHelper.COL_GIFT_PRODUCT_UUID, productUuid);
-        else v.putNull(DatabaseHelper.COL_GIFT_PRODUCT_UUID);
+        else v.put(DatabaseHelper.COL_GIFT_PRODUCT_UUID, "");   // "" bukan null: null tak ikut ter-push
         v.put(DatabaseHelper.COL_GIFT_ITEM_NAME, itemName);
         v.put(DatabaseHelper.COL_GIFT_QTY, Math.max(1, qty));
-        if (reason == null || reason.trim().isEmpty()) v.putNull(DatabaseHelper.COL_GIFT_REASON);
-        else v.put(DatabaseHelper.COL_GIFT_REASON, reason.trim());
+        v.put(DatabaseHelper.COL_GIFT_REASON, reason == null ? "" : reason.trim());
         return v;
     }
 
     /** Gift baru dari HP (admin) — di-push ke server lewat sync (branch-wide). */
     public long create(long customerLocalId, String itemType, String productUuid, String itemName, int qty, String reason) {
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = giftValues(itemType, productUuid, itemName, qty, reason);
         v.put(DatabaseHelper.COL_GIFT_CUSTOMER_ID, customerLocalId);
         v.put(DatabaseHelper.COL_CREATED_AT, now);
@@ -197,7 +196,7 @@ public class CustomerGiftDao {
     /** Ubah gift yang BELUM diberikan (cermin web: gift yang sudah diberikan tak bisa diubah). */
     public boolean update(long giftLocalId, String itemType, String productUuid, String itemName, int qty, String reason) {
         ContentValues v = giftValues(itemType, productUuid, itemName, qty, reason);
-        v.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.nowIso());
+        v.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
         v.put(DatabaseHelper.COL_SYNCED, 0);
         return dbHelper.getWritableDatabase().update(DatabaseHelper.TABLE_CUSTOMER_GIFTS, v,
                 DatabaseHelper.COL_ID + "=? AND " + REDEEMED_EMPTY, new String[]{String.valueOf(giftLocalId)}) > 0;
@@ -205,7 +204,7 @@ public class CustomerGiftDao {
 
     /** Tandai sudah diberikan di luar transaksi (cermin web "Sudah Diberikan": tanpa struk). */
     public boolean markGiven(long giftLocalId, String byName) {
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_GIFT_REDEEMED_AT, now);
         v.put(DatabaseHelper.COL_GIFT_REDEEMED_BY, byName);
@@ -306,7 +305,7 @@ public class CustomerGiftDao {
             c.close();
         }
         if (redeemed.isEmpty()) return redeemed;
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         for (Gift g : redeemed) {
             ContentValues v = new ContentValues();
             // Siapa yang MEMUTUSKAN memberi gift ini dicatat sekarang baik dua-duanya — beda dari
@@ -335,7 +334,7 @@ public class CustomerGiftDao {
      */
     public void redeemOne(long giftLocalId, String trxUuid, String byName, boolean queued) {
         if (giftLocalId <= 0 || trxUuid == null || trxUuid.isEmpty()) return;
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = new ContentValues();
         if (byName != null && !byName.isEmpty()) {
             v.put(DatabaseHelper.COL_GIFT_REDEEMED_BY, byName);
@@ -362,11 +361,11 @@ public class CustomerGiftDao {
     public void finalizeAttachedForTransaction(String trxUuid) {
         if (trxUuid == null || trxUuid.isEmpty()) return;
         SQLiteDatabase db = dbHelper.getWritableDatabase();
-        String now = DatabaseHelper.nowIso();
+        String now = DatabaseHelper.editStamp();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_GIFT_REDEEMED_AT, now);
         v.put(DatabaseHelper.COL_GIFT_REDEEMED_TRX_UUID, trxUuid);
-        v.putNull(DatabaseHelper.COL_GIFT_PENDING_TRX_UUID);
+        v.put(DatabaseHelper.COL_GIFT_PENDING_TRX_UUID, "");
         v.put(DatabaseHelper.COL_EDITED_AT, now);
         v.put(DatabaseHelper.COL_SYNCED, 0);
         db.update(DatabaseHelper.TABLE_CUSTOMER_GIFTS, v,

@@ -432,7 +432,8 @@ public class SettingsActivity extends AppCompatActivity {
                     .setTitle("Restore Transaksi Selesai")
                     .setMessage(r.imported + " transaksi ditambahkan.\n"
                             + r.skippedDuplicate + " duplikat dilewati.\n"
-                            + r.skippedNoCustomer + " dilewati (pelanggan tidak ada di perangkat ini).")
+                            + r.skippedNoCustomer + " dilewati (pelanggan tidak ada di perangkat ini)."
+                            + (r.failed > 0 ? "\n⚠ " + r.failed + " GAGAL disimpan (tidak ditambahkan)." : ""))
                     .setPositiveButton("OK", null)
                     .show();
         } catch (DatabaseBackupHelper.InvalidBackupException e) {
@@ -593,7 +594,8 @@ public class SettingsActivity extends AppCompatActivity {
                     .setMessage(r.customersAdded + " konsumen dipulihkan (yang belum ada).\n"
                             + r.imported + " transaksi baru ditambahkan.\n"
                             + r.relinked + " transaksi lama dihubungkan ke konsumen ini.\n"
-                            + r.relatedAdded + " data terkait (reseller/pesanan WA) ditambahkan.")
+                            + r.relatedAdded + " data terkait (reseller/pesanan WA) ditambahkan."
+                            + (r.failed > 0 ? "\n⚠ " + r.failed + " baris GAGAL disimpan (tidak ditambahkan)." : ""))
                     .setPositiveButton("OK", null)
                     .show();
         } catch (Exception e) {

@@ -262,34 +262,70 @@ public final class DatabaseBackupHelper {
         File dbFile = ctx.getDatabasePath(DatabaseHelper.getDatabaseFileName());
         File tmp = drainToValidatedTemp(ctx, in, ".import-tmp");
 
+        // Cadangan dari APK yang LEBIH BARU tak bisa dibuka aplikasi ini (SQLiteOpenHelper menolak
+        // downgrade). Tolak SEBELUM menyentuh database yang sedang dipakai — dulu database lama sudah
+        // terhapus lebih dulu, lalu aplikasi tak bisa dibuka sama sekali.
+        int backupVersion = schemaVersionOf(tmp);
+        if (backupVersion > DatabaseHelper.getSchemaVersion()) {
+            tmp.delete();
+            throw new InvalidBackupException("Cadangan ini dibuat aplikasi versi lebih baru (skema "
+                    + backupVersion + ", aplikasi ini " + DatabaseHelper.getSchemaVersion()
+                    + "). Perbarui aplikasi dulu, lalu pulihkan lagi.");
+        }
+
         // Close the live DB so we can overwrite the file safely.
+        try {
+            // Pindahkan isi WAL ke berkas utama dulu: salinan cadangan di bawah hanya berkas utamanya.
+            DatabaseHelper.getInstance(ctx).getWritableDatabase()
+                    .rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).close();
+        } catch (Exception ignored) { }
         DatabaseHelper.resetInstance();
+
+        // Database lama disisihkan (bukan dihapus) sampai yang baru terbukti bisa dibuka.
+        File old = new File(dbFile.getAbsolutePath() + ".pre-restore");
+        deleteIfExists(old);
+        if (dbFile.exists() && !dbFile.renameTo(old)) {
+            tmp.delete();
+            throw new IOException("Gagal menyisihkan database lama");
+        }
 
         // Wipe sidecar files (journal/WAL) of the OLD db.
         deleteIfExists(new File(dbFile.getAbsolutePath() + "-journal"));
         deleteIfExists(new File(dbFile.getAbsolutePath() + "-wal"));
         deleteIfExists(new File(dbFile.getAbsolutePath() + "-shm"));
 
-        // Replace the file (rename if possible, copy as fallback).
-        if (dbFile.exists() && !dbFile.delete()) {
-            tmp.delete();
-            throw new IOException("Gagal menghapus database lama");
-        }
-        if (!tmp.renameTo(dbFile)) {
-            try (FileInputStream fin = new FileInputStream(tmp);
-                 FileOutputStream fout = new FileOutputStream(dbFile)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = fin.read(buf)) > 0) {
-                    fout.write(buf, 0, n);
-                }
-                fout.flush();
+        try {
+            // Replace the file (rename if possible, copy as fallback).
+            if (!tmp.renameTo(dbFile)) {
+                copyFile(tmp, dbFile);
+                tmp.delete();
             }
-            tmp.delete();
+            // Reopen — triggers onUpgrade() if the backup was from an older schema.
+            DatabaseHelper.getInstance(ctx).getWritableDatabase();
+        } catch (IOException | RuntimeException e) {
+            // Gagal dipasang/dibuka → kembalikan database lama supaya data yang ada tak hilang.
+            DatabaseHelper.resetInstance();
+            deleteDbWithSidecars(dbFile);
+            if (old.exists() && !old.renameTo(dbFile)) {
+                throw new IOException("Pemulihan gagal dan database lama tak bisa dikembalikan: " + e.getMessage());
+            }
+            throw new InvalidBackupException("Cadangan tak bisa dibuka (" + e.getMessage()
+                    + "). Data sebelumnya dikembalikan.");
         }
+        deleteIfExists(old);
+    }
 
-        // Reopen — triggers onUpgrade() if the backup was from an older schema.
-        DatabaseHelper.getInstance(ctx).getWritableDatabase();
+    /** PRAGMA user_version sebuah berkas database (0 bila tak terbaca). */
+    private static int schemaVersionOf(File db) {
+        SQLiteDatabase d = null;
+        try {
+            d = SQLiteDatabase.openDatabase(db.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+            return d.getVersion();
+        } catch (SQLiteException e) {
+            return 0;
+        } finally {
+            if (d != null) { try { d.close(); } catch (Exception ignored) {} }
+        }
     }
 
     /**
@@ -321,6 +357,10 @@ public final class DatabaseBackupHelper {
             int iRes = bt.getColumnIndex(DatabaseHelper.COL_TRX_RESELLER_ID);
             int iUuid = bt.getColumnIndex(DatabaseHelper.COL_SYNC_UUID);
             int iEdited = bt.getColumnIndex(DatabaseHelper.COL_EDITED_AT);
+            Set<String> trxCols = columnsOf(live, DatabaseHelper.TABLE_TRANSACTIONS);
+            // Transaksi yang dihapus di HP ini tapi tombstone-nya belum terkirim: jangan dihidupkan lagi.
+            Set<String> deletedTrx = pendingTombstones(live, "transactions");
+            long lastTrxId = maxId(live, DatabaseHelper.TABLE_TRANSACTIONS);
             live.beginTransaction();
             try {
                 while (bt.moveToNext()) {
@@ -329,10 +369,17 @@ public final class DatabaseBackupHelper {
                     if (curCust == null) { res.skippedNoCustomer++; continue; }
 
                     String uuid = (iUuid >= 0 && !bt.isNull(iUuid)) ? bt.getString(iUuid) : null;
-                    if (uuid != null && existingTrx.contains(uuid)) { res.skippedDuplicate++; continue; }
+                    if (uuid != null && (existingTrx.contains(uuid) || deletedTrx.contains(uuid))) {
+                        res.skippedDuplicate++;
+                        continue;
+                    }
+                    if ((uuid == null || uuid.isEmpty()) && sameTrxExists(live, bt, curCust, lastTrxId)) {
+                        res.skippedDuplicate++;
+                        continue;
+                    }
 
                     ContentValues cv = new ContentValues();
-                    DatabaseUtils.cursorRowToContentValues(bt, cv);
+                    copyRow(bt, cv, trxCols);
                     cv.remove(DatabaseHelper.COL_ID);
                     cv.put(DatabaseHelper.COL_CUSTOMER_ID, curCust);
 
@@ -348,12 +395,16 @@ public final class DatabaseBackupHelper {
                     cv.put(DatabaseHelper.COL_SYNC_UUID, uuid);
                     String edited = iEdited >= 0 && !bt.isNull(iEdited) ? bt.getString(iEdited) : null;
                     cv.put(DatabaseHelper.COL_EDITED_AT,
-                            edited != null && !edited.isEmpty() ? edited : DatabaseHelper.nowIso());
+                            edited != null && !edited.isEmpty() ? edited : DatabaseHelper.editStamp());
                     cv.put(DatabaseHelper.COL_SYNCED, 0);
 
-                    live.insert(DatabaseHelper.TABLE_TRANSACTIONS, null, cv);
-                    existingTrx.add(uuid);
-                    res.imported++;
+                    // insert() tak melempar galat — ia mengembalikan -1. Hanya yang benar-benar masuk dihitung.
+                    if (live.insert(DatabaseHelper.TABLE_TRANSACTIONS, null, cv) > 0) {
+                        existingTrx.add(uuid);
+                        res.imported++;
+                    } else {
+                        res.failed++;
+                    }
                 }
                 live.setTransactionSuccessful();
             } finally {
@@ -467,7 +518,7 @@ public final class DatabaseBackupHelper {
                     }
                     if (iName >= 0) {
                         String n = normName(cc.getString(iName));
-                        if (!n.isEmpty() && !curByName.containsKey(n)) curByName.put(n, id);
+                        if (!n.isEmpty()) curByName.put(n, curByName.containsKey(n) ? -1L : id);   // -1 = nama kembar
                     }
                 }
             } finally { cc.close(); }
@@ -475,12 +526,16 @@ public final class DatabaseBackupHelper {
             Map<Long, Long> prodMap = buildProductMap(live, backup);
             Map<Long, Long> expenseMap = buildSyncUuidMap(live, backup, DatabaseHelper.TABLE_EXPENSES);
             Set<String> existingTrx = collectUuids(live, DatabaseHelper.TABLE_TRANSACTIONS);
+            Set<String> deletedTrx = pendingTombstones(live, "transactions");
+            long lastTrxId = maxId(live, DatabaseHelper.TABLE_TRANSACTIONS);
+            Set<Long> readded = new HashSet<>();               // backup custId yang ditambahkan kembali
             Map<Long, Long> selectedMap = new HashMap<>();   // backup custId → current custId (selected)
             Map<Long, Long> matchMap = new HashMap<>();        // any backup custId → current (for reseller links)
             Map<Long, Long> trxIdMap = new HashMap<>();        // backup trx _id → current trx _id (for order_inbox)
 
             live.beginTransaction();
             try {
+                Set<String> pickCustCols = null;
                 // Pass 1: customers — match or insert the selected ones.
                 Cursor bc = backup.query(DatabaseHelper.TABLE_CUSTOMERS, null, null, null, null, null, null);
                 int iId = bc.getColumnIndex(DatabaseHelper.COL_ID);
@@ -498,15 +553,14 @@ public final class DatabaseBackupHelper {
                             // two customers that happen to share a phone aren't conflated.
                             cur = curByUuid.get(bUuid);
                         } else {
-                            // Old backup without a uuid → best-effort match by phone then name.
-                            cur = null;
-                            if (iPhone >= 0) {
-                                String p = normPhone(bc.getString(iPhone));
-                                if (!p.isEmpty()) cur = curByPhone.get(p);
-                            }
-                            if (cur == null && iName >= 0) {
+                            // Old backup without a uuid → match by phone; the name only decides when the
+                            // backup row has no phone and just one customer carries that name.
+                            String p = iPhone >= 0 ? normPhone(bc.getString(iPhone)) : "";
+                            cur = p.isEmpty() ? null : curByPhone.get(p);
+                            if (cur == null && p.isEmpty() && iName >= 0) {
                                 String n = normName(bc.getString(iName));
                                 if (!n.isEmpty()) cur = curByName.get(n);
+                                if (cur != null && cur < 0) cur = null;
                             }
                         }
                         if (cur != null) matchMap.put(bId, cur);
@@ -515,18 +569,26 @@ public final class DatabaseBackupHelper {
                         if (cur == null) {
                             // Insert the customer from the backup (re-add a missing one).
                             ContentValues cv = new ContentValues();
-                            DatabaseUtils.cursorRowToContentValues(bc, cv);
+                            if (pickCustCols == null) pickCustCols = columnsOf(live, DatabaseHelper.TABLE_CUSTOMERS);
+                            copyRow(bc, cv, pickCustCols);
                             cv.remove(DatabaseHelper.COL_ID);
                             String u = (iUuid >= 0 && !bc.isNull(iUuid)) ? bc.getString(iUuid) : null;
                             if (u == null || u.isEmpty()) u = UUID.randomUUID().toString();
                             cv.put(DatabaseHelper.COL_SYNC_UUID, u);
                             String ed = iEdited >= 0 && !bc.isNull(iEdited) ? bc.getString(iEdited) : null;
                             cv.put(DatabaseHelper.COL_EDITED_AT,
-                                    ed != null && !ed.isEmpty() ? ed : DatabaseHelper.nowIso());
+                                    ed != null && !ed.isEmpty() ? ed : DatabaseHelper.editStamp());
                             cv.put(DatabaseHelper.COL_SYNCED, 0);
                             try {
                                 long newId = live.insert(DatabaseHelper.TABLE_CUSTOMERS, null, cv);
-                                if (newId > 0) { cur = newId; res.customersAdded++; }
+                                if (newId > 0) {
+                                    cur = newId;
+                                    res.customersAdded++;
+                                    readded.add(bId);
+                                    // Penghapusannya belum terkirim → batalkan, kalau tidak ia terhapus lagi di server.
+                                    dropTombstone(live, "customers", u);
+                                }
+                                else res.failed++;
                             } catch (Exception ex) {
                                 Log.w(TAG, "customer insert failed bId=" + bId, ex);
                             }
@@ -543,6 +605,7 @@ public final class DatabaseBackupHelper {
                 int tRes = bt.getColumnIndex(DatabaseHelper.COL_TRX_RESELLER_ID);
                 int tUuid = bt.getColumnIndex(DatabaseHelper.COL_SYNC_UUID);
                 int tEdited = bt.getColumnIndex(DatabaseHelper.COL_EDITED_AT);
+                Set<String> pickTrxCols = columnsOf(live, DatabaseHelper.TABLE_TRANSACTIONS);
                 try {
                     while (bt.moveToNext()) {
                         long bCust = tCust >= 0 && !bt.isNull(tCust) ? bt.getLong(tCust) : 0;
@@ -556,7 +619,7 @@ public final class DatabaseBackupHelper {
                             ContentValues up = new ContentValues();
                             up.put(DatabaseHelper.COL_CUSTOMER_ID, curCust);
                             up.put(DatabaseHelper.COL_SYNCED, 0);
-                            up.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.nowIso());
+                            up.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
                             try {
                                 int upd = live.update(DatabaseHelper.TABLE_TRANSACTIONS, up,
                                         DatabaseHelper.COL_SYNC_UUID + "=? AND "
@@ -569,9 +632,19 @@ public final class DatabaseBackupHelper {
                             res.skippedDuplicate++;
                             continue;
                         }
+                        if (uuid != null && deletedTrx.contains(uuid)) {
+                            // Dihapus staf, penghapusannya belum terkirim. Hidup lagi hanya bila pelanggannya pun
+                            // sedang dipulihkan; selain itu tetap terhapus.
+                            if (!readded.contains(bCust)) { res.skippedDuplicate++; continue; }
+                            dropTombstone(live, "transactions", uuid);
+                        }
+                        if ((uuid == null || uuid.isEmpty()) && sameTrxExists(live, bt, curCust, lastTrxId)) {
+                            res.skippedDuplicate++;
+                            continue;
+                        }
 
                         ContentValues cv = new ContentValues();
-                        DatabaseUtils.cursorRowToContentValues(bt, cv);
+                        copyRow(bt, cv, pickTrxCols);
                         cv.remove(DatabaseHelper.COL_ID);
                         cv.put(DatabaseHelper.COL_CUSTOMER_ID, curCust);
                         long bProd = tProd >= 0 && !bt.isNull(tProd) ? bt.getLong(tProd) : 0;
@@ -584,14 +657,18 @@ public final class DatabaseBackupHelper {
                         cv.put(DatabaseHelper.COL_SYNC_UUID, uuid);
                         String ed = tEdited >= 0 && !bt.isNull(tEdited) ? bt.getString(tEdited) : null;
                         cv.put(DatabaseHelper.COL_EDITED_AT,
-                                ed != null && !ed.isEmpty() ? ed : DatabaseHelper.nowIso());
+                                ed != null && !ed.isEmpty() ? ed : DatabaseHelper.editStamp());
                         cv.put(DatabaseHelper.COL_SYNCED, 0);
 
                         try {
                             long newId = live.insert(DatabaseHelper.TABLE_TRANSACTIONS, null, cv);
-                            if (newId > 0 && tId >= 0 && !bt.isNull(tId)) trxIdMap.put(bt.getLong(tId), newId);
-                            existingTrx.add(uuid);
-                            res.imported++;
+                            if (newId > 0) {
+                                if (tId >= 0 && !bt.isNull(tId)) trxIdMap.put(bt.getLong(tId), newId);
+                                existingTrx.add(uuid);
+                                res.imported++;
+                            } else {
+                                res.failed++;
+                            }
                         } catch (Exception ex) {
                             Log.w(TAG, "trx insert failed uuid=" + uuid, ex);
                         }
@@ -636,7 +713,7 @@ public final class DatabaseBackupHelper {
                         ContentValues up = new ContentValues();
                         up.put(DatabaseHelper.COL_TRX_RESELLER_ID, curRes);
                         up.put(DatabaseHelper.COL_SYNCED, 0);
-                        up.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.nowIso());
+                        up.put(DatabaseHelper.COL_EDITED_AT, DatabaseHelper.editStamp());
                         try {
                             int upd = live.update(DatabaseHelper.TABLE_TRANSACTIONS, up,
                                     DatabaseHelper.COL_SYNC_UUID + "=? AND "
@@ -696,7 +773,8 @@ public final class DatabaseBackupHelper {
                 }
                 if (iName >= 0) {
                     String n = normName(c.getString(iName));
-                    if (!n.isEmpty() && !byName.containsKey(n)) byName.put(n, id);
+                    // -1 = nama dipakai lebih dari satu orang → tak bisa dipakai mencocokkan.
+                    if (!n.isEmpty()) byName.put(n, byName.containsKey(n) ? -1L : id);
                 }
             }
         } finally { c.close(); }
@@ -712,13 +790,14 @@ public final class DatabaseBackupHelper {
                 long bId = b.getLong(iId);
                 Long cur = null;
                 if (iUuid >= 0 && !b.isNull(iUuid)) cur = byUuid.get(b.getString(iUuid));
-                if (cur == null && iPhone >= 0) {
-                    String p = normPhone(b.getString(iPhone));
-                    if (!p.isEmpty()) cur = byPhone.get(p);
-                }
-                if (cur == null && iName >= 0) {
+                String p = iPhone >= 0 ? normPhone(b.getString(iPhone)) : "";
+                if (cur == null && !p.isEmpty()) cur = byPhone.get(p);
+                // Nama saja hanya untuk pelanggan TANPA nomor: "Budi" bernomor lain adalah orang lain, dan
+                // transaksinya jangan sampai masuk ke Budi yang ini.
+                if (cur == null && p.isEmpty() && iName >= 0) {
                     String n = normName(b.getString(iName));
                     if (!n.isEmpty()) cur = byName.get(n);
+                    if (cur != null && cur < 0) cur = null;
                 }
                 if (cur != null) map.put(bId, cur);
             }
@@ -839,6 +918,8 @@ public final class DatabaseBackupHelper {
             return 0;   // table may not exist in an older backup
         }
         try {
+            Set<String> relatedCols = columnsOf(live, table);
+            long lastId = maxId(live, table);
             int iCust = c.getColumnIndex(custCol);
             int iUuid = c.getColumnIndex(DatabaseHelper.COL_SYNC_UUID);
             int iEdited = c.getColumnIndex(DatabaseHelper.COL_EDITED_AT);
@@ -856,7 +937,7 @@ public final class DatabaseBackupHelper {
                 if (uuid != null && existingUuids.contains(uuid)) continue;
 
                 ContentValues cv = new ContentValues();
-                DatabaseUtils.cursorRowToContentValues(c, cv);
+                copyRow(c, cv, relatedCols);
                 cv.remove(DatabaseHelper.COL_ID);
                 cv.put(custCol, curCust);
                 for (Map.Entry<Integer, Map<Long, Long>> e : fkByIdx.entrySet()) {
@@ -865,16 +946,20 @@ public final class DatabaseBackupHelper {
                     Long mapped = bv > 0 ? e.getValue().get(bv) : null;
                     cv.put(fkColByIdx.get(idx), mapped != null ? mapped : 0);
                 }
-                if (uuid == null || uuid.isEmpty()) uuid = UUID.randomUUID().toString();
+                if (uuid == null || uuid.isEmpty()) {
+                    if (sameRowExists(live, table, cv, lastId)) continue;
+                    uuid = UUID.randomUUID().toString();
+                }
                 cv.put(DatabaseHelper.COL_SYNC_UUID, uuid);
                 String ed = iEdited >= 0 && !c.isNull(iEdited) ? c.getString(iEdited) : null;
-                cv.put(DatabaseHelper.COL_EDITED_AT, ed != null && !ed.isEmpty() ? ed : DatabaseHelper.nowIso());
+                cv.put(DatabaseHelper.COL_EDITED_AT, ed != null && !ed.isEmpty() ? ed : DatabaseHelper.editStamp());
                 cv.put(DatabaseHelper.COL_SYNCED, 0);
 
                 try {
-                    live.insert(table, null, cv);
-                    existingUuids.add(uuid);
-                    n++;
+                    if (live.insert(table, null, cv) > 0) {
+                        existingUuids.add(uuid);
+                        n++;
+                    }
                 } catch (Exception ex) {
                     Log.w(TAG, "related insert failed table=" + table, ex);
                 }
@@ -963,8 +1048,109 @@ public final class DatabaseBackupHelper {
         }
     }
 
+    private static void dropTombstone(SQLiteDatabase db, String entity, String uuid) {
+        db.delete(DatabaseHelper.TABLE_SYNC_TOMBSTONES, DatabaseHelper.COL_TS_ENTITY + "=? AND "
+                + DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{entity, uuid});
+    }
+
+    /** Nama kolom tabel {@code table} di database yang sedang dipakai. */
+    private static Set<String> columnsOf(SQLiteDatabase db, String table) {
+        Set<String> cols = new HashSet<>();
+        Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null);
+        try {
+            int iName = c.getColumnIndex("name");
+            while (c.moveToNext()) cols.add(c.getString(iName));
+        } finally { c.close(); }
+        return cols;
+    }
+
+    private static long maxId(SQLiteDatabase db, String table) {
+        return DatabaseUtils.longForQuery(db, "SELECT COALESCE(MAX(" + DatabaseHelper.COL_ID + "),0) FROM " + table, null);
+    }
+
+    /**
+     * Cadangan lama tanpa sync_uuid: transaksi yang sama persis (pelanggan, jenis, waktu, galon, total) sudah ada
+     * di HP? Tanpa ini, memulihkan cadangan yang sama dua kali menggandakan seluruh penjualannya. Hanya baris yang
+     * ada SEBELUM pemulihan ini (_id ≤ {@code before}): dua penjualan kembar di dalam cadangan tetap masuk dua-duanya.
+     */
+    private static boolean sameTrxExists(SQLiteDatabase live, Cursor bt, long customerId, long before) {
+        int iTgl = bt.getColumnIndex(DatabaseHelper.COL_TANGGAL);
+        int iType = bt.getColumnIndex(DatabaseHelper.COL_TYPE);
+        int iQty = bt.getColumnIndex(DatabaseHelper.COL_JUMLAH_GALON);
+        int iTotal = bt.getColumnIndex(DatabaseHelper.COL_TOTAL_HARGA);
+        if (iTgl < 0 || iType < 0 || iQty < 0 || bt.isNull(iTgl) || bt.isNull(iType)) return false;
+        String tgl = com.crowja.damiupos.util.Ts.local(bt.getString(iTgl));
+        if (tgl.isEmpty()) return false;
+        double total = iTotal >= 0 ? bt.getDouble(iTotal) : 0;
+        try (Cursor c = live.rawQuery("SELECT 1 FROM " + DatabaseHelper.TABLE_TRANSACTIONS + " WHERE "
+                + DatabaseHelper.COL_CUSTOMER_ID + "=" + customerId + " AND " + DatabaseHelper.COL_TYPE + "=? AND "
+                + com.crowja.damiupos.util.Ts.localExpr(DatabaseHelper.COL_TANGGAL) + "=? AND "
+                + DatabaseHelper.COL_JUMLAH_GALON + "=" + bt.getInt(iQty) + " AND ABS(COALESCE("
+                + DatabaseHelper.COL_TOTAL_HARGA + ",0)-" + total + ")<0.5 AND " + DatabaseHelper.COL_ID + "<="
+                + before + " LIMIT 1",
+                new String[]{bt.getString(iType), tgl})) {
+            return c.moveToFirst();
+        }
+    }
+
+    /** Baris tabel terkait tanpa sync_uuid yang isinya sama persis (kolom selain id/sinkron) sudah ada sebelum ini? */
+    private static boolean sameRowExists(SQLiteDatabase live, String table, ContentValues cv, long before) {
+        StringBuilder w = new StringBuilder(DatabaseHelper.COL_ID + "<=" + before);
+        List<String> args = new ArrayList<>();
+        for (Map.Entry<String, Object> e : cv.valueSet()) {
+            String k = e.getKey();
+            if (k.equals(DatabaseHelper.COL_SYNC_UUID) || k.equals(DatabaseHelper.COL_EDITED_AT)
+                    || k.equals(DatabaseHelper.COL_SYNCED) || e.getValue() instanceof byte[]) continue;
+            if (e.getValue() == null) {
+                w.append(" AND ").append(k).append(" IS NULL");
+            } else if (e.getValue() instanceof Number) {
+                w.append(" AND ").append(k).append("=").append(e.getValue());
+            } else {
+                w.append(" AND ").append(k).append("=?");
+                args.add(e.getValue().toString());
+            }
+        }
+        try (Cursor c = live.rawQuery("SELECT 1 FROM " + table + " WHERE " + w + " LIMIT 1", args.toArray(new String[0]))) {
+            return c.moveToFirst();
+        }
+    }
+
+    /** uuid entitas {@code entity} yang dihapus di HP ini dan tombstone-nya belum terkirim ke server. */
+    private static Set<String> pendingTombstones(SQLiteDatabase db, String entity) {
+        Set<String> out = new HashSet<>();
+        try {
+            Cursor c = db.query(DatabaseHelper.TABLE_SYNC_TOMBSTONES, new String[]{DatabaseHelper.COL_SYNC_UUID},
+                    DatabaseHelper.COL_TS_ENTITY + "=?", new String[]{entity}, null, null, null);
+            try {
+                while (c.moveToNext()) { if (!c.isNull(0)) out.add(c.getString(0)); }
+            } finally { c.close(); }
+        } catch (SQLiteException ignored) { }
+        return out;
+    }
+
+    /**
+     * Salin baris cadangan ke {@code cv} dengan TIPE aslinya, hanya kolom yang dimiliki tabel tujuan.
+     * Pengganti DatabaseUtils.cursorRowToContentValues, yang membaca semuanya lewat getString():
+     * nilai REAL terpotong jadi 6 angka penting (Rp 1.234.567 → 1.234.570, bujur 110,412345 → 110,412),
+     * dan kolom yang tak dikenal tabel tujuan membuat seluruh insert gagal.
+     */
+    private static void copyRow(Cursor c, ContentValues cv, Set<String> targetCols) {
+        String[] names = c.getColumnNames();
+        for (int i = 0; i < names.length; i++) {
+            if (targetCols != null && !targetCols.contains(names[i])) continue;
+            switch (c.getType(i)) {
+                case Cursor.FIELD_TYPE_NULL: cv.putNull(names[i]); break;
+                case Cursor.FIELD_TYPE_INTEGER: cv.put(names[i], c.getLong(i)); break;
+                case Cursor.FIELD_TYPE_FLOAT: cv.put(names[i], c.getDouble(i)); break;
+                case Cursor.FIELD_TYPE_BLOB: cv.put(names[i], c.getBlob(i)); break;
+                default: cv.put(names[i], c.getString(i)); break;
+            }
+        }
+    }
+
     /** Result of a merge-restore. */
     public static final class ImportResult {
+        public int failed;            // rows the database refused (not added, not counted as imported)
         public int imported;          // transactions added
         public int customersAdded;    // customers re-inserted (pick-customers mode)
         public int relatedAdded;      // reseller rates/withdrawals + order-inbox added

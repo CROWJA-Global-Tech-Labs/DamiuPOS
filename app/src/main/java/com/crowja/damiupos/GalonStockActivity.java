@@ -65,7 +65,11 @@ public class GalonStockActivity extends AppCompatActivity {
     private GalonStockDao galonStockDao;
     private SyncSettings sync;
 
-    private String currentPhotoPath; // pending capture path
+    private String currentPhotoPath; // foto yang tampil di form (belum tentu tersimpan)
+    /** File tujuan kamera yang sedang terbuka — baru jadi currentPhotoPath bila benar-benar terisi. */
+    private String pendingCameraPath;
+    /** Foto milik baris yang sedang di-edit. File-nya hanya boleh dihapus SETELAH simpan berhasil. */
+    private String savedPhotoPath;
     /** Id entry stok yang sedang di-edit. 0 = mode tambah baru. */
     private long editingId = 0;
 
@@ -157,20 +161,55 @@ public class GalonStockActivity extends AppCompatActivity {
                         Toast.makeText(this, "Nilai tidak valid", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    int delta = target - currentTersedia();
-                    if (delta == 0) {
-                        Toast.makeText(this, "Stok sudah sesuai", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    galonStockDao.addStock(delta, "Koreksi keseluruhan → tersedia " + target
-                            + " (selisih " + (delta > 0 ? "+" : "") + delta + ")");
-                    com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
-                    Toast.makeText(this, "Stok tersedia dikoreksi ke " + target + " galon",
-                            Toast.LENGTH_LONG).show();
-                    refreshData();
+                    koreksiSesudahSinkron(target);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    /**
+     * Galon keluar/kembali di layar ini angka server dari sinkron TERAKHIR. Selisih yang dihitung dari angka
+     * basi ikut tersimpan permanen, jadi sinkron dulu; gagal → tak ada yang dicatat.
+     */
+    private void koreksiSesudahSinkron(int target) {
+        if (!sync.isEnrolled()) { catatKoreksi(target); return; }
+        Toast.makeText(this, "Mengambil angka stok terbaru…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok;
+            try {
+                com.crowja.damiupos.sync.SyncEngine.Result r =
+                        new com.crowja.damiupos.sync.SyncEngine(getApplicationContext()).sync();
+                ok = r != null && r.ok;
+            } catch (Throwable t) {
+                ok = false;
+            }
+            final boolean fresh = ok;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (fresh) { catatKoreksi(target); return; }
+                new AlertDialog.Builder(this)
+                        .setTitle("Koreksi belum dicatat")
+                        .setMessage("Angka stok terbaru tidak bisa diambil dari server, jadi selisihnya bisa salah. "
+                                + "Coba lagi saat HP tersambung internet.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            });
+        }).start();
+    }
+
+    private void catatKoreksi(int target) {
+        int delta = target - currentTersedia();
+        if (delta == 0) {
+            Toast.makeText(this, "Stok sudah sesuai", Toast.LENGTH_SHORT).show();
+            refreshData();
+            return;
+        }
+        long id = galonStockDao.addStock(delta, "Koreksi keseluruhan → tersedia " + target
+                + " (selisih " + (delta > 0 ? "+" : "") + delta + ")");
+        com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
+        Toast.makeText(this, id > 0 ? "Stok tersedia dikoreksi ke " + target + " galon"
+                : "Koreksi gagal disimpan. Coba lagi.", Toast.LENGTH_LONG).show();
+        refreshData();
     }
 
     /** Pilih gambar dari galeri (tanpa izin storage; pakai document picker). */
@@ -204,6 +243,7 @@ public class GalonStockActivity extends AppCompatActivity {
             Toast.makeText(this, "Gagal membuat file foto", Toast.LENGTH_SHORT).show();
             return;
         }
+        pendingCameraPath = photoFile.getAbsolutePath();
         Uri photoURI = FileProvider.getUriForFile(this,
                 getApplicationContext().getPackageName() + ".fileprovider", photoFile);
         intent.putExtra(MediaStore.EXTRA_OUTPUT, photoURI);
@@ -213,9 +253,7 @@ public class GalonStockActivity extends AppCompatActivity {
     private File createImageFile() throws IOException {
         String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         File storageDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-        File image = File.createTempFile("STRUK_" + ts, ".jpg", storageDir);
-        currentPhotoPath = image.getAbsolutePath();
-        return image;
+        return File.createTempFile("STRUK_" + ts, ".jpg", storageDir);
     }
 
     @Override
@@ -234,7 +272,16 @@ public class GalonStockActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_CAMERA && resultCode == RESULT_OK && currentPhotoPath != null) {
+        if (requestCode == REQUEST_CAMERA) {
+            String captured = pendingCameraPath;
+            pendingCameraPath = null;
+            if (captured == null) return;
+            if (resultCode != RESULT_OK || new File(captured).length() == 0) {
+                // Batal memotret: buang file kosongnya saja, foto yang sudah ada tetap dipakai.
+                try { new File(captured).delete(); } catch (Exception ignored) {}
+                return;
+            }
+            currentPhotoPath = captured;
             Bitmap bmp = loadRotated(currentPhotoPath);
             if (bmp != null) {
                 ivStrukPreview.setImageBitmap(bmp);
@@ -244,8 +291,9 @@ public class GalonStockActivity extends AppCompatActivity {
         } else if (requestCode == REQUEST_PICK_GALLERY && resultCode == RESULT_OK && data != null
                 && data.getData() != null) {
             try {
-                File dest = createImageFile();   // sets currentPhotoPath
+                File dest = createImageFile();
                 if (com.crowja.damiupos.util.BitmapUtils.copyUriToFile(this, data.getData(), dest)) {
+                    currentPhotoPath = dest.getAbsolutePath();
                     Bitmap bmp = loadRotated(currentPhotoPath);
                     if (bmp != null) {
                         ivStrukPreview.setImageBitmap(bmp);
@@ -253,7 +301,7 @@ public class GalonStockActivity extends AppCompatActivity {
                         btnRemoveStruk.setVisibility(View.VISIBLE);
                     }
                 } else {
-                    currentPhotoPath = null;
+                    dest.delete();   // foto sebelumnya (bila ada) tetap dipakai
                     Toast.makeText(this, "Gagal memuat foto dari galeri", Toast.LENGTH_SHORT).show();
                 }
             } catch (IOException e) {
@@ -269,7 +317,11 @@ public class GalonStockActivity extends AppCompatActivity {
 
     private void clearPendingPhoto() {
         if (currentPhotoPath != null) {
-            try { new File(currentPhotoPath).delete(); } catch (Exception ignored) {}
+            // Foto yang sudah tersimpan di baris jangan dihapus di sini: bila edit dibatalkan, barisnya
+            // menunjuk file yang sudah hilang. saveStock() yang menghapusnya sesudah tersimpan.
+            if (!currentPhotoPath.equals(savedPhotoPath)) {
+                try { new File(currentPhotoPath).delete(); } catch (Exception ignored) {}
+            }
             currentPhotoPath = null;
         }
         ivStrukPreview.setImageDrawable(null);
@@ -320,11 +372,23 @@ public class GalonStockActivity extends AppCompatActivity {
 
         String catNullable = catatan.isEmpty() ? null : catatan;
         if (editingId > 0) {
-            galonStockDao.updateStock(editingId, jumlah, catNullable, currentPhotoPath);
+            if (galonStockDao.updateStock(editingId, jumlah, catNullable, currentPhotoPath) <= 0) {
+                // Barisnya terhapus lewat sinkron selama di-edit → tak ada yang tersimpan.
+                Toast.makeText(this, "Data stok ini sudah dihapus. Perubahan TIDAK tersimpan.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            // Foto lama diganti/dibuang dan barisnya sudah tak menunjuknya lagi → baru aman dihapus.
+            if (savedPhotoPath != null && !savedPhotoPath.equals(currentPhotoPath)) {
+                try { new File(savedPhotoPath).delete(); } catch (Exception ignored) {}
+            }
             Toast.makeText(this, "Stok berhasil diupdate", Toast.LENGTH_SHORT).show();
             exitEditMode(false);
         } else {
-            galonStockDao.addStock(jumlah, catNullable, currentPhotoPath);
+            if (galonStockDao.addStock(jumlah, catNullable, currentPhotoPath) <= 0) {
+                Toast.makeText(this, "Stok gagal disimpan. Coba lagi.", Toast.LENGTH_LONG).show();
+                return;
+            }
             Toast.makeText(this, "Stok berhasil ditambahkan", Toast.LENGTH_SHORT).show();
         }
 
@@ -372,6 +436,7 @@ public class GalonStockActivity extends AppCompatActivity {
         String photoPath = row[4];
         if (photoPath != null && !photoPath.isEmpty() && new File(photoPath).exists()) {
             currentPhotoPath = photoPath;
+            savedPhotoPath = photoPath;
             Bitmap bmp = loadRotated(photoPath);
             if (bmp != null) {
                 ivStrukPreview.setImageBitmap(bmp);
@@ -380,6 +445,7 @@ public class GalonStockActivity extends AppCompatActivity {
             }
         } else {
             currentPhotoPath = null;
+            savedPhotoPath = null;
             ivStrukPreview.setImageDrawable(null);
             ivStrukPreview.setVisibility(View.GONE);
             btnRemoveStruk.setVisibility(View.GONE);
@@ -394,6 +460,7 @@ public class GalonStockActivity extends AppCompatActivity {
     /** Keluar dari edit mode. {@code resetFields} = true kalau Batal manual. */
     private void exitEditMode(boolean resetFields) {
         editingId = 0;
+        savedPhotoPath = null;
         tvFormTitle.setText("Tambah Stok Galon");
         btnTambahStok.setText("Tambah");
         layoutEditBanner.setVisibility(View.GONE);

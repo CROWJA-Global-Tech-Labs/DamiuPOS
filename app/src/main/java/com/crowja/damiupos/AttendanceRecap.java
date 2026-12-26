@@ -100,8 +100,7 @@ public final class AttendanceRecap {
 
         LinkedHashMap<String, List<Attendance>> byDay = new LinkedHashMap<>();
         for (Attendance a : events) {
-            String d = a.getTs() != null && a.getTs().length() >= 10
-                    ? a.getTs().substring(0, 10) : "?";
+            String d = localDay(a.getTs());
             List<Attendance> l = byDay.get(d);
             if (l == null) { l = new ArrayList<>(); byDay.put(d, l); }
             l.add(a);
@@ -277,7 +276,7 @@ public final class AttendanceRecap {
                 if (!f.exists()) continue;
                 String ev = Attendance.EVENT_IN.equals(a.getEvent()) ? "MASUK"
                         : Attendance.EVENT_OUT.equals(a.getEvent()) ? "PULANG" : a.getEvent();
-                String ts = a.getTs() != null ? a.getTs() : "";
+                String ts = com.crowja.damiupos.util.Ts.local(a.getTs());
                 String date = ts.length() >= 10 ? ts.substring(0, 10) : "tanpa-tanggal";
                 String time = ts.length() >= 19 ? ts.substring(11, 19).replace(":", "") : "";
                 String day = dayNameId(date);
@@ -387,8 +386,7 @@ public final class AttendanceRecap {
             // Kelompokkan event per tanggal (urut, karena query sudah ASC).
             LinkedHashMap<String, List<Attendance>> byDay = new LinkedHashMap<>();
             for (Attendance a : events) {
-                String d = a.getTs() != null && a.getTs().length() >= 10
-                        ? a.getTs().substring(0, 10) : "?";
+                String d = localDay(a.getTs());
                 List<Attendance> l = byDay.get(d);
                 if (l == null) { l = new ArrayList<>(); byDay.put(d, l); }
                 l.add(a);
@@ -489,6 +487,16 @@ public final class AttendanceRecap {
         long ms = com.crowja.damiupos.util.Ts.millis(ts);
 
         return ms == Long.MAX_VALUE ? 0 : ms;
+    }
+
+    /**
+     * Tanggal LOKAL "yyyy-MM-dd" sebuah event; "?" bila tak terurai. Jangan substring mentah: absen
+     * asal-web sebelum 07:00 WIB bertanggal kemarin di UTC, jadi satu hari kerja terpecah dua.
+     */
+    static String localDay(String ts) {
+        String v = com.crowja.damiupos.util.Ts.local(ts);
+
+        return v.length() >= 10 ? v.substring(0, 10) : "?";
     }
 
     /** Jam:menit LOKAL — jangan substring mentah: stempel asal-web berzona UTC (selisih 7 jam). */

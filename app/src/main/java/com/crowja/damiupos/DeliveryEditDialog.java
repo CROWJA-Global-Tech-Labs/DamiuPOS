@@ -56,6 +56,7 @@ public final class DeliveryEditDialog {
         final EditText etQty;
         final EditText etPrice;
         final View rowView;
+        boolean bottle;      // baris botol galon — dikirim dengan kind supaya tak terbaca sebagai air
         EditRow(String pid, String name, EditText etQty, EditText etPrice, View rowView) {
             this.pid = pid; this.name = name; this.etQty = etQty; this.etPrice = etPrice; this.rowView = rowView;
         }
@@ -125,7 +126,8 @@ public final class DeliveryEditDialog {
             String nm = (it.productName != null && !it.productName.isEmpty()) ? it.productName : "Galon";
             String pid = it.productId > 0 ? String.valueOf(it.productId) : null;
             addRow(act, rowsContainer, rows, pid, nm, String.valueOf(it.jumlah),
-                    it.hargaPerGalon > 0 ? formatPlain(it.hargaPerGalon) : "");
+                    // Baris bonus/hadiah memang Rp0: tampilkan 0, jangan paksa staf mengisi harga.
+                    it.hargaPerGalon > 0 ? formatPlain(it.hargaPerGalon) : "0", it.isBottle());
         }
 
         final Button btnAddProduct = new Button(act);
@@ -298,7 +300,7 @@ public final class DeliveryEditDialog {
         // kolom dikosongkan); borongan = angka yang diisi, atau nilai lama.
         double galonNew = 0;
         for (EditRow r : liveRows) {
-            if (TransactionItem.isBottleName(r.name)) continue;   // 🍶 botol galon tak kena ongkir per galon
+            if (r.bottle || TransactionItem.isBottleName(r.name)) continue;   // 🍶 botol galon tak kena ongkir per galon
             galonNew += parseNonNegOr(r.etQty.getText().toString(), 0);
         }
         double ongkirTotal;
@@ -336,7 +338,7 @@ public final class DeliveryEditDialog {
 
     /** Tambah satu baris produk (item lama ATAU produk baru) ke kontainer + daftar pelacak. */
     private static void addRow(Activity act, LinearLayout container, List<EditRow> rows,
-                                String pid, String name, String qtyText, String priceText) {
+                                String pid, String name, String qtyText, String priceText, boolean bottle) {
         final LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -384,6 +386,7 @@ public final class DeliveryEditDialog {
 
         container.addView(row);
         final EditRow er = new EditRow(pid, name, qty, price, row);
+        er.bottle = bottle;
         rows.add(er);
         remove.setOnClickListener(v -> {
             container.removeView(row);
@@ -415,7 +418,7 @@ public final class DeliveryEditDialog {
                     Product p = avail.get(which);
                     String pid = p.getId() > 0 ? String.valueOf(p.getId()) : null;
                     addRow(act, rowsContainer, rows, pid, p.getName(), "1",
-                            p.getHargaJual() > 0 ? formatPlain(p.getHargaJual()) : "");
+                            p.getHargaJual() > 0 ? formatPlain(p.getHargaJual()) : "", false);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -428,6 +431,7 @@ public final class DeliveryEditDialog {
         new Thread(() -> {
             String errMsg = null;
             String okMsg = null;
+            boolean stale = false;   // diterapkan di server tapi belum tertarik ke HP ini
             try {
                 String trxUuid = new TransactionDao(dbh).getSyncUuidById(t.getId());
                 if (trxUuid == null || trxUuid.isEmpty()) {
@@ -450,6 +454,7 @@ public final class DeliveryEditDialog {
                         o.put("qty", parseNonNegOr(r.etQty.getText().toString(), 0));
                         o.put("price", parseNonNegOr(r.etPrice.getText().toString(), 0));
                         if (r.pid != null && !r.pid.isEmpty()) o.put("pid", r.pid);
+                        if (r.bottle) o.put("kind", TransactionItem.KIND_BOTOL);
                         arr.put(o);
                     }
                     body.put("items", arr);
@@ -469,9 +474,12 @@ public final class DeliveryEditDialog {
                     boolean applied = r.optBoolean("applied", false);
                     okMsg = r.optString("message", applied
                             ? "Perubahan tersimpan & tersinkron." : "Pengajuan edit dikirim untuk persetujuan.");
-                    // Diterapkan LANGSUNG di server → tarik perubahan itu supaya struk/antrian di HP
-                    // ini ikut termutakhir tanpa menunggu jadwal sync berikutnya.
-                    if (applied) SyncScheduler.syncNow(act.getApplicationContext());
+                    // Diterapkan LANGSUNG di server → tarik SEKARANG, sebelum layar pemanggil dibuka lagi:
+                    // "Selesai" di atas baris lama akan menagih & mencatat isi pesanan sebelum diubah.
+                    if (applied && !new com.crowja.damiupos.sync.SyncEngine(act.getApplicationContext()).sync().ok) {
+                        stale = true;
+                        SyncScheduler.syncNow(act.getApplicationContext());
+                    }
                 }
             } catch (SyncApi.SyncException se) {
                 errMsg = extractMessage(se.body);
@@ -482,6 +490,7 @@ public final class DeliveryEditDialog {
 
             final String fOk = okMsg;
             final String fErr = errMsg;
+            final boolean fStale = stale;
             act.runOnUiThread(() -> {
                 if (act.isFinishing() || act.isDestroyed()) return;
                 if (fOk != null) {
@@ -489,7 +498,14 @@ public final class DeliveryEditDialog {
                     dialog.dismiss();
                     Runnable r = onSaved;
                     onSaved = null;
-                    if (r != null) r.run();
+                    if (fStale) {
+                        new AlertDialog.Builder(act).setTitle("Perubahan tersimpan di server")
+                                .setMessage("HP ini belum berhasil menarik hasilnya. Sinkronkan dulu sebelum menekan "
+                                        + "Selesai, supaya jumlah galon dan uangnya memakai pesanan yang baru.")
+                                .setPositiveButton("Mengerti", null).show();
+                    } else if (r != null) {
+                        r.run();
+                    }
                 } else {
                     Toast.makeText(act, fErr, Toast.LENGTH_LONG).show();
                     pos.setEnabled(true);

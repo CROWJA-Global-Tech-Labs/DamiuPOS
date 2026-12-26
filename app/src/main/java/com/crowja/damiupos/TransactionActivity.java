@@ -105,6 +105,7 @@ public class TransactionActivity extends AppCompatActivity {
     private void maybeCancelPickup() {
         long pid = getIntent().getLongExtra(EXTRA_CANCEL_PICKUP_ID, -1);
         if (pid <= 0 || pickupCancelled) return;
+        if (pendingDoneIds.contains(pid)) return;   // staf memilih "Tandai Selesai" → markPendingDone yang menutupnya
         Transaction p = transactionDao.getById(pid);
         if (p == null || !Transaction.TYPE_KEMBALI.equals(p.getType())
                 || !Transaction.DELIVERY_PENDING.equals(p.getDeliveryStatus())) return;
@@ -299,6 +300,12 @@ public class TransactionActivity extends AppCompatActivity {
     private View layoutCashbackBreakdown;
     private TextView tvDipotongCashback;
     private double cashbackSaldo;   // saldo cashback pelanggan terpilih
+    /** Nominal cashback sudah diketik staf → tak lagi mengikuti tagihan (lihat syncCashbackDipotong). */
+    private boolean userEditedCashback = false;
+    private boolean syncingCashback = false;
+    /** Sama, untuk nominal saldo komisi. */
+    private boolean userEditedSaldo = false;
+    private boolean syncingSaldo = false;
     private TextView tvSaldoKomisi, tvSisaBayar, tvDipotongSaldo;
     private TextInputEditText etSaldoDipotong;
     private double resellerSaldo = 0;   // saldo komisi pelanggan reseller terpilih
@@ -328,6 +335,9 @@ public class TransactionActivity extends AppCompatActivity {
     // "Simpan & Selesaikan" (menu ⋮ samping Simpan): konfirmasi sama, lalu order langsung DONE.
     private boolean completeAfterSave = false;
     private String tertundaResumeAtDb;   // format trxDbFmt — dipakai juga sbg selectedTrxDate (tanggal ikut jadwal)
+    /** Transaksi/pencairan sedang atau sudah ditulis: ketuk ganda & dialog yang bertumpuk tak boleh
+     *  mencatatnya dua kali. Dilepas hanya bila simpannya GAGAL (berhasil = layar ini ditutup). */
+    private boolean savingTrx = false;
 
     private final List<TransactionItem> items = new ArrayList<>();
     /** 🚰 Jenis galon pilihan staf saat membuat order (null = bawaan Keran, tidak dikirim sebagai pilihan). */
@@ -563,7 +573,10 @@ public class TransactionActivity extends AppCompatActivity {
             // memang sudah tampil). Web tak punya masalah ini: gerbangnya dicek saat submit.
             if (checkedId == R.id.btnTypeJual && selectedCustomerId > 0) {
                 Customer sel = customerDao.getById(selectedCustomerId);
-                if (sel != null) maybeWarnDuplicateOrderToday(sel);
+                if (sel != null) {
+                    maybeWarnPendingGift(sel);   // "Ya" yang ditolak saat Galon Kembali → tawarkan lagi
+                    maybeWarnDuplicateOrderToday(sel);
+                }
                 maybeWarnOpenQueueOrder();
             }
         });
@@ -629,6 +642,7 @@ public class TransactionActivity extends AppCompatActivity {
         findViewById(R.id.btnSimpan).setOnClickListener(v -> {
             tertundaRequested = false;
             completeAfterSave = false;
+            resetPendingDone();
             trySave();
         });
         findViewById(R.id.btnSimpanMore).setOnClickListener(v -> {
@@ -648,6 +662,7 @@ public class TransactionActivity extends AppCompatActivity {
                             .setPositiveButton("Simpan", (d, w) -> {
                                 tertundaRequested = false;
                                 completeAfterSave = false;
+                                resetPendingDone();
                                 trySave();
                             })
                             .setNegativeButton("Batal", null)
@@ -656,6 +671,7 @@ public class TransactionActivity extends AppCompatActivity {
                 }
                 tertundaRequested = false;
                 completeAfterSave = true;
+                resetPendingDone();
                 trySave();
                 return true;
             });
@@ -899,6 +915,11 @@ public class TransactionActivity extends AppCompatActivity {
     /** Simpan pencairan komisi (hybrid): AIR = transaksi galon (gratis, potong stok lewat
      *  riwayat jual), UANG = pengeluaran depot. Keduanya catat reseller_withdrawal + buka struk. */
     private void trySavePayout() {
+        if (savingTrx) return;   // ketuk ganda "Cairkan" → jangan catat pengeluaran + pencairan dua kali
+        // Saldo dari Intent = angka saat Detail Reseller dibuka; bisa sudah dicairkan / dipakai membayar
+        // order sejak itu → baca ulang tepat sebelum menulis (rumus yang sama dengan layar itu).
+        boolean online = new com.crowja.damiupos.sync.SyncSettings(settingsDao).isEnrolled();
+        payoutSaldo = customerDao.mergedResellerSaldo(selectedCustomerId, online);
         if (payoutSaldo <= 0) { Toast.makeText(this, "Saldo komisi belum ada untuk dicairkan", Toast.LENGTH_SHORT).show(); return; }
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
         boolean air = togglePayoutType.getCheckedButtonId() == R.id.btnPayoutAir;
@@ -962,9 +983,36 @@ public class TransactionActivity extends AppCompatActivity {
             // Pencairan tunai = pengeluaran depot + reseller_withdrawal.
             String expName = "Komisi Reseller" + (selectedCustomerName != null && !selectedCustomerName.isEmpty() ? " - " + selectedCustomerName : "");
             String expNote = "[PENCAIRAN KOMISI] Pencairan komisi reseller (uang tunai)" + (!note.isEmpty() ? " — " + note : "");
-            long expId = new com.crowja.damiupos.db.ExpenseDao(DatabaseHelper.getInstance(this))
-                    .insert(new com.crowja.damiupos.model.Expense(expName, nominal, null, expNote));
-            wdDao.insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG, 0, nominal, note, expId);
+            // Keduanya dalam SATU transaksi DB: pengeluaran tanpa pencairan (atau sebaliknya) membuat kas &
+            // saldo komisi tak lagi cocok.
+            savingTrx = true;
+            View btnCairkan = findViewById(R.id.btnSimpan);
+            btnCairkan.setEnabled(false);
+            Exception failure = null;
+            android.database.sqlite.SQLiteDatabase db = DatabaseHelper.getInstance(this).getWritableDatabase();
+            try {
+                db.beginTransaction();
+                try {
+                    long expId = new com.crowja.damiupos.db.ExpenseDao(DatabaseHelper.getInstance(this))
+                            .insert(new com.crowja.damiupos.model.Expense(expName, nominal, null, expNote));
+                    long wdId = expId > 0 ? wdDao.insert(selectedCustomerId,
+                            com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG, 0, nominal, note, expId) : -1;
+                    if (wdId <= 0) throw new IllegalStateException("baris pencairan tidak tertulis");
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+            } catch (Exception e) {
+                failure = e;
+            }
+            if (failure != null) {
+                savingTrx = false;
+                btnCairkan.setEnabled(true);
+                android.util.Log.e("TransactionActivity", "trySavePayout gagal", failure);
+                Toast.makeText(this, "Pencairan gagal disimpan — tidak ada yang tercatat. Coba lagi.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
             com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
 
             r.putExtra(ReceiptActivity.EXTRA_PAYOUT_TYPE, "UANG");
@@ -1683,18 +1731,30 @@ public class TransactionActivity extends AppCompatActivity {
 
         cbUseSaldo.setOnCheckedChangeListener((b, checked) -> {
             layoutSaldoPotong.setVisibility(checked ? View.VISIBLE : View.GONE);
-            if (checked && etSaldoDipotong.length() == 0) {
-                // Prefill: potong secukupnya untuk menutup total (dibatasi saldo).
-                long prefill = Math.max(0, (long) Math.round(Math.min(lastJualTotal, resellerSaldo)));
-                etSaldoDipotong.setText(String.valueOf(prefill));
-            }
+            // Isi otomatis: potong secukupnya untuk menutup total (di dalam updateSisaBayar).
+            if (checked && etSaldoDipotong.length() == 0) userEditedSaldo = false;
             updateSisaBayar();
         });
         etSaldoDipotong.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { updateSisaBayar(); }
+            @Override public void afterTextChanged(Editable s) {
+                if (syncingSaldo) return;
+                userEditedSaldo = true;
+                updateSisaBayar();
+            }
         });
+        etSaldoDipotong.setSaveEnabled(false);   // isian pulihan state akan terbaca sebagai ketikan staf
+    }
+
+    /** Sama dengan {@link #syncCashbackDipotong}: ikuti tagihan terkini sampai staf mengetik nominalnya sendiri. */
+    private void syncSaldoDipotong() {
+        if (cbUseSaldo == null || etSaldoDipotong == null || !cbUseSaldo.isChecked() || userEditedSaldo) return;
+        String isi = String.valueOf(Math.max(0, Math.round(Math.min(lastJualTotal, resellerSaldo))));
+        if (etSaldoDipotong.getText() != null && isi.equals(etSaldoDipotong.getText().toString())) return;
+        syncingSaldo = true;
+        etSaldoDipotong.setText(isi);
+        syncingSaldo = false;
     }
 
     /** Hitung saldo komisi pelanggan terpilih & tampilkan kartu (hanya JUAL + reseller). */
@@ -1756,7 +1816,12 @@ public class TransactionActivity extends AppCompatActivity {
                 if (cbUseCashback != null && !cbUseCashback.isChecked()) cbUseCashback.setChecked(true);
             } else {
                 if (cbUseCashback != null) cbUseCashback.setChecked(false);
-                if (etCashbackDipotong != null) etCashbackDipotong.setText("");
+                if (etCashbackDipotong != null) {
+                    syncingCashback = true;
+                    etCashbackDipotong.setText("");
+                    syncingCashback = false;
+                }
+                userEditedCashback = false;   // isian dikosongkan → berikutnya ikut tagihan lagi
                 cardUseCashback.setVisibility(View.GONE);
             }
         }
@@ -1769,6 +1834,7 @@ public class TransactionActivity extends AppCompatActivity {
             cardUseSaldo.setVisibility(View.VISIBLE);
         } else {
             if (cbUseSaldo != null) cbUseSaldo.setChecked(false);
+            userEditedSaldo = false;
             cardUseSaldo.setVisibility(View.GONE);
         }
         updateSisaBayar();
@@ -1797,20 +1863,39 @@ public class TransactionActivity extends AppCompatActivity {
         layoutCashbackBreakdown = findViewById(R.id.layoutCashbackBreakdown);
         tvDipotongCashback = findViewById(R.id.tvDipotongCashback);
         if (cbUseCashback == null) return;
+        etCashbackDipotong.setSaveEnabled(false);   // isian pulihan state akan terbaca sebagai ketikan staf
 
         cbUseCashback.setOnCheckedChangeListener((b, checked) -> {
             layoutCashbackPotong.setVisibility(checked ? View.VISIBLE : View.GONE);
-            if (checked && etCashbackDipotong.length() == 0) {
-                long prefill = Math.max(0, (long) Math.round(Math.min(lastJualTotal, cashbackSaldo)));
-                etCashbackDipotong.setText(String.valueOf(prefill));
-            }
+            // Dicentang ulang dengan isian kosong → isi otomatis lagi (di dalam updateSisaBayar).
+            if (checked && etCashbackDipotong.length() == 0) userEditedCashback = false;
             updateSisaBayar();
         });
         etCashbackDipotong.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { updateSisaBayar(); }
+            @Override public void afterTextChanged(Editable s) {
+                if (syncingCashback) return;
+                userEditedCashback = true;
+                updateSisaBayar();
+            }
         });
+    }
+
+    /**
+     * Isi "dipotong" cashback mengikuti tagihan TERKINI selama staf belum mengetik nominalnya sendiri.
+     * Dulu hanya diisi sekali saat kotaknya tercentang — pelanggan dipilih sebelum jumlah galon diketik,
+     * tagihannya masih Rp 0, jadi yang tercatat potongan Rp 0 padahal labelnya "otomatis dipotong".
+     */
+    private void syncCashbackDipotong() {
+        if (cbUseCashback == null || etCashbackDipotong == null) return;
+        if (!cbUseCashback.isChecked() || userEditedCashback) return;
+        long v = Math.max(0, Math.round(Math.min(lastJualTotal - saldoDipotong(), cashbackSaldo)));
+        String isi = String.valueOf(v);
+        if (etCashbackDipotong.getText() != null && isi.equals(etCashbackDipotong.getText().toString())) return;
+        syncingCashback = true;
+        etCashbackDipotong.setText(isi);
+        syncingCashback = false;
     }
 
     /** Rupiah yang benar-benar dipotong dari saldo CASHBACK — SISA total sesudah saldo komisi,
@@ -1837,6 +1922,8 @@ public class TransactionActivity extends AppCompatActivity {
 
     private void updateSisaBayar() {
         if (layoutSaldoBreakdown == null) return;
+        syncSaldoDipotong();      // dulu saldo komisi, cashback menutup sisanya
+        syncCashbackDipotong();
         // Rincian potongan (saldo komisi &/atau saldo cashback) ditampilkan di DALAM kartu Total.
         boolean pakaiSaldo = cbUseSaldo != null && cbUseSaldo.isChecked();
         double dipotong = pakaiSaldo ? saldoDipotong() : 0;
@@ -1885,6 +1972,10 @@ public class TransactionActivity extends AppCompatActivity {
             // onEntriesChanged saat inisialisasi.
             etQty.setText("0");
             etPrice.setText(String.valueOf((long) p.getHargaJual()));
+            // ID kolom sama di tiap baris → pemulihan state Android menimpakan isi baris TERAKHIR ke semua
+            // baris (jumlah & harga produk lain tersimpan salah). Jangan disimpan ke state.
+            etQty.setSaveEnabled(false);
+            etPrice.setSaveEnabled(false);
 
             TextWatcher w = new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -1939,6 +2030,8 @@ public class TransactionActivity extends AppCompatActivity {
         tvName.setText(com.crowja.damiupos.checkout.CheckoutPart.BOTTLE_LABEL);
         etBottleQty.setText("0");
         etBottlePrice.setText(String.valueOf((long) settingsDao.getHargaBotolGalon()));
+        etBottleQty.setSaveEnabled(false);     // id-nya sama dengan baris jenis air (lihat buildProductEntries)
+        etBottlePrice.setSaveEnabled(false);
         etBottleQty.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -2278,6 +2371,10 @@ public class TransactionActivity extends AppCompatActivity {
     private void applySelectedCustomer(Customer c) {
         // 🧺 Ganti pelanggan → pembagian lokasi pelanggan LAMA dibuang, form order tunggal kembali.
         resetSplitMode();
+        // Nominal cashback yang diketik & jawaban "pesanan masih menunggu" milik pelanggan LAMA.
+        if (c.getId() != selectedCustomerId) { userEditedCashback = false; userEditedSaldo = false; }
+        pendingDoneIds.clear();
+        pendingOrderAcked = false;
         selectedCustomerId = c.getId();
         selectedCustomerName = c.getName();
         selectedCustomerPhone = c.getPhone() != null ? c.getPhone() : "";
@@ -2960,10 +3057,15 @@ public class TransactionActivity extends AppCompatActivity {
     }
 
     private void maybeWarnPendingGift(Customer c) {
+        // Pelanggan yang SAMA dipilih ulang: popup tak muncul lagi (anti-spam), jadi jawaban "Ya" yang
+        // tadi harus tetap berlaku — dulu dihapus diam-diam dan gift-nya tak ikut tersimpan.
+        if (c != null && c.getId() > 0 && !isUmumCustomer() && c.getId() == lastGiftWarnCustomerId) return;
         confirmedProductGiftId = -1;
         pendingConfirmedGift = null;
-        if (c == null || c.getId() <= 0 || isUmumCustomer()) return;
-        if (c.getId() == lastGiftWarnCustomerId) return;
+        if (c == null || c.getId() <= 0 || isUmumCustomer()) {
+            lastGiftWarnCustomerId = -1;   // kembali ke pelanggan bergift → ditanya lagi
+            return;
+        }
         java.util.List<com.crowja.damiupos.db.CustomerGiftDao.Gift> gifts =
                 new com.crowja.damiupos.db.CustomerGiftDao(DatabaseHelper.getInstance(this))
                         .pendingForCustomer(c.getId());
@@ -2997,6 +3099,14 @@ public class TransactionActivity extends AppCompatActivity {
                     .setTitle("🎁 Pelanggan Punya Gift")
                     .setMessage(msg.toString())
                     .setPositiveButton("Ya, Tambahkan", (d, w) -> {
+                        if (!isJualSelected()) {
+                            // Galon Kembali tak punya baris item: gift-nya akan tercatat "diberikan"
+                            // tanpa barangnya pernah keluar → tawarkan lagi saat Jual Air dipilih.
+                            lastGiftWarnCustomerId = -1;
+                            Toast.makeText(this, "Gift hanya bisa ikut transaksi Jual Air — ditawarkan lagi saat Jual Air dipilih.",
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
                         confirmedProductGiftId = chosen.localId;
                         pendingConfirmedGift = chosen;
                         Toast.makeText(this, "🎁 " + chosen.label() + " akan ditambahkan otomatis (Rp0) ke transaksi ini.",
@@ -3295,6 +3405,7 @@ public class TransactionActivity extends AppCompatActivity {
     }
 
     private void trySave() {
+        refreshTrxDateToNow();   // kartu tanggal ikut waktu simpan (juga sisa jadwal Tertunda yang dibatalkan)
         // Pelanggan masih punya pesanan MENUNGGU di antrean HP ini → tanya "sekalian Selesai?" dulu.
         if (!pendingOrderGate(this::trySave)) return;
         // Ongkir tak cocok dgn status pelanggan → popup; simpan diteruskan dari dalam popup.
@@ -3345,6 +3456,28 @@ public class TransactionActivity extends AppCompatActivity {
      */
     /** Sudah ditanya sekali untuk simpan ini (Ya/Simpan Saja) — jangan tanya ulang saat trySave dipanggil lagi. */
     private boolean pendingOrderAcked = false;
+    /** Pesanan menunggu yang disetujui "Tandai Selesai" — baru ditandai SESUDAH transaksi barunya
+     *  tersimpan, supaya batal di dialog berikutnya tak meninggalkannya berstatus Selesai. */
+    private final List<Long> pendingDoneIds = new ArrayList<>();
+
+    /** Tombol simpan ditekan lagi → persetujuan "Tandai Selesai" yang belum dijalankan ditanya ulang. */
+    private void resetPendingDone() {
+        if (pendingDoneIds.isEmpty()) return;
+        pendingDoneIds.clear();
+        pendingOrderAcked = false;
+    }
+
+    /** Jalankan "Tandai Selesai" yang disetujui — dipanggil hanya sesudah transaksi baru TERSIMPAN. */
+    private void markPendingDone() {
+        for (Long id : pendingDoneIds) {
+            // Bisa sudah selesai / dibatalkan lewat sinkron selagi dialog terbuka → cek ulang statusnya.
+            Transaction q = transactionDao.getById(id);
+            if (q != null && TransactionDao.isQueuedForDelivery(q.getDeliveryStatus())) {
+                transactionDao.markDelivered(id);
+            }
+        }
+        pendingDoneIds.clear();
+    }
 
     /**
      * Kasus "Wedangan Emon" (2026-10-19): RAFI mengantar lalu hanya mencatat "Tukar botol galon" tanpa
@@ -3378,14 +3511,14 @@ public class TransactionActivity extends AppCompatActivity {
                 .setTitle("⚠️ Pesanan Pelanggan Ini Masih Menunggu")
                 .setMessage(sb.toString())
                 .setNegativeButton("Batal", null)
-                .setNeutralButton("Order lain, simpan saja", (d, w) -> { pendingOrderAcked = true; again.run(); });
+                .setNeutralButton("Order lain, simpan saja", (d, w) -> { pendingDoneIds.clear(); pendingOrderAcked = true; again.run(); });
         if (proofRequired) {
             // Perangkat wajib foto bukti → Selesai hanya dari Antrian Delivery (gerbang fotonya di sana).
             b.setPositiveButton("Buka Antrian Delivery", (d, w) -> startActivity(new Intent(this, DeliveryQueueActivity.class)));
         } else {
             b.setPositiveButton("✅ Tandai Selesai & Simpan", (d, w) -> {
-                for (Transaction q : pend) transactionDao.markDelivered(q.getId());
-                com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
+                pendingDoneIds.clear();
+                for (Transaction q : pend) pendingDoneIds.add(q.getId());   // ditandai di markPendingDone
                 pendingOrderAcked = true;
                 again.run();
             });
@@ -3714,11 +3847,19 @@ public class TransactionActivity extends AppCompatActivity {
                     Color.parseColor("#1565C0"), true, 1.1f);
             // Pencairan komisi: tampilkan rincian potongan dari saldo komisi reseller.
             double saldoPotong = saldoDipotong();
+            double cashbackPotong = cashbackDipotong();
             if (saldoPotong > 0) {
                 appendStyled(msg, "\nDibayar dari Saldo Komisi: − Rp "
                                 + nf.format(Math.round(saldoPotong)),
                         Color.parseColor("#2E7D32"), true, 1.0f);
-                double sisaBayar = Math.max(0, totalHarga - saldoPotong);
+            }
+            if (cashbackPotong > 0) {
+                appendStyled(msg, "\nDibayar dari Saldo Cashback: − Rp "
+                                + nf.format(Math.round(cashbackPotong)),
+                        Color.parseColor("#2E7D32"), true, 1.0f);
+            }
+            if (saldoPotong > 0 || cashbackPotong > 0) {
+                double sisaBayar = Math.max(0, totalHarga - saldoPotong - cashbackPotong);
                 appendStyled(msg, "\nSisa Dibayar: Rp " + nf.format(Math.round(sisaBayar)),
                         Color.parseColor("#1565C0"), true, 1.05f);
             }
@@ -4008,8 +4149,10 @@ public class TransactionActivity extends AppCompatActivity {
             tertundaRequested = true;
             tertundaResumeAtDb = trxDbFmt.format(resume.getTime());
             selectedTrxDate = tertundaResumeAtDb;   // tanggal transaksi ikut jadwal (cermin web)
+            trxDatePickedManually = false;          // tanggal pilihan staf (bila ada) sudah tergantikan jadwal
             updateTanggalTrxButton();
             dlg.dismiss();
+            resetPendingDone();
             trySave();
         }));
         dlg.show();
@@ -4061,6 +4204,17 @@ public class TransactionActivity extends AppCompatActivity {
                 updateTanggalTrxButton();
             }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true).show();
         }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    /**
+     * Tanggal transaksi = waktu SIMPAN, bukan waktu form dibuka: form yang ditinggal terbuka melewati
+     * tengah malam dulu membukukan penjualan (dan nomor struknya) ke hari kemarin. Tanggal yang dipilih
+     * staf lewat picker dan jadwal Pesanan Tertunda tidak disentuh.
+     */
+    private void refreshTrxDateToNow() {
+        if (trxDatePickedManually || (tertundaRequested && tertundaResumeAtDb != null)) return;
+        selectedTrxDate = trxDbFmt.format(new Date());
+        updateTanggalTrxButton();
     }
 
     /**
@@ -4178,6 +4332,7 @@ public class TransactionActivity extends AppCompatActivity {
     private void doSave(boolean isJual, int totalJumlah, double ongkir,
                         double totalHarga, int jumlahKembali, String ongkirType,
                         String ownership, double hargaBotol) {
+        if (savingTrx) return;   // tombol dialog terketuk dua kali / dialog bertumpuk → order jangan tercatat ganda
         // Persist last ownership selection for next transaction. Umum dilewati: ownership-nya
         // DIPAKSA "Botol Sendiri" (bukan pilihan staf) dan restore di onCreate hanya mengenal
         // BELI/PINJAM — mempersistnya akan menimpa preferensi asli staf dengan PINJAM.
@@ -4196,6 +4351,15 @@ public class TransactionActivity extends AppCompatActivity {
             ongkir = 0;
             ongkirType = Transaction.ONGKIR_NONE;
             formDiskon = 0;
+        }
+
+        refreshTrxDateToNow();   // dialog konfirmasi bisa terbuka melewati tengah malam
+        // Gift PRODUK hanya punya baris item di JUAL (persistRow) — transaksi Galon Kembali tak boleh
+        // mengklaimnya, kalau tidak gift tercatat "diberikan" padahal pelanggan tak menerima apa pun.
+        if (!isJual && confirmedProductGiftId > 0) {
+            confirmedProductGiftId = -1;
+            pendingConfirmedGift = null;
+            lastGiftWarnCustomerId = -1;   // simpan gagal lalu pindah ke Jual Air → gift ditawarkan lagi
         }
 
         // Satu baris dari isian form — jalur tulis yang SAMA dengan tiap leg checkout multi-lokasi
@@ -4221,77 +4385,106 @@ public class TransactionActivity extends AppCompatActivity {
         spec.saldoUsed = isJual ? saldoDipotong() : 0;
         spec.cashbackUsed = isJual ? cashbackDipotong() : 0;
         spec.note = etCatatan.getText() != null ? etCatatan.getText().toString().trim() : "";
-        SavedRow saved = persistRow(spec, null);
+        double saldoUsed = spec.saldoUsed;
+        double cashbackUsed = spec.cashbackUsed;
+        long inboxId = getIntent().getLongExtra(EXTRA_INBOX_ID, -1);
+
+        // Baris transaksi + efek sekali-per-ordernya ditulis dalam SATU transaksi DB (cermin
+        // doSaveCheckout): dulu insert yang gagal tetap diikuti klaim gift, inbox SELESAI, pelunasan
+        // hutang & potong saldo komisi — semuanya untuk penjualan yang tak pernah ada.
+        SavedRow saved = null;
+        double paidDebt = 0;
+        Exception failure = null;
+        final boolean pickupCancelledBefore = pickupCancelled;
+        savingTrx = true;
+        android.database.sqlite.SQLiteDatabase db = DatabaseHelper.getInstance(this).getWritableDatabase();
+        try {
+            db.beginTransaction();
+            try {
+                saved = persistRow(spec, null);
+                // 🎁 Gift PRODUK dikonfirmasi "Ya" saat pelanggan dipilih: barisnya sudah tertulis (persistRow,
+                // sebelum insert); sekarang KLAIM/LEKATKAN gift-nya — cermin App\Support\Gifts::
+                // applyProductGift di web. Order yang masih di antrean delivery (PENDING/TERTUNDA) belum
+                // sungguh sampai ke pelanggan → hanya DILEKATKAN, "sungguh diberikan" menunggu Selesai
+                // (TransactionDao.markDelivered → CustomerGiftDao.finalizeAttachedForTransaction).
+                if (confirmedProductGiftId > 0) {
+                    String giftTrxUuid = transactionDao.getSyncUuidById(saved.id);
+                    if (giftTrxUuid != null && !giftTrxUuid.isEmpty()) {
+                        com.crowja.damiupos.model.Transaction savedForGift = transactionDao.getById(saved.id);
+                        String gds = savedForGift != null ? savedForGift.getDeliveryStatus() : null;
+                        boolean giftQueued = com.crowja.damiupos.model.Transaction.DELIVERY_PENDING.equals(gds)
+                                || com.crowja.damiupos.model.Transaction.DELIVERY_TERTUNDA.equals(gds);
+                        new com.crowja.damiupos.db.CustomerGiftDao(DatabaseHelper.getInstance(this))
+                                .redeemOne(confirmedProductGiftId, giftTrxUuid, settingsDao.getCurrentUserName(), giftQueued);
+                    }
+                }
+                // Pesanan Terjadwal: tandai inbox SELESAI TEPAT saat transaksi tersimpan (bukan saat tombol
+                // ditekan) → flag selesai = "sudah dibuatkan transaksi". Batal simpan = inbox tetap PENDING.
+                if (inboxId > 0) {
+                    new com.crowja.damiupos.db.OrderInboxDao(DatabaseHelper.getInstance(this))
+                            .updateStatus(inboxId, com.crowja.damiupos.model.OrderInbox.STATUS_APPROVED, saved.id);
+                }
+                // Pelunasan hutang lama yang disetujui di dialog → baris 'payment' (dipagari ulang oleh DAO),
+                // ditautkan ke uuid transaksi ini supaya jejaknya jelas di web & perangkat lain.
+                if (isJual && pendingDebtPay > 0 && selectedCustomerId > 0) {
+                    paidDebt = new com.crowja.damiupos.db.CustomerDebtDao(DatabaseHelper.getInstance(this))
+                            .pay(selectedCustomerId, pendingDebtPay, transactionDao.getSyncUuidById(saved.id),
+                                    settingsDao.getCurrentUserName(), "Dilunasi saat transaksi");
+                    if (paidDebt > 0) {
+                        // Penanda yang SAMA dengan yang ditulis web (TransactionController) -- ia dibaca
+                        // manusia di Detail Transaksi dan disaring dari struk pelanggan. Tanpa ini, nota
+                        // yang sama tampak beda tergantung dicatat lewat HP atau dashboard.
+                        String bayarMarker = "[BAYAR HUTANG Rp "
+                                + java.text.NumberFormat.getNumberInstance(new java.util.Locale("in", "ID"))
+                                        .format(Math.round(paidDebt)) + "]";
+                        String catatanKini = saved.trx.getCatatan() != null ? saved.trx.getCatatan() : "";
+                        if (!catatanKini.contains("[BAYAR HUTANG")) {
+                            transactionDao.updateCatatan(saved.id,
+                                    (catatanKini.isEmpty() ? "" : catatanKini + "\n") + bayarMarker);
+                        }
+                    }
+                }
+                // Saldo komisi terpakai → catat pencairan (TYPE_UANG, tanpa expense depot)
+                // sehingga saldo komisi reseller berkurang sesuai yang dipotong.
+                if (saldoUsed > 0) {
+                    long wdId = new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this))
+                            .insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
+                                    0, saldoUsed, "Bayar transaksi pakai saldo komisi", 0);
+                    if (wdId <= 0) throw new IllegalStateException("potongan saldo komisi tidak tertulis");
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } catch (Exception e) {
+            failure = e;   // termasuk COMMIT yang gagal (mis. penyimpanan HP penuh)
+        }
+        if (failure != null || saved == null) {
+            savingTrx = false;                         // boleh dicoba lagi
+            pickupCancelled = pickupCancelledBefore;   // pembatalan tugas ambil galon ikut di-rollback
+            android.util.Log.e("TransactionActivity", "doSave gagal", failure);
+            Toast.makeText(this, "Transaksi gagal disimpan — tidak ada yang tercatat. Coba simpan lagi.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         long newTrxId = saved.id;
-        Transaction trx = saved.trx;
         totalJumlah = saved.totalJumlah;   // + qty gift produk, seperti dulu (dipakai dasar poin di bawah)
         double hargaGR = saved.hargaGR;
         int rusak = saved.rusak;
-        double saldoUsed = spec.saldoUsed;
-        double cashbackUsed = spec.cashbackUsed;
         boolean isFirstRepeatOrder = saved.firstRepeat;
         List<TransactionItem> productBonusGranted = saved.bonusGranted;
 
+        confirmedProductGiftId = -1;
+        pendingConfirmedGift = null;
+        pendingDebtPay = 0;
+        if (paidDebt > 0) {
+            Toast.makeText(this, "Pelunasan hutang dicatat: Rp "
+                    + java.text.NumberFormat.getNumberInstance(new java.util.Locale("in", "ID"))
+                            .format(Math.round(paidDebt)), Toast.LENGTH_LONG).show();
+        }
+        if (inboxId > 0) com.crowja.damiupos.wa.OrderAlertService.refresh(this);
         ensureCustomerSavedInContacts();
-        // 🎁 Gift PRODUK dikonfirmasi "Ya" saat pelanggan dipilih: barisnya sudah tertulis (persistRow,
-        // sebelum insert); sekarang KLAIM/LEKATKAN gift-nya — cermin App\Support\Gifts::
-        // applyProductGift di web. Order yang masih di antrean delivery (PENDING/TERTUNDA) belum
-        // sungguh sampai ke pelanggan → hanya DILEKATKAN, "sungguh diberikan" menunggu Selesai
-        // (TransactionDao.markDelivered → CustomerGiftDao.finalizeAttachedForTransaction).
-        if (confirmedProductGiftId > 0) {
-            String giftTrxUuid = transactionDao.getSyncUuidById(newTrxId);
-            if (giftTrxUuid != null && !giftTrxUuid.isEmpty()) {
-                com.crowja.damiupos.model.Transaction savedForGift = transactionDao.getById(newTrxId);
-                String gds = savedForGift != null ? savedForGift.getDeliveryStatus() : null;
-                boolean giftQueued = com.crowja.damiupos.model.Transaction.DELIVERY_PENDING.equals(gds)
-                        || com.crowja.damiupos.model.Transaction.DELIVERY_TERTUNDA.equals(gds);
-                new com.crowja.damiupos.db.CustomerGiftDao(DatabaseHelper.getInstance(this))
-                        .redeemOne(confirmedProductGiftId, giftTrxUuid, settingsDao.getCurrentUserName(), giftQueued);
-            }
-            confirmedProductGiftId = -1;
-            pendingConfirmedGift = null;
-        }
-        // Pesanan Terjadwal: tandai inbox SELESAI TEPAT saat transaksi tersimpan (bukan saat tombol
-        // ditekan) → flag selesai = "sudah dibuatkan transaksi". Batal simpan = inbox tetap PENDING.
-        long inboxId = getIntent().getLongExtra(EXTRA_INBOX_ID, -1);
-        if (inboxId > 0) {
-            new com.crowja.damiupos.db.OrderInboxDao(DatabaseHelper.getInstance(this))
-                    .updateStatus(inboxId, com.crowja.damiupos.model.OrderInbox.STATUS_APPROVED, newTrxId);
-            com.crowja.damiupos.wa.OrderAlertService.refresh(this);
-        }
-
-        // Pelunasan hutang lama yang disetujui di dialog → baris 'payment' (dipagari ulang oleh DAO),
-        // ditautkan ke uuid transaksi ini supaya jejaknya jelas di web & perangkat lain.
-        if (isJual && pendingDebtPay > 0 && selectedCustomerId > 0) {
-            double paidDebt = new com.crowja.damiupos.db.CustomerDebtDao(DatabaseHelper.getInstance(this))
-                    .pay(selectedCustomerId, pendingDebtPay, transactionDao.getSyncUuidById(newTrxId),
-                            settingsDao.getCurrentUserName(), "Dilunasi saat transaksi");
-            if (paidDebt > 0) {
-                // Penanda yang SAMA dengan yang ditulis web (TransactionController) -- ia dibaca
-                // manusia di Detail Transaksi dan disaring dari struk pelanggan. Tanpa ini, nota
-                // yang sama tampak beda tergantung dicatat lewat HP atau dashboard.
-                String bayarMarker = "[BAYAR HUTANG Rp "
-                        + java.text.NumberFormat.getNumberInstance(new java.util.Locale("in", "ID"))
-                                .format(Math.round(paidDebt)) + "]";
-                String catatanKini = trx.getCatatan() != null ? trx.getCatatan() : "";
-                if (!catatanKini.contains("[BAYAR HUTANG")) {
-                    transactionDao.updateCatatan(newTrxId,
-                            (catatanKini.isEmpty() ? "" : catatanKini + "\n") + bayarMarker);
-                }
-                Toast.makeText(this, "Pelunasan hutang dicatat: Rp "
-                        + java.text.NumberFormat.getNumberInstance(new java.util.Locale("in", "ID"))
-                                .format(Math.round(paidDebt)), Toast.LENGTH_LONG).show();
-            }
-            pendingDebtPay = 0;
-        }
-
-        // Saldo komisi terpakai → catat pencairan (TYPE_UANG, tanpa expense depot)
-        // sehingga saldo komisi reseller berkurang sesuai yang dipotong.
-        if (saldoUsed > 0) {
-            new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this))
-                    .insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
-                            0, saldoUsed, "Bayar transaksi pakai saldo komisi", 0);
-        }
+        markPendingDone();   // "Tandai Selesai & Simpan": pesanan lama baru ditutup sesudah yang ini tersimpan
         // "Simpan & Selesaikan": order yang baru masuk antrean langsung ditandai Selesai (jalur sama
         // dgn Selesaikan di Antrian Delivery → completed_by, kredit galon, finalisasi gift ikut).
         if (completeAfterSave) {
@@ -4344,8 +4537,11 @@ public class TransactionActivity extends AppCompatActivity {
             if (forwardedInboxSenderName != null) {
                 r.putExtra(ReceiptActivity.EXTRA_INBOX_SENDER_NAME, forwardedInboxSenderName);
             }
+            // Item yang TERSIMPAN (keranjang + baris "(Bonus)" + gift), bukan keranjang mentah — struk &
+            // popup gift di sana harus berangkat dari isi yang sama dengan barisnya di DB.
             r.putExtra(ReceiptActivity.EXTRA_ITEMS_JSON,
-                    TransactionItem.listToJson(items));
+                    TransactionItem.listToJson(saved.trx.getItems()));
+            if (savedTrx != null) r.putExtra(ReceiptActivity.EXTRA_TANGGAL, savedTrx.getTanggal());
             r.putExtra(ReceiptActivity.EXTRA_JUMLAH_KEMBALI, jumlahKembali);
             r.putExtra(ReceiptActivity.EXTRA_ONGKIR, ongkir);
             r.putExtra(ReceiptActivity.EXTRA_ONGKIR_TYPE, ongkirType);
@@ -4380,11 +4576,10 @@ public class TransactionActivity extends AppCompatActivity {
                 double thisTrxBasis = totalHarga - TransactionItem.bottleValue(items);
                 if (thisTrxBasis < 0) thisTrxBasis = 0;
                 int pointsThisTrx = (int) Math.floor(thisTrxBasis / ppa);
-                // Lifetime dihitung dari penjualan saja, mengurangi porsi harga botol.
-                // Transaksi yang sudah tersimpan akan dihitung ulang via SQL,
-                // sehingga kita tambahkan dasar poin transaksi ini secara manual.
-                double lifetimePrev = transactionDao.getTotalJualPointsBasisByCustomer(selectedCustomerId);
-                double lifetime = lifetimePrev + thisTrxBasis;
+                // Lifetime dihitung dari penjualan saja, mengurangi porsi harga botol. Transaksi ini SUDAH
+                // tersimpan, jadi sudah ikut di jumlah SQL-nya — menambahkannya lagi menggandakan poinnya.
+                double lifetime = transactionDao.getTotalJualPointsBasisByCustomer(selectedCustomerId);
+                double lifetimePrev = Math.max(0, lifetime - thisTrxBasis);
                 int totalPoints = (int) Math.floor(lifetime / ppa);
                 int pointsBefore = (int) Math.floor(lifetimePrev / ppa);
                 int rewardsBefore = reward > 0 ? pointsBefore / reward : 0;
@@ -4426,6 +4621,7 @@ public class TransactionActivity extends AppCompatActivity {
                 r.putExtra(ReceiptActivity.EXTRA_ONGKIR_TYPE, Transaction.ONGKIR_NONE);
                 r.putExtra(ReceiptActivity.EXTRA_TOTAL_HARGA, totalHarga);
                 r.putExtra(ReceiptActivity.EXTRA_IS_GANTI_RUGI, true);
+                r.putExtra(ReceiptActivity.EXTRA_TANGGAL, spec.tanggal);
                 r.putExtra(ReceiptActivity.EXTRA_GANTI_RUGI_KEMBALI, totalJumlah);
                 String catatanStr = etCatatan.getText() != null ? etCatatan.getText().toString().trim() : "";
                 r.putExtra(ReceiptActivity.EXTRA_CATATAN, catatanStr);
@@ -4667,9 +4863,12 @@ public class TransactionActivity extends AppCompatActivity {
             trx.setGalonSpec(ctx == null ? effectiveGalonSpec() : null);
         }
         long newTrxId = transactionDao.insert(trx);
-        if (ctx != null && newTrxId <= 0) {
-            // Leg gagal tertulis → batalkan SELURUH checkout (pemanggil me-rollback transaksi DB).
-            throw new IllegalStateException("Leg " + ctx.seq + "/" + ctx.size + " gagal disimpan");
+        if (newTrxId <= 0) {
+            // insert() menelan galat SQL dan mengembalikan -1 → hentikan di sini, sebelum bonus, cashback &
+            // piutang tertulis untuk transaksi yang tak ada (pemanggil me-rollback transaksi DB; pada
+            // checkout SELURUH leg ikut batal).
+            throw new IllegalStateException(ctx != null
+                    ? "Leg " + ctx.seq + "/" + ctx.size + " gagal disimpan" : "Baris transaksi gagal disimpan");
         }
         if (isJual && newTrxId > 0) maybeCancelPickup();
 
@@ -5178,10 +5377,17 @@ public class TransactionActivity extends AppCompatActivity {
         msg.append("\n");
         appendStyled(msg, "Total: Rp " + nf.format(total), colorInfo, true, 1.1f);
         double saldoPotong = saldoDipotong();
+        double cashbackPotong = cashbackDipotong();
         if (saldoPotong > 0) {
             appendStyled(msg, "\nDibayar dari Saldo Komisi: − Rp " + nf.format(Math.round(saldoPotong)),
                     colorKembali, true, 1.0f);
-            appendStyled(msg, "\nSisa Dibayar: Rp " + nf.format(Math.round(Math.max(0, total - saldoPotong))),
+        }
+        if (cashbackPotong > 0) {
+            appendStyled(msg, "\nDibayar dari Saldo Cashback: − Rp " + nf.format(Math.round(cashbackPotong)),
+                    colorKembali, true, 1.0f);
+        }
+        if (saldoPotong > 0 || cashbackPotong > 0) {
+            appendStyled(msg, "\nSisa Dibayar: Rp " + nf.format(Math.round(Math.max(0, total - saldoPotong - cashbackPotong))),
                     colorInfo, true, 1.05f);
         }
         appendStyled(msg, "\n\n💵 Bayar per lokasi — tiap lokasi membayar bagiannya sendiri di pintunya "
@@ -5225,6 +5431,8 @@ public class TransactionActivity extends AppCompatActivity {
      * (hanya leg perangkat ini), sinkron, dan struk GABUNGAN (ReceiptActivity EXTRA_CHECKOUT_UUID).
      */
     private void doSaveCheckout(List<CheckoutPart> legs, String ownership, boolean pinjam) {
+        if (savingTrx) return;   // lihat doSave: ketuk ganda / dialog bertumpuk
+        refreshTrxDateToNow();
         if (ownership != null && !isUmumCustomer()) {
             settingsDao.setLastGalonOwnership(ownership);
         }
@@ -5272,6 +5480,8 @@ public class TransactionActivity extends AppCompatActivity {
         final SavedRow[] rows = new SavedRow[n];
         double paidDebt = 0;
         Exception failure = null;
+        final boolean pickupCancelledBefore = pickupCancelled;
+        savingTrx = true;
         android.database.sqlite.SQLiteDatabase db = DatabaseHelper.getInstance(this).getWritableDatabase();
         db.beginTransaction();
         try {
@@ -5325,9 +5535,10 @@ public class TransactionActivity extends AppCompatActivity {
             }
             // Saldo komisi: SATU pencairan untuk jumlah gabungan (penanda [SALDO KOMISI] tetap per leg).
             if (saldoSum > 0) {
-                new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this))
+                long wdId = new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this))
                         .insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
                                 0, saldoSum, "Bayar transaksi pakai saldo komisi", 0);
+                if (wdId <= 0) throw new IllegalStateException("potongan saldo komisi tidak tertulis");
             }
             // Pesanan Terjadwal: inbox SELESAI, ditautkan ke leg utama.
             if (inboxId > 0) {
@@ -5341,6 +5552,8 @@ public class TransactionActivity extends AppCompatActivity {
             db.endTransaction();
         }
         if (failure != null) {
+            savingTrx = false;
+            pickupCancelled = pickupCancelledBefore;   // pembatalan tugas ambil galon ikut di-rollback
             android.util.Log.e("TransactionActivity", "doSaveCheckout gagal", failure);
             Toast.makeText(this, "Gagal menyimpan pembagian lokasi — tidak ada yang tersimpan. "
                     + (failure.getMessage() != null ? failure.getMessage() : ""), Toast.LENGTH_LONG).show();
@@ -5359,6 +5572,7 @@ public class TransactionActivity extends AppCompatActivity {
         pendingDebtPay = 0;
         if (inboxId > 0) com.crowja.damiupos.wa.OrderAlertService.refresh(this);
         ensureCustomerSavedInContacts();
+        markPendingDone();
         // "Simpan & Selesaikan": HANYA leg yang diantar perangkat ini (belum ditugaskan ke perangkat
         // lain) — Selesai & kredit galon leg lain milik kurir yang benar-benar mengantarnya.
         if (complete) {
@@ -5420,8 +5634,8 @@ public class TransactionActivity extends AppCompatActivity {
                 basis += Math.max(0, b);
             }
             int pointsThisTrx = (int) Math.floor(basis / ppa);
-            double lifetimePrev = transactionDao.getTotalJualPointsBasisByCustomer(selectedCustomerId);
-            double lifetime = lifetimePrev + basis;
+            double lifetime = transactionDao.getTotalJualPointsBasisByCustomer(selectedCustomerId);   // leg-leg ini sudah ikut
+            double lifetimePrev = Math.max(0, lifetime - basis);
             int totalPoints = (int) Math.floor(lifetime / ppa);
             int pointsBefore = (int) Math.floor(lifetimePrev / ppa);
             int rewardsBefore = reward > 0 ? pointsBefore / reward : 0;

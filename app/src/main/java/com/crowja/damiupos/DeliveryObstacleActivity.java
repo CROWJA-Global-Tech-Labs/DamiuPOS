@@ -286,6 +286,7 @@ public class DeliveryObstacleActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ simpan
 
     private void save() {
+        if (savedObstacleId > 0) return;   // sudah tersimpan — ketukan kedua jangan membuat laporan ganda
         String reason = etAlasan.getText() != null ? etAlasan.getText().toString().trim() : "";
         if (reason.isEmpty()) {
             etAlasan.setError("Tulis dulu kendalanya");
@@ -305,6 +306,12 @@ public class DeliveryObstacleActivity extends AppCompatActivity {
                 new SettingsDao(DatabaseHelper.getInstance(this)));
 
         long id = dao.insert(reason, currentPhotoPath, uuids, 0, 0, cfg.getDeviceUuid());
+        if (id <= 0) {
+            Toast.makeText(this, "Gagal menyimpan laporan. Coba lagi.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        // Form tetap tampil selama cek WA Bridge di latar → kunci tombolnya sejak laporan tersimpan.
+        findViewById(R.id.btnSimpan).setEnabled(false);
         // Satu-satunya pemicu MediaUploader + push — tanpa ini foto & laporan menunggu tick berikutnya.
         com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
 
