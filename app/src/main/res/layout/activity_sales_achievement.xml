@@ -209,13 +209,13 @@
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
-                <!-- Tampil hanya bila ada karyawan bertarget: kenapa Poin bisa di bawah galon terjual. -->
+                <!-- Tampil hanya bila ada karyawan bertarget. -->
                 <TextView
                     android:id="@+id/tvTargetNote"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="8dp"
-                    android:text="Target dinilai dari Poin (dasar slip gaji), bukan dari galon terjual."
+                    android:text="Kurang = target dikurangi galon terjual. Bonus dan slip gaji tetap dihitung dari poin."
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:visibility="gone" />
