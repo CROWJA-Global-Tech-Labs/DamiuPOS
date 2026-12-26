@@ -46,6 +46,17 @@ public class ResellerWithdrawalDao {
     /** Insert pencairan + link ke expense (pengeluaran) terkait. */
     public long insert(long customerId, String type, int galonQty,
                        double amount, String note, long expenseId) {
+        return insert(customerId, type, galonQty, amount, note, expenseId, null);
+    }
+
+    /** Pencairan yang membayar penjualan {@code trxUuid} — lihat {@link #releaseForSale}. */
+    public long insertForSale(long customerId, String type, int galonQty,
+                              double amount, String note, String trxUuid) {
+        return insert(customerId, type, galonQty, amount, note, 0, trxUuid);
+    }
+
+    private long insert(long customerId, String type, int galonQty,
+                        double amount, String note, long expenseId, String trxUuid) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
         ContentValues v = new ContentValues();
         v.put(DatabaseHelper.COL_WD_CUSTOMER_ID, customerId);
@@ -56,6 +67,7 @@ public class ResellerWithdrawalDao {
             v.put(DatabaseHelper.COL_WD_NOTE, note.trim());
         }
         v.put(DatabaseHelper.COL_WD_EXPENSE_ID, expenseId);
+        if (trxUuid != null && !trxUuid.isEmpty()) v.put(DatabaseHelper.COL_WD_TRX_UUID, trxUuid);
         return dbHelper.syncInsert(db, DatabaseHelper.TABLE_RESELLER_WD, v);
     }
 
@@ -68,15 +80,13 @@ public class ResellerWithdrawalDao {
         db.beginTransaction();
         try {
             long expenseId = 0;
-            try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_WD_CUSTOMER_ID + "," + DatabaseHelper.COL_WD_TYPE
-                    + "," + DatabaseHelper.COL_WD_AMOUNT + "," + DatabaseHelper.COL_WD_EXPENSE_ID + ","
+            try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_WD_CUSTOMER_ID + ","
+                    + DatabaseHelper.COL_WD_AMOUNT + "," + DatabaseHelper.COL_WD_EXPENSE_ID + ","
                     + DatabaseHelper.COL_SYNCED + " FROM " + DatabaseHelper.TABLE_RESELLER_WD
                     + " WHERE " + DatabaseHelper.COL_WD_ID + "=?", new String[]{String.valueOf(id)})) {
                 if (c.moveToFirst()) {
-                    expenseId = c.getLong(3);
-                    if (c.getInt(4) == 1 && TYPE_UANG.equals(c.getString(1))) {
-                        settleSrvSaldo(db, c.getLong(0), -c.getDouble(2));
-                    }
+                    expenseId = c.getLong(2);
+                    if (c.getInt(3) == 1) settleSrvSaldo(db, c.getLong(0), -c.getDouble(1));
                 }
             }
             int n = dbHelper.syncDelete(db, DatabaseHelper.TABLE_RESELLER_WD, "reseller_withdrawals",
@@ -100,13 +110,61 @@ public class ResellerWithdrawalDao {
     }
 
     /**
-     * Net pencairan UANG yang belum diterima server, jadi belum mengurangi srv_saldo. Hanya UANG: server
-     * tidak memotong saldo rupiah untuk pencairan AIR (App.Support.ResellerSaldo::map).
+     * Penjualan DIHAPUS → saldo komisi yang membayarnya kembali. Cermin {@code CommissionSpend::release} di web.
+     * Panggil selagi baris transaksinya masih ada.
+     *
+     * <p>Checkout memotong saldo lewat satu baris untuk semua lokasi. Baris yang sudah terkirim dibiarkan: HP ini
+     * belum tentu memegang semua leg-nya, jadi server yang menghitung sisanya lalu mengirimkannya kembali.
+     *
+     * @param paid saldo komisi yang membayar penjualan ini, menurut penanda catatannya
      */
-    public double pendingCashNet(long customerId) {
+    public void releaseForSale(SQLiteDatabase db, String trxUuid, String checkoutUuid, double paid) {
+        if (trxUuid == null || trxUuid.isEmpty()) return;
+        String siblings = "SELECT " + DatabaseHelper.COL_SYNC_UUID + " FROM " + DatabaseHelper.TABLE_TRANSACTIONS
+                + " WHERE " + DatabaseHelper.COL_CHECKOUT_UUID + "=? AND " + DatabaseHelper.COL_SYNC_UUID + "<>?";
+        String co = checkoutUuid != null ? checkoutUuid.trim() : "";
+        String heir = null;
+        if (!co.isEmpty()) {
+            try (Cursor c = db.rawQuery(siblings + " LIMIT 1", new String[]{co, trxUuid})) {
+                if (c.moveToFirst()) heir = c.getString(0);
+            }
+        }
+        long id = 0;
+        double amount = 0;
+        boolean sent = false;
+        try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_WD_ID + "," + DatabaseHelper.COL_WD_AMOUNT + ","
+                + DatabaseHelper.COL_SYNCED + " FROM " + DatabaseHelper.TABLE_RESELLER_WD + " WHERE "
+                + DatabaseHelper.COL_WD_TRX_UUID + "=? OR " + DatabaseHelper.COL_WD_TRX_UUID + " IN (" + siblings
+                + ") LIMIT 1", new String[]{trxUuid, co, trxUuid})) {
+            if (c.moveToFirst()) {
+                id = c.getLong(0);
+                amount = c.getDouble(1);
+                sent = c.getInt(2) == 1;
+            }
+        }
+        if (id <= 0) return;
+        if (co.isEmpty()) {
+            delete(id);
+            return;
+        }
+        if (sent) return;
+        double left = Math.round((amount - paid) * 100d) / 100d;
+        if (heir == null || left < 1) {   // penandanya dibulatkan ke rupiah
+            delete(id);
+        } else if (paid > 0) {
+            ContentValues v = new ContentValues();
+            v.put(DatabaseHelper.COL_WD_AMOUNT, left);
+            v.put(DatabaseHelper.COL_WD_TRX_UUID, heir);
+            dbHelper.syncUpdate(db, DatabaseHelper.TABLE_RESELLER_WD, v, DatabaseHelper.COL_WD_ID + "=?",
+                    new String[]{String.valueOf(id)});
+        }
+    }
+
+    /** Net pencairan (uang maupun air) yang belum diterima server, jadi belum mengurangi srv_saldo. */
+    public double pendingNet(long customerId) {
         try (Cursor c = dbHelper.getReadableDatabase().rawQuery("SELECT COALESCE(SUM(" + DatabaseHelper.COL_WD_AMOUNT
                 + "),0) FROM " + DatabaseHelper.TABLE_RESELLER_WD + " WHERE " + DatabaseHelper.COL_WD_CUSTOMER_ID
-                + "=? AND " + DatabaseHelper.COL_WD_TYPE + "='" + TYPE_UANG + "' AND " + DatabaseHelper.COL_SYNCED + "=0",
+                + "=? AND " + DatabaseHelper.COL_SYNCED + "=0",
                 new String[]{String.valueOf(customerId)})) {
             return c.moveToFirst() ? c.getDouble(0) : 0;
         }
@@ -115,16 +173,16 @@ public class ResellerWithdrawalDao {
     /** Pencairan ini baru TERSIMPAN di server → potong srv_saldo lokal. Dipanggil SyncEngine. */
     public void onPushed(SQLiteDatabase db, String uuid) {
         try (Cursor c = db.rawQuery("SELECT " + DatabaseHelper.COL_WD_CUSTOMER_ID + "," + DatabaseHelper.COL_WD_AMOUNT
-                + " FROM " + DatabaseHelper.TABLE_RESELLER_WD + " WHERE " + DatabaseHelper.COL_SYNC_UUID + "=? AND "
-                + DatabaseHelper.COL_WD_TYPE + "='" + TYPE_UANG + "'", new String[]{uuid})) {
+                + " FROM " + DatabaseHelper.TABLE_RESELLER_WD + " WHERE " + DatabaseHelper.COL_SYNC_UUID + "=?",
+                new String[]{uuid})) {
             if (c.moveToFirst()) settleSrvSaldo(db, c.getLong(0), c.getDouble(1));
         }
     }
 
     /**
-     * Server tidak mengirim ulang baris pelanggan saat pencairan masuk, jadi srv_saldo di HP tertahan di angka
-     * lama dan komisi yang sama bisa dicairkan lagi. Koreksi di sini; baris pelanggan berikutnya yang ditarik
-     * menimpanya dengan angka server. Kolom ini pull-only → tak menandai baris kotor.
+     * Sampai baris pelanggannya ditarik lagi, srv_saldo di HP tertahan di angka lama dan komisi yang sama bisa
+     * dicairkan lagi. Koreksi di sini; angka server menimpanya pada tarikan berikutnya. Kolom ini pull-only → tak
+     * menandai baris kotor.
      */
     private static void settleSrvSaldo(SQLiteDatabase db, long customerId, double amount) {
         db.execSQL("UPDATE " + DatabaseHelper.TABLE_CUSTOMERS + " SET " + DatabaseHelper.COL_SRV_SALDO + "=COALESCE("

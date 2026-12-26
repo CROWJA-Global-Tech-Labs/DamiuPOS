@@ -26,8 +26,8 @@ public final class DoorSettlement {
     }
 
     /**
-     * Saldo komisi yang membayar order ini, dari penanda "[SALDO KOMISI Rp 12.000]" — pencairannya tak
-     * bertaut transaksi, jadi penanda inilah satu-satunya jejaknya (sama dengan doorAmounts di server).
+     * Saldo komisi yang membayar order ini, dari penanda "[SALDO KOMISI Rp 12.000]" — pencairan
+     * checkout satu baris untuk semua lokasi, jadi bagian tiap nota hanya ada di sini (sama dengan doorAmounts di server).
      */
     public static double saldoKomisiUsed(String catatan) {
         if (catatan == null || !catatan.contains("[SALDO KOMISI")) return 0;
