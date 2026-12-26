@@ -552,20 +552,27 @@ public class SalesAchievementActivity extends AppCompatActivity {
                 h.barShare.setLayoutParams(lp);
             });
 
-            // Target periode gaji: Target · Poin · Kurang (Lebih bila sudah tercapai). Yang dinilai Poin Galon
-            // (dasar slip), bukan galon terjual di kepala kartu.
+            // Target periode gaji: Target · Terjual · Kurang (Lebih bila sudah tercapai). Kurang = target -
+            // galon terjual sepanjang periode gaji, bukan rentang yang dipilih. Poin (dasar bonus & slip)
+            // hanya keterangan. Server lama belum mengirim "sold": yang ada hanya poin.
             JSONObject t = r.optJSONObject("target");
             if (t != null && t.optInt("target", 0) > 0) {
                 h.tvTargetValue.setText(num(t.optInt("target", 0)));
-                h.tvRunValue.setText(GalonText.num(t.optDouble("actual", 0)));
-                double lack = t.optDouble("target", 0) - t.optDouble("actual", 0);
-                boolean done = t.optBoolean("achieved", false) || lack <= 0;
+                boolean hasSold = t.has("sold");
+                double run = t.optDouble(hasSold ? "sold" : "actual", 0);
+                h.tvRunLabel.setText(hasSold ? "Terjual" : "Poin");
+                h.tvRunValue.setText(GalonText.num(run));
+                h.tvPoin.setText("Poin untuk bonus: " + GalonText.num(t.optDouble("actual", 0)));
+                h.tvPoin.setVisibility(hasSold ? View.VISIBLE : View.GONE);
+                double lack = t.optDouble("target", 0) - run;
+                boolean done = lack <= 0;
                 h.tvShortLabel.setText(done ? "Lebih" : "Kurang");
                 h.tvShortValue.setText(GalonText.num(Math.abs(lack)));
                 h.tvShortValue.setTextColor(done ? 0xFF2E7D32 : 0xFFC62828);
                 h.rowTarget.setVisibility(View.VISIBLE);
             } else {
                 h.rowTarget.setVisibility(View.GONE);
+                h.tvPoin.setVisibility(View.GONE);
             }
 
             JSONArray prods = r.optJSONArray("products");
@@ -599,7 +606,7 @@ public class SalesAchievementActivity extends AppCompatActivity {
 
         class VH extends RecyclerView.ViewHolder {
             TextView tvRank, tvName, tvGalon, tvMeta, tvLate, tvProducts;
-            TextView tvTargetValue, tvRunValue, tvShortValue, tvShortLabel;
+            TextView tvTargetValue, tvRunLabel, tvRunValue, tvShortValue, tvShortLabel, tvPoin;
             View barShare, rowTarget;
 
             VH(View v) {
@@ -613,9 +620,11 @@ public class SalesAchievementActivity extends AppCompatActivity {
                 barShare = v.findViewById(R.id.barShare);
                 rowTarget = v.findViewById(R.id.rowTarget);
                 tvTargetValue = v.findViewById(R.id.tvTargetValue);
+                tvRunLabel = v.findViewById(R.id.tvRunLabel);
                 tvRunValue = v.findViewById(R.id.tvRunValue);
                 tvShortValue = v.findViewById(R.id.tvShortValue);
                 tvShortLabel = v.findViewById(R.id.tvShortLabel);
+                tvPoin = v.findViewById(R.id.tvPoin);
             }
         }
     }

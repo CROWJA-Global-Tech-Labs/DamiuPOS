@@ -92,8 +92,8 @@
             android:textSize="12sp"
             android:visibility="gone" />
 
-        <!-- Target penjualan periode gaji (server: SalesTarget, angka sama dengan slip): Target · Poin ·
-             Kurang (atau Lebih bila sudah tercapai). GONE bila karyawan ini tak punya target aktif. -->
+        <!-- Target penjualan periode gaji (server: SalesTarget): Target · Terjual · Kurang (atau Lebih bila
+             sudah tercapai). GONE bila karyawan ini tak punya target aktif. -->
         <LinearLayout
             android:id="@+id/rowTarget"
             android:layout_width="match_parent"
@@ -140,7 +140,7 @@
                     android:id="@+id/tvRunLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Poin"
+                    android:text="Terjual"
                     android:textColor="@color/grey_medium"
                     android:textSize="11sp" />
 
@@ -176,6 +176,16 @@
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
+
+        <!-- Poin Galon periode gaji: dasar bonus & slip, bisa beda dari galon terjual. -->
+        <TextView
+            android:id="@+id/tvPoin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
 
         <!-- Rincian produk (nama × galon) — sengaja teks, bukan kapsul berwarna: layar ini bisa
              memuat puluhan karyawan dan kapsul membuat daftarnya berisik. GONE bila tak ada. -->

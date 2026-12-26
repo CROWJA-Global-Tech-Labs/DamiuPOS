@@ -8814,12 +8814,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    private TextView achievementLine(String label, JSONObject o) {
       int target = o.optInt("target", 0);
-      double actual = o.optDouble("actual", 0);
-      double pct = o.optDouble("pct", 0.0);
-      boolean achieved = o.optBoolean("achieved", false);
-      String suffix = target <= 0 ? "" : (achieved ? " ✅ Tercapai" : " ⏳ Belum tercapai");
+      // Dinilai dari galon terjual; server lama belum mengirim "sold", yang ada hanya poin.
+      boolean hasSold = o.has("sold");
+      double actual = o.optDouble(hasSold ? "sold" : "actual", 0);
+      double pct = o.optDouble(hasSold ? "sold_pct" : "pct", 0.0);
+      boolean achieved = target > 0 && actual >= target;
+      String suffix = target <= 0 ? "" : (achieved ? " ✅ Tercapai" : " ⏳ Kurang " + GalonText.num(target - actual));
+      if (hasSold) suffix += "\nPoin untuk bonus: " + GalonText.num(o.optDouble("actual", 0));
       TextView tv = new TextView(this);
-      tv.setText(label + ": " + GalonText.num(actual) + "/" + GalonText.num(target) + " poin (" + String.format(Locale.US, "%.0f", pct) + "%)" + suffix);
+      tv.setText(label + ": " + GalonText.num(actual) + "/" + GalonText.num(target) + (hasSold ? " galon (" : " poin (") + String.format(Locale.US, "%.0f", pct) + "%)" + suffix);
       tv.setTextSize(13f);
       tv.setTextColor(target > 0 && achieved ? -15368131 : -12102295);
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
