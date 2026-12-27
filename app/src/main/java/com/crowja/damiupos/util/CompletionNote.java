@@ -32,6 +32,30 @@ public final class CompletionNote {
         return "";
     }
 
+    /** Awal baris kebiasaan antar yang diingat agen WA ("🏠 Kebiasaan: Titip di teras"), cermin {@code src/habit.js} di agen. */
+    private static final String HABIT = "🏠 Kebiasaan:";
+
+    /**
+     * Catatan lokasi untuk KARTU antrean, dibaca kurir SEBELUM berangkat: kebiasaan antar lebih dulu, lalu catatan
+     * staf. "" bila kosong. Popup "Catatan Penyelesaian" saat Selesai tetap memakai teks utuhnya.
+     */
+    public static String forCard(String note) {
+        if (note == null) return "";
+        StringBuilder habits = new StringBuilder();
+        StringBuilder rest = new StringBuilder();
+        for (String line : note.split("\\r?\\n")) {
+            String l = line.trim();
+            if (l.isEmpty()) continue;
+            boolean habit = l.startsWith(HABIT);
+            StringBuilder to = habit ? habits : rest;
+            if (to.length() > 0) to.append(" · ");
+            to.append(habit ? l.substring(HABIT.length()).trim() : l);
+        }
+        if (habits.length() > 0) habits.insert(0, "🏠 ");
+        if (rest.length() == 0) return habits.toString();
+        return (habits.length() > 0 ? habits + "\n" : "") + "📌 " + rest;
+    }
+
     /** Lokasi tujuan: titik sama → nama sama → (order tanpa tujuan) lokasi utama. */
     private static Customer.Location destination(List<Customer.Location> locations, String destName,
                                                  double lat, double lng) {

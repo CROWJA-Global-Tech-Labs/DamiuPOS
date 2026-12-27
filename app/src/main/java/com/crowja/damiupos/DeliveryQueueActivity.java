@@ -9605,9 +9605,26 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    private String completionNoteFor(Transaction t, Customer c) {
+      return c == null ? "" : this.completionNoteFor(t, c, this.customerDao.getCompletionNoteCopies(c.getPhone()));
+   }
+
+   private String completionNoteFor(Transaction t, Customer c, List<List<Customer.Location>> copies) {
       if (c == null || "Umum".equals(c.getName())) return "";
-      return CompletionNote.resolve(c, this.customerDao.getCompletionNoteCopies(c.getPhone()),
-            t.getDeliveryDestName(), t.getDeliveryDestLat(), t.getDeliveryDestLng());
+      return CompletionNote.resolve(c, copies, t.getDeliveryDestName(), t.getDeliveryDestLat(), t.getDeliveryDestLng());
+   }
+
+   /** Catatan lokasi tujuan di kartu antrean ("🏠 Titip di teras"); ketuk = baca utuh. */
+   private void bindPlaceNote(TextView tv, Transaction t, String note) {
+      String card = CompletionNote.forCard(note);
+      tv.setText(card);
+      tv.setVisibility(card.isEmpty() ? View.GONE : View.VISIBLE);
+      if (card.isEmpty()) {
+         tv.setOnClickListener(null);
+         tv.setClickable(false);
+      } else {
+         tv.setOnClickListener((v) -> (new AlertDialog.Builder(this)).setTitle("📌 " + safe(t.getCustomerName()))
+               .setMessage(note).setPositiveButton("Tutup", (DialogInterface.OnClickListener) null).show());
+      }
    }
 
    /**
@@ -12538,6 +12555,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          sb.append(legHint).append('\n');
       }
 
+      String placeNote = CompletionNote.forCard(this.completionNoteFor(t, t.getCustomerId() > 0L ? this.customerDao.getById(t.getCustomerId()) : null));
+      if (!placeNote.isEmpty()) {
+         sb.append('\n').append(placeNote).append('\n');
+      }
+
       String detailNote = displayNote(t.getCatatan());
       if (detailNote != null) {
          sb.append("\nCatatan: ").append(detailNote).append('\n');
@@ -15288,6 +15310,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       String photoLocalPath; // dicoba lebih dulu (sudah ada di disk, tanpa unduh)
       String photoUrl;       // fallback bila photoLocalPath kosong/tak ada filenya
       String note;  // catatan transaksi (tombol Telepon & baris ini HANYA dirender saat guided)
+      String placeNote;  // catatan lokasi tujuan, sudah diringkas CompletionNote.forCard
       String phone;
       // guided: true -> buildPreviewContent dirender INLINE penuh layar (renderGuidedInline),
       // bukan sebagai AlertDialog (showPreviewDialog) — lihat showQueuePreview.
@@ -15355,6 +15378,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       d.guided = this.guidedMode;
       d.guidedTrxId = t.getId();
       d.note = ReceiptActivity.customerNote(t.getCatatan());
+      d.placeNote = CompletionNote.forCard(this.completionNoteFor(t, c));   // mode terpandu tak menampilkan kartu antrean
       d.phone = t.getCustomerPhone();
       if (d.guided) {
          this.renderGuidedInline(d);
@@ -15928,6 +15952,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          tvAddress.setTextSize(13.0F);
          tvAddress.setPadding(this.dp(16f), this.dp(8f), this.dp(16f), 0);
          content.addView(tvAddress);
+      }
+      if (d.placeNote != null && !d.placeNote.isEmpty()) {
+         TextView tvPlace = new TextView(this);
+         tvPlace.setText(d.placeNote);
+         tvPlace.setTextSize(14.0F);
+         tvPlace.setTextColor(0xFF00695C);
+         tvPlace.setTypeface(tvPlace.getTypeface(), android.graphics.Typeface.BOLD);
+         tvPlace.setPadding(this.dp(16f), this.dp(4f), this.dp(16f), 0);
+         content.addView(tvPlace);
       }
 
       // ---- Foto lokasi ----
@@ -17293,6 +17326,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // dan overrideQuery memakai kotak cari MILIK dialog itu sendiri, bukan searchMineQuery global.
       private boolean forceShowAll = false;
       private String overrideQuery = "";
+      // Salinan pelanggan yang bercatatan lokasi, dibaca sekali per muatan data (bukan per kartu).
+      private java.util.Map<String, List<List<Customer.Location>>> noteCopies;
 
       private QueueAdapter() {
          super();
@@ -17301,8 +17336,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       void setData(List<Transaction> list) {
          this.data = list != null ? list : new ArrayList<>();
+         this.noteCopies = null;
          this.notifyDataSetChanged();
          DeliveryQueueActivity.this.updateMineEmptyState();
+      }
+
+      private String placeNote(Transaction t, Customer c) {
+         if (c == null) return "";
+         if (this.noteCopies == null) this.noteCopies = DeliveryQueueActivity.this.customerDao.getCompletionNoteCopies();
+         return DeliveryQueueActivity.this.completionNoteFor(t, c, this.noteCopies.get(CustomerDao.canonicalPhone(c.getPhone())));
       }
 
       /** Dipanggil dari kotak cari — data mentahnya tak berubah, cuma render ulang apa yang lolos
@@ -17386,6 +17428,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          h.tvCustomer.setEllipsize(TruncateAt.END);
          boolean voidPending = t.hasPendingVoidRequest();
          DeliveryQueueActivity.bindOrderNote(h.tvOrderNote, voidPending ? null : t.getCatatan());
+         h.tvPlaceNote.setVisibility(View.GONE);
          // "🤝 📷" = dipesan reseller untuk afiliasinya + foto bukti Selesai WAJIB — kurir tahu sejak
          // di kartu bahwa order ini tak bisa diselesaikan tanpa memotret (📷 saja = flag server tanpa penanda).
          h.tvCustomer.setText(voidPending ? DeliveryQueueActivity.safe(t.getCustomerName()) : (t.isVisitTask() ? "📞 " : "") + (t.isOpenDispatch() ? "\ud83c\udfb2 " : "") + (t.isSelfOrder() ? "\ud83d\udecd️ " : "") + (t.isResellerOrder() ? "🤝 " : "") + (t.requiresDeliveryProof() ? "📷 " : "") + (t.isCustomerPriority() ? "⭐ " : "") + (t.isCustomerDataIncomplete() ? "❗ " : "") + (t.isComplained() ? "\ud83d\ude20 " : "") + DeliveryQueueActivity.safe(t.getCustomerName()));
@@ -17468,6 +17511,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             } else {
                h.tvIssue.setVisibility(8);
             }
+            DeliveryQueueActivity.this.bindPlaceNote(h.tvPlaceNote, t, this.placeNote(t, cust));
 
             DeliveryQueueActivity.bindLocationLine(h.tvAdminArea,
                   DeliveryQueueActivity.queueLocationLine(DeliveryQueueActivity.areaLabel(cust, t), jarak));
@@ -17600,6 +17644,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          TextView tvPickupOnly;
          TextView tvVoidTotal;
          TextView tvIssue;
+         TextView tvPlaceNote;
          TextView tvAdminArea;
          TextView tvElapsed;
          TextView tvOrderNote;
@@ -17623,6 +17668,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             this.tvPickupOnly = (TextView)v.findViewById(id.tvPickupOnly);
             this.tvVoidTotal = (TextView)v.findViewById(id.tvVoidTotal);
             this.tvIssue = (TextView)v.findViewById(id.tvIssue);
+            this.tvPlaceNote = (TextView)v.findViewById(id.tvPlaceNote);
             this.tvAdminArea = (TextView)v.findViewById(id.tvAdminArea);
             this.tvOrderNote = (TextView)v.findViewById(id.tvOrderNote);
             this.tvElapsed = (TextView)v.findViewById(id.tvElapsed);

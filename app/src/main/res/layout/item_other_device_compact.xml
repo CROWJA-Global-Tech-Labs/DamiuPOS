@@ -253,6 +253,20 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
+                <!-- Khusus Tab 1: catatan LOKASI tujuan ("🏠 Titip di teras"), dibaca sebelum berangkat.
+                     Beda dari catatan order di bawahnya: berlaku di setiap antaran ke tempat itu. GONE default. -->
+                <TextView
+                    android:id="@+id/tvPlaceNote"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:ellipsize="end"
+                    android:maxLines="3"
+                    android:textColor="#00695C"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
                 <!-- "📝 catatan order" — DISEMATKAN PALING BAWAH kartu, di ketiga tab (Antrian Saya,
                      Perangkat Lain, Pesanan Terbuka). Isinya catatan yang layak dibaca manusia:
                      penanda pembukuan internal ([PENCAIRAN KOMISI], [PROMOSI], …) dan blob audit
