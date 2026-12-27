@@ -415,6 +415,16 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- ============ Poin Saya: sisa menuju bonus + tepat waktu tim (tersembunyi sampai server menjawab) ============ -->
+        <com.crowja.damiupos.MoraleCard
+            android:id="@+id/gjhMorale"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="16dp"
+            android:visibility="gone" />
+
         <!-- ============ Grid layanan 4×2 (diisi dari registri menu) ============ -->
         <LinearLayout
             android:id="@+id/gjhGrid"

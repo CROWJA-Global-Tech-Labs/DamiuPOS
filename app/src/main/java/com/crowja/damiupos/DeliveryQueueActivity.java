@@ -2954,8 +2954,24 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       tv.setVisibility(View.VISIBLE);
    }
 
+   /** Sisa menuju bonus + tepat waktu tim di atas daftar. HP terpandu melihatnya di layar antrean kosong saja. */
+   private void updateMoraleLine() {
+      TextView tv = (TextView)this.findViewById(id.tvMorale);
+      if (tv == null || this.guidedMode) return;
+      MoraleFeed.load(this, (s) -> {
+         org.json.JSONObject target = s != null ? s.optJSONObject("target") : null;
+         org.json.JSONObject team = s != null ? s.optJSONObject("team") : null;
+         String text = (target != null ? "🎯 " + target.optString("line") : "")
+               + (target != null && team != null ? "\n" : "") + (team != null ? "⏱ " + team.optString("line") : "");
+         tv.setText(text);
+         tv.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+         tv.setOnClickListener((v) -> this.startActivity(new Intent(this, MoraleActivity.class)));
+      });
+   }
+
    private void loadData() {
       this.updateKuotaGalon();
+      this.updateMoraleLine();
       this.refreshProductIndex();
       List<Transaction> base = this.dao.getDeliveryQueue();
       this.applyFilteredLists(base);
@@ -8740,6 +8756,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       achievementCard.setVisibility(View.GONE);
       content.addView(achievementCard);
       this.loadGuidedAchievementCard(achievementCard);
+
+      final MoraleCard morale = new MoraleCard(this);
+      LinearLayout.LayoutParams moraleLp = new LinearLayout.LayoutParams(-1, -2);
+      moraleLp.bottomMargin = this.dp(20f);
+      content.addView(morale, moraleLp);
+      MoraleFeed.load(this, (s) -> morale.bind(s, true));
 
       MaterialButton btnTrxBaru = new MaterialButton(this);
       btnTrxBaru.setText("➕ Trx Baru");
