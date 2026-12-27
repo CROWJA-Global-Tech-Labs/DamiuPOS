@@ -38,6 +38,16 @@ public class CompletionNoteTest {
     }
 
     @Test
+    public void theCardPutsTheHabitFirst() {
+        assertEquals("", CompletionNote.forCard(null));
+        assertEquals("", CompletionNote.forCard(" \n "));
+        assertEquals("📌 Pak Edi satpam", CompletionNote.forCard("Pak Edi satpam"));
+        assertEquals("🏠 Titip di teras", CompletionNote.forCard("🏠 Kebiasaan: Titip di teras"));
+        assertEquals("🏠 Titip di teras\n📌 Gang sempit · Foto galonnya",
+                CompletionNote.forCard("Gang sempit\r\nFoto galonnya\n🏠 Kebiasaan: Titip di teras"));
+    }
+
+    @Test
     public void borrowsFromAnotherCopyUnlessCleared() {
         List<List<Customer.Location>> copies =
                 Collections.singletonList(Collections.singletonList(loc("Kediaman", -7.1, "samping")));

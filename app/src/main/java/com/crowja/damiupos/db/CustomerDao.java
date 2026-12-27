@@ -554,18 +554,25 @@ public class CustomerDao {
     /** Lokasi semua salinan pelanggan bernomor sama yang punya catatan penyelesaian (terbaru diedit dulu) —
      *  dipakai {@link com.crowja.damiupos.util.CompletionNote} bila salinan milik order belum pernah mengisinya. */
     public java.util.List<java.util.List<Customer.Location>> getCompletionNoteCopies(String phone) {
-        java.util.List<java.util.List<Customer.Location>> out = new ArrayList<>();
-        String key = canonicalPhone(phone);
-        if (key.isEmpty()) return out;
+        java.util.List<java.util.List<Customer.Location>> out = getCompletionNoteCopies().get(canonicalPhone(phone));
+        return out != null ? out : new ArrayList<>();
+    }
+
+    /** Semua salinan bercatatan sekaligus, per nomor kanonik — untuk layar yang mengikat banyak pesanan. */
+    public java.util.Map<String, java.util.List<java.util.List<Customer.Location>>> getCompletionNoteCopies() {
+        java.util.Map<String, java.util.List<java.util.List<Customer.Location>>> out = new java.util.HashMap<>();
         Cursor cursor = dbHelper.getReadableDatabase().rawQuery(
                 "SELECT " + DatabaseHelper.COL_PHONE + ", " + DatabaseHelper.COL_LOCATIONS
                         + " FROM " + DatabaseHelper.TABLE_CUSTOMERS
                         + " WHERE " + DatabaseHelper.COL_LOCATIONS + " LIKE '%completion_note%'"
                         + " ORDER BY " + DatabaseHelper.COL_EDITED_AT + " DESC", null);
         while (cursor.moveToNext()) {
-            if (!key.equals(canonicalPhone(cursor.getString(0)))) continue;
+            String key = canonicalPhone(cursor.getString(0));
+            if (key.isEmpty()) continue;
             java.util.List<Customer.Location> list = parseLocations(cursor.getString(1));
-            if (list != null) out.add(list);
+            if (list == null) continue;
+            if (!out.containsKey(key)) out.put(key, new ArrayList<>());
+            out.get(key).add(list);
         }
         cursor.close();
         return out;
