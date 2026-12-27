@@ -713,7 +713,7 @@ public class CustomerDao {
         ResellerWithdrawalDao wd = new ResellerWithdrawalDao(dbHelper);
         for (Customer c : groupCandidates(base)) {
             if (!dedupKey(c).equals(key)) continue;
-            srv += c.getSrvSaldo() - wd.pendingCashNet(c.getId());   // pencairan yang belum sampai server
+            srv += c.getSrvSaldo() - wd.pendingNet(c.getId());   // pencairan yang belum sampai server
             if (!online) {
                 earned += ResellerKomisiCalculator.hitung(dbHelper, c).totalKomisi;
                 net += wd.getTotalWithdrawn(c.getId());

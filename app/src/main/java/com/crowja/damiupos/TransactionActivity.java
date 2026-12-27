@@ -290,6 +290,7 @@ public class TransactionActivity extends AppCompatActivity {
 
     // --- Gunakan Saldo Komisi (muncul saat pelanggan = reseller, mode JUAL) ---
     private View cardUseSaldo, layoutSaldoPotong, layoutSaldoBreakdown;
+    private boolean cairkanAirApplied = false;
     private com.google.android.material.checkbox.MaterialCheckBox cbUseSaldo;
     // --- Potong Saldo Cashback (semua pelanggan) ---
     private com.google.android.material.card.MaterialCardView cardUseCashback;
@@ -902,9 +903,10 @@ public class TransactionActivity extends AppCompatActivity {
         btnSimpan.setOnClickListener(v -> {
             if (togglePayoutType.getCheckedButtonId() == R.id.btnPayoutAir) {
                 // Cairkan sebagai air minum → buka Transaksi Baru dengan reseller sebagai pelanggan
-                // (nama pelanggan sudah terisi). Pencairan UANG tetap disimpan langsung di sini.
+                // (nama pelanggan sudah terisi, saldonya langsung dipakai). UANG tetap disimpan di sini.
                 startActivity(new Intent(this, TransactionActivity.class)
-                        .putExtra("customer_id", selectedCustomerId));
+                        .putExtra("customer_id", selectedCustomerId)
+                        .putExtra("use_saldo", true));
                 finish();
             } else {
                 trySavePayout();
@@ -965,8 +967,35 @@ public class TransactionActivity extends AppCompatActivity {
             String catatan = "[PENCAIRAN KOMISI] " + qty + " galon (nilai Rp " + nf.format(Math.round(total)) + ")";
             if (!note.isEmpty()) catatan += " — " + note;
             trx.setCatatan(catatan);
-            transactionDao.insert(trx);
-            wdDao.insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_AIR, qty, total, note, 0);
+            // Satu transaksi DB: air keluar tanpa potongan saldo (atau sebaliknya) membuat komisi terbayar dua kali.
+            savingTrx = true;
+            View btnCairkanAir = findViewById(R.id.btnSimpan);
+            btnCairkanAir.setEnabled(false);
+            Exception airFailure = null;
+            android.database.sqlite.SQLiteDatabase airDb = DatabaseHelper.getInstance(this).getWritableDatabase();
+            try {
+                airDb.beginTransaction();
+                try {
+                    long trxId = transactionDao.insert(trx);
+                    long wdId = trxId > 0 ? wdDao.insertForSale(selectedCustomerId,
+                            com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_AIR, qty, total, note,
+                            transactionDao.getSyncUuidById(trxId)) : -1;
+                    if (wdId <= 0) throw new IllegalStateException("baris pencairan air tidak tertulis");
+                    airDb.setTransactionSuccessful();
+                } finally {
+                    airDb.endTransaction();
+                }
+            } catch (Exception e) {
+                airFailure = e;
+            }
+            if (airFailure != null) {
+                savingTrx = false;
+                btnCairkanAir.setEnabled(true);
+                android.util.Log.e("TransactionActivity", "trySavePayout air gagal", airFailure);
+                Toast.makeText(this, "Pencairan gagal disimpan — tidak ada yang tercatat. Coba lagi.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
             com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());
 
             r.putExtra(ReceiptActivity.EXTRA_PAYOUT_TYPE, "AIR");
@@ -1832,6 +1861,12 @@ public class TransactionActivity extends AppCompatActivity {
             NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
             tvSaldoKomisi.setText("Saldo komisi tersedia: Rp " + nf.format(Math.round(resellerSaldo)));
             cardUseSaldo.setVisibility(View.VISIBLE);
+            // Dari "Cairkan" berupa air: saldonya langsung dipakai, tak menunggu staf mencentang.
+            if (!cairkanAirApplied && getIntent().getBooleanExtra("use_saldo", false)
+                    && getIntent().getLongExtra("customer_id", -1) == selectedCustomerId) {
+                cairkanAirApplied = true;
+                cbUseSaldo.setChecked(true);
+            }
         } else {
             if (cbUseSaldo != null) cbUseSaldo.setChecked(false);
             userEditedSaldo = false;
@@ -4448,8 +4483,9 @@ public class TransactionActivity extends AppCompatActivity {
                 // sehingga saldo komisi reseller berkurang sesuai yang dipotong.
                 if (saldoUsed > 0) {
                     long wdId = new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this))
-                            .insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
-                                    0, saldoUsed, "Bayar transaksi pakai saldo komisi", 0);
+                            .insertForSale(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
+                                    0, saldoUsed, "Bayar transaksi pakai saldo komisi",
+                                    transactionDao.getSyncUuidById(saved.id));
                     if (wdId <= 0) throw new IllegalStateException("potongan saldo komisi tidak tertulis");
                 }
                 db.setTransactionSuccessful();
@@ -5536,8 +5572,9 @@ public class TransactionActivity extends AppCompatActivity {
             // Saldo komisi: SATU pencairan untuk jumlah gabungan (penanda [SALDO KOMISI] tetap per leg).
             if (saldoSum > 0) {
                 long wdId = new com.crowja.damiupos.db.ResellerWithdrawalDao(DatabaseHelper.getInstance(this))
-                        .insert(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
-                                0, saldoSum, "Bayar transaksi pakai saldo komisi", 0);
+                        .insertForSale(selectedCustomerId, com.crowja.damiupos.db.ResellerWithdrawalDao.TYPE_UANG,
+                                0, saldoSum, "Bayar transaksi pakai saldo komisi",
+                                transactionDao.getSyncUuidById(rows[0].id));
                 if (wdId <= 0) throw new IllegalStateException("potongan saldo komisi tidak tertulis");
             }
             // Pesanan Terjadwal: inbox SELESAI, ditautkan ke leg utama.

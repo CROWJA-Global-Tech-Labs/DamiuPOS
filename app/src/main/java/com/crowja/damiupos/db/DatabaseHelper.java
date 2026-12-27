@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 116;
+    private static final int DATABASE_VERSION = 117;
 
     /** Versi skema aplikasi ini — cadangan berskema lebih baru tak bisa dipulihkan ke sini. */
     public static int getSchemaVersion() { return DATABASE_VERSION; }
@@ -585,6 +585,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     /** Id expense (pengeluaran) yang dicatat untuk pencairan ini (0 = tidak ada).
      *  Dipakai untuk menghapus expense terkait saat pencairan dihapus. */
     public static final String COL_WD_EXPENSE_ID = "expense_id";
+    /** sync_uuid penjualan yang dibayar pencairan ini (checkout: salah satu leg-nya); NULL = pencairan biasa. */
+    public static final String COL_WD_TRX_UUID = "transaction_uuid";
 
     private static final String CREATE_TABLE_CUSTOMERS =
             "CREATE TABLE " + TABLE_CUSTOMERS + " (" +
@@ -834,6 +836,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_WD_AMOUNT + " REAL NOT NULL DEFAULT 0, " +
                     COL_WD_NOTE + " TEXT, " +
                     COL_WD_EXPENSE_ID + " INTEGER DEFAULT 0, " +
+                    COL_WD_TRX_UUID + " TEXT, " +
                     COL_WD_CREATED_AT + " TEXT DEFAULT (datetime('now','localtime')), " +
                     "FOREIGN KEY(" + COL_WD_CUSTOMER_ID + ") REFERENCES " +
                     TABLE_CUSTOMERS + "(" + COL_ID + ") ON DELETE CASCADE" +
@@ -1863,6 +1866,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 117) {
+            // Saldo komisi kembali bila penjualannya dihapus (lihat COL_WD_TRX_UUID). NULL = catatan lama.
+            tryExec(db, "ALTER TABLE " + TABLE_RESELLER_WD + " ADD COLUMN " + COL_WD_TRX_UUID + " TEXT");
         }
         if (oldVersion < 116) {
             // "Ditangani Reseller". Tarik-ulang pelanggan sekali di SyncEngine.pull (kunci v116).

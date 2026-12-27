@@ -1475,9 +1475,7 @@ public class TransactionDao {
     /**
      * Hapus (void) transaksi beserta semua yang LAHIR darinya — cermin
      * {@code TransactionController::voidTransaction} di web. Server hanya menghapus baris yang tombstone-nya
-     * dikirim, jadi hutang, pemakaian cashback, dan galon kembali berpasangan harus dibatalkan di sini.
-     *
-     * <p>Pencairan saldo komisi ("[SALDO KOMISI Rp X]") tak ikut: barisnya tak bertaut transaksi, di web pun begitu.
+     * dikirim, jadi hutang, pemakaian cashback & saldo komisi, dan galon kembali berpasangan harus dibatalkan di sini.
      */
     public int delete(long id) {
         SQLiteDatabase db = dbHelper.getWritableDatabase();
@@ -1490,6 +1488,15 @@ public class TransactionDao {
             new CustomerDebtDao(dbHelper).voidForTransaction(trxUuid);
             // Saldo cashback yang membayarnya kembali ke pelanggan.
             new CustomerCashbackDao(dbHelper).voidUsageForTransaction(trxUuid);
+            // Begitu juga saldo komisi reseller (termasuk pencairan berupa air).
+            try (Cursor c = db.query(DatabaseHelper.TABLE_TRANSACTIONS,
+                    new String[]{DatabaseHelper.COL_CHECKOUT_UUID, DatabaseHelper.COL_CATATAN},
+                    DatabaseHelper.COL_TRX_ID + "=?", new String[]{String.valueOf(id)}, null, null, null)) {
+                if (c.moveToFirst()) {
+                    new ResellerWithdrawalDao(dbHelper).releaseForSale(db, trxUuid, c.getString(0),
+                            com.crowja.damiupos.util.DoorSettlement.saldoKomisiUsed(c.getString(1)));
+                }
+            }
             // Galon kembali berpasangan: penjualannya batal, pengembaliannya tak boleh tetap terhitung.
             for (long kid : pairedReturnIds(db, id)) {
                 dbHelper.syncDelete(db, DatabaseHelper.TABLE_TRANSACTIONS, "transactions",

@@ -325,7 +325,7 @@ public class ResellerDetailActivity extends AppCompatActivity {
         ResellerKomisiCalculator.Result res = null;   // rincian per-transaksi utk salinan INI
         for (Customer c : allResellers) {
             if (!com.crowja.damiupos.db.CustomerDao.dedupKey(c).equals(key)) continue;
-            saldoSrv += c.getSrvSaldo() - wdDao.pendingCashNet(c.getId());
+            saldoSrv += c.getSrvSaldo() - wdDao.pendingNet(c.getId());
             ResellerKomisiCalculator.Result r = ResellerKomisiCalculator.hitung(dbHelper, c);
             if (c.getId() == customerId) res = r;
             earned += r.totalKomisi;
