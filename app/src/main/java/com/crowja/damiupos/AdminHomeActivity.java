@@ -176,6 +176,7 @@ public class AdminHomeActivity extends AppCompatActivity {
         @Override
         public void run() {
             refreshSales();
+            safe("morale", AdminHomeActivity.this::refreshMorale);
             refreshWaUnread();
             if (ai != null) ai.refresh();
             handler.postDelayed(this, TICK_MS);
@@ -406,6 +407,7 @@ public class AdminHomeActivity extends AppCompatActivity {
     private void refreshAll() {
         safe("meRefresh", this::maybeRefreshMe);
         refreshSales();
+        safe("morale", this::refreshMorale);
         loadSnapshot();
         refreshWaUnread();
         refreshTrendTile();
@@ -688,6 +690,14 @@ public class AdminHomeActivity extends AppCompatActivity {
         }, "gj-sales").start();
     }
 
+    /** Kartu Poin Saya. Admin dan marketing hanya melihat angka tepat waktu tim. */
+    private void refreshMorale() {
+        MoraleFeed.load(this, s -> {
+            MoraleCard card = findViewById(R.id.gjhMorale);
+            if (card != null) card.bind(s, ms.tracksAttendance);
+        });
+    }
+
     /** Total pesan WA belum dibaca (semua akun) + daftar akun untuk tab Chat. Gagal = badge tak berubah. */
     private void refreshWaUnread() {
         if (!ms.canWaChat || waLoading) return;
@@ -821,6 +831,8 @@ public class AdminHomeActivity extends AppCompatActivity {
                 m -> m.uid > 0, this::openPengisianLive);
         add("rekor", "Rekor Antar", null, "🏁", R.color.gj_orange_tint, G_OPS,
                 m -> m.user != null && m.user.canViewDeliveryRecord(), () -> open(DeliveryRecordActivity.class));
+        add("poinsaya", "Poin Saya", null, "🎯", R.color.gj_green_tint, G_OPS,
+                m -> m.enrolled && m.tracksAttendance, () -> open(MoraleActivity.class));
         add("setoran", "Setoran", null, "💵", R.color.gj_blue_tint, G_OPS,
                 m -> true, () -> DepositDialog.show(this));
         add("pengeluaran", "Pengeluaran", null, "💸", R.color.gj_red_tint, G_OPS,

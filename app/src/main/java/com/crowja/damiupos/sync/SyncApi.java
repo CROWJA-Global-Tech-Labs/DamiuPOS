@@ -982,6 +982,36 @@ public class SyncApi {
         return get(built.toString(), cfg.getToken());
     }
 
+    // ------------------------------------------------ Semangat Staf (/api/staff/*): selalu milik staf yang sedang login
+    /** {ok, target{line,note,percent,…}|null, team{line,note,…}|null, points{unread,open}, news{unread,latest}|null, voices{unread,open}|null}. */
+    public JSONObject staffSummary(String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/staff/summary", cfg.getToken(), staffUuid);
+    }
+
+    /** @param date yyyy-MM-dd = pesanan hari itu; null = daftar hari periode gaji berjalan + koreksi. */
+    public JSONObject staffPoints(String staffUuid, @Nullable String date) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/staff/points" + (date != null ? "?date=" + date : ""), cfg.getToken(), staffUuid);
+    }
+
+    public JSONObject askPointCorrection(String staffUuid, String transactionUuid, String note) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/staff/points/corrections",
+                new JSONObject().put("transaction_uuid", transactionUuid).put("note", note), cfg.getToken(), staffUuid);
+    }
+
+    public JSONObject staffNews(String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/staff/news", cfg.getToken(), staffUuid);
+    }
+
+    public JSONObject staffVoices(String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/staff/voices", cfg.getToken(), staffUuid);
+    }
+
+    /** @param uuid dibuat HP sekali per laporan, supaya kirim ulang saat sinyal putus tak jadi dua laporan. */
+    public JSONObject sendStaffVoice(String staffUuid, String uuid, String topic, String note) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/staff/voices",
+                new JSONObject().put("uuid", uuid).put("topic", topic).put("note", note), cfg.getToken(), staffUuid);
+    }
+
     /**
      * "Rekor Pengiriman": hari &amp; bulan TERBAIK tiap perangkat + capaian berjalan, se-cabang.
      * Perakitnya di server SAMA dengan kartu di halaman Delivery web (App\Support\DeliveryRecord),
