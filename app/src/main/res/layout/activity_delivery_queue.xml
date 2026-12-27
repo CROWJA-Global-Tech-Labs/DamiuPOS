@@ -422,6 +422,25 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
 
+            <!-- Sisa menuju bonus dan pesanan tepat waktu tim, dari server. Ketuk = Poin Saya - updateMoraleLine(). -->
+            <TextView
+                android:id="@+id/tvMorale"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:layout_marginTop="2dp"
+                android:background="@color/gj_primary_container"
+                android:minHeight="40dp"
+                android:gravity="center_vertical"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:textColor="@color/gj_on_primary_container"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
