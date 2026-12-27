@@ -148,7 +148,7 @@ public class SyncEngine {
             new Spec("reseller_withdrawals", DatabaseHelper.TABLE_RESELLER_WD, new String[]{
                     DatabaseHelper.COL_WD_TYPE, DatabaseHelper.COL_WD_GALON_QTY,
                     DatabaseHelper.COL_WD_AMOUNT, DatabaseHelper.COL_WD_NOTE,
-                    DatabaseHelper.COL_WD_CREATED_AT,
+                    DatabaseHelper.COL_WD_TRX_UUID, DatabaseHelper.COL_WD_CREATED_AT,
             }, new Ref[]{
                     new Ref(DatabaseHelper.COL_WD_CUSTOMER_ID, "customer_uuid", DatabaseHelper.TABLE_CUSTOMERS),
                     new Ref(DatabaseHelper.COL_WD_EXPENSE_ID, "expense_uuid", DatabaseHelper.TABLE_EXPENSES),

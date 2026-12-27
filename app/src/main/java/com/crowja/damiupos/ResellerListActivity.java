@@ -165,7 +165,7 @@ public class ResellerListActivity extends AppCompatActivity {
             r.galon = 0;
             r.withdrawn = 0;
             for (Customer m : group) {
-                saldoSrv += m.getSrvSaldo() - wdDao.pendingCashNet(m.getId());
+                saldoSrv += m.getSrvSaldo() - wdDao.pendingNet(m.getId());
                 ResellerKomisiCalculator.Result res = ResellerKomisiCalculator.hitung(dbHelper, m);
                 earnedLocal += res.totalKomisi;
                 for (ResellerKomisiCalculator.Entry e : res.entries) r.galon += e.totalGalon;

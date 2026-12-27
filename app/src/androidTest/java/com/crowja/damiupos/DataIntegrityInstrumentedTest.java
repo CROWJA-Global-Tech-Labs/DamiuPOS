@@ -205,14 +205,81 @@ public class DataIntegrityInstrumentedTest {
         assertTrue(exp > 0);
         ResellerWithdrawalDao dao = new ResellerWithdrawalDao(helper);
         long wd = dao.insert(c, ResellerWithdrawalDao.TYPE_UANG, 0, 20000, "uji", exp);
-        assertEquals(20000, dao.pendingCashNet(c), 0.01);
+        assertEquals(20000, dao.pendingNet(c), 0.01);
         dao.onPushed(db, text("SELECT sync_uuid FROM reseller_withdrawals WHERE _id=" + wd));
         db.execSQL("UPDATE reseller_withdrawals SET synced=1");
-        assertEquals(0, dao.pendingCashNet(c), 0.01);
+        assertEquals(0, dao.pendingNet(c), 0.01);
         assertEquals(30000, count("SELECT srv_saldo FROM customers WHERE _id=" + c));
         assertEquals(1, dao.delete(wd));
         assertEquals(50000, count("SELECT srv_saldo FROM customers WHERE _id=" + c));
         assertEquals(0, count("SELECT COUNT(*) FROM expenses"));
+    }
+
+    @Test
+    public void pencairanAirMemotongSaldoDanKembaliSaatDihapus() {
+        long c = customer("Reseller Air", "0812000014");
+        db.execSQL("UPDATE customers SET srv_saldo=50000 WHERE _id=" + c);
+        ResellerWithdrawalDao dao = new ResellerWithdrawalDao(helper);
+        long sale = jual(c, 5, 0, "2026-12-26 09:00:00", "TUNAI", "[PENCAIRAN KOMISI] 5 galon (nilai Rp 30.000)");
+        long wd = dao.insertForSale(c, ResellerWithdrawalDao.TYPE_AIR, 5, 30000, "uji", trx.getSyncUuidById(sale));
+        assertEquals(20000, new CustomerDao(helper).mergedResellerSaldo(c, true), 0.01);
+        dao.onPushed(db, text("SELECT sync_uuid FROM reseller_withdrawals WHERE _id=" + wd));
+        db.execSQL("UPDATE reseller_withdrawals SET synced=1");
+        assertEquals(20000, new CustomerDao(helper).mergedResellerSaldo(c, true), 0.01);
+        trx.delete(sale);
+        assertEquals(0, count("SELECT COUNT(*) FROM reseller_withdrawals"));
+        assertEquals(50000, new CustomerDao(helper).mergedResellerSaldo(c, true), 0.01);
+        assertEquals("server ikut diberi tahu", 1,
+                count("SELECT COUNT(*) FROM sync_tombstones WHERE entity='reseller_withdrawals'"));
+    }
+
+    @Test
+    public void hapusSatuLokasiCheckoutMengembalikanBagiannyaSaja() {
+        long c = customer("Reseller Checkout", "0812000015");
+        db.execSQL("UPDATE customers SET srv_saldo=50000 WHERE _id=" + c);
+        ResellerWithdrawalDao dao = new ResellerWithdrawalDao(helper);
+        CustomerDao cust = new CustomerDao(helper);
+        long rumah = jual(c, 2, 6000, "2026-12-26 09:00:00", "TUNAI", "[SALDO KOMISI Rp 12.000]");
+        long kedai = jual(c, 1, 6000, "2026-12-26 09:00:00", "TUNAI", "[SALDO KOMISI Rp 3.000]");
+        db.execSQL("UPDATE transactions SET checkout_uuid='co-1', checkout_size=2, checkout_seq=1 WHERE _id=" + rumah);
+        db.execSQL("UPDATE transactions SET checkout_uuid='co-1', checkout_size=2, checkout_seq=2 WHERE _id=" + kedai);
+        dao.insertForSale(c, ResellerWithdrawalDao.TYPE_UANG, 0, 15000, "uji", trx.getSyncUuidById(rumah));
+        dao.insert(c, ResellerWithdrawalDao.TYPE_UANG, 0, 1000, "pencairan lain", 0);
+        assertEquals(34000, cust.mergedResellerSaldo(c, true), 0.01);
+
+        trx.delete(rumah);
+        assertEquals(46000, cust.mergedResellerSaldo(c, true), 0.01);
+        trx.delete(kedai);
+        assertEquals("pencairan lain tak tersentuh", 49000, cust.mergedResellerSaldo(c, true), 0.01);
+    }
+
+    @Test
+    public void checkoutYangSudahTerkirimDihitungServer() {
+        long c = customer("Reseller Terkirim", "0812000016");
+        ResellerWithdrawalDao dao = new ResellerWithdrawalDao(helper);
+        long rumah = jual(c, 2, 6000, "2026-12-26 09:00:00", "TUNAI", "[SALDO KOMISI Rp 12.000]");
+        db.execSQL("UPDATE transactions SET checkout_uuid='co-2', checkout_size=2, checkout_seq=1 WHERE _id=" + rumah);
+        dao.insertForSale(c, ResellerWithdrawalDao.TYPE_UANG, 0, 15000, "uji", trx.getSyncUuidById(rumah));
+        db.execSQL("UPDATE reseller_withdrawals SET synced=1");
+        trx.delete(rumah);
+        assertEquals(15000, count("SELECT amount FROM reseller_withdrawals"));
+        assertEquals("tidak menimpa hitungan server", 1, count("SELECT synced FROM reseller_withdrawals"));
+    }
+
+    @Test
+    public void naikVersiMenambahTautanPencairanTanpaKehilanganBaris() {
+        long c = customer("Reseller Lama", "0812000017");
+        new ResellerWithdrawalDao(helper).insert(c, ResellerWithdrawalDao.TYPE_UANG, 0, 7000, "lama", 0);
+        String ddl = text("SELECT sql FROM sqlite_master WHERE name='reseller_withdrawals'");
+        db.execSQL("ALTER TABLE reseller_withdrawals RENAME TO wd_baru");
+        db.execSQL(ddl.replace("transaction_uuid TEXT, ", ""));
+        db.execSQL("INSERT INTO reseller_withdrawals (customer_id,type,amount,created_at) "
+                + "SELECT customer_id,type,amount,created_at FROM wd_baru");
+        db.execSQL("DROP TABLE wd_baru");
+        db.setVersion(116);
+        DatabaseHelper.resetInstance();
+        open();
+        assertEquals(7000, count("SELECT amount FROM reseller_withdrawals WHERE transaction_uuid IS NULL"));
     }
 
     @Test
