@@ -1968,7 +1968,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         String wa = str(t, "source_wa");
         if (!wa.isEmpty()) sb.append("💬 Diterima via ").append(wa).append('\n');
         String dest = str(t, "dest");
-        if (!dest.isEmpty()) sb.append("📍 Kirim ke: ").append(dest).append('\n');
+        if (!dest.isEmpty()) sb.append("📍 ").append(com.crowja.damiupos.util.PickupLocationLogic.destPrefix(kembali)).append(dest).append('\n');
         if (sb.length() > 0) sb.append('\n');
         if (kembali) {
             sb.append("↩ Galon kembali: ").append(t.optInt("galon", 0)).append(" galon\n");

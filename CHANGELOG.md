@@ -8,6 +8,7 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 
 ## Belum dirilis — Chat WhatsApp (WA Bridge)
 
+- **📥 Lokasi Penjemputan di Galon Kembali**: Transaksi Baru menampilkan lokasi jemput pelanggan dan bisa diganti bila lokasinya lebih dari satu. Galon kembali yang ditugaskan ke perangkat lain atau Pesanan Terbuka wajib punya lokasi; antrean dan navigasi menulis "Jemput di".
 - **⛽ Biaya bensin per kendaraan**: pengeluaran Kendaraan punya jenis Bensin atau Servis (liter & odometer opsional), tombol **Catat Bensin**, dan layar **📊 KPI Pengiriman** untuk Admin. Server harus diperbarui lebih dulu.
 - Tombol **💬 Chat WA** di dashboard untuk Admin, Marketing, dan SPV, dengan badge total pesan baru.
 - Inbox semua akun WA cabang: pindah akun lewat chip (badge pesan baru per akun), jendela waktu 3 hari (bawaan) / 7 / 30 / semua waktu / kustom, cari nama atau nomor.

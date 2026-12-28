@@ -21,6 +21,7 @@ import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.sync.SyncEngine;
 import com.crowja.damiupos.sync.SyncScheduler;
+import com.crowja.damiupos.util.PickupLocationLogic;
 
 /**
  * "Tarik Galon & Hapus Pelanggan": menarik galon depot yang masih beredar di pelanggan, dengan
@@ -431,7 +432,16 @@ public final class TarikGalon {
 
     private static boolean insert(TransactionDao tdao, Customer cust, int qty, String note, String assignedDevice, Double komisi) {
         Transaction k = new Transaction();
-        if (assignedDevice != null && !assignedDevice.trim().isEmpty()) k.setAssignedDeviceUuid(assignedDevice.trim());
+        if (PickupLocationLogic.isCourierPickup(assignedDevice)) {
+            k.setAssignedDeviceUuid(assignedDevice.trim());
+            // Dijemput kurir → titik jemput = lokasi utama pelanggan. Belum punya lokasi: tetap disimpan seperti dulu.
+            Customer.Location loc = PickupLocationLogic.defaultLocation(cust.getLocations());
+            if (loc != null) {
+                k.setDeliveryDestName(loc.name);
+                k.setDeliveryDestLat(loc.lat);
+                k.setDeliveryDestLng(loc.lng);
+            }
+        }
         k.setCustomerId(cust.getId());
         k.setType(Transaction.TYPE_KEMBALI);
         k.setJumlahGalon(qty);

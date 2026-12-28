@@ -49,6 +49,7 @@ import com.crowja.damiupos.util.DeliveryNavLogic;
 import com.crowja.damiupos.util.DeliveryNavLogic.DoorMoney;
 import com.crowja.damiupos.util.DeliveryNavLogic.PayKind;
 import com.crowja.damiupos.util.DeliveryNavLogic.StopState;
+import com.crowja.damiupos.util.PickupLocationLogic;
 import com.crowja.damiupos.util.PickupNearbyLogic;
 
 import java.lang.ref.WeakReference;
@@ -1313,7 +1314,7 @@ public class NavigationPipActivity extends AppCompatActivity {
         tvFullName.setText("👤 " + name);
         String addr = clean(t.getCustomerAddress());
         if (!loc.isEmpty()) {
-            tvFullLoc.setText("📍 Kirim ke: " + loc);
+            tvFullLoc.setText("📍 " + PickupLocationLogic.destPrefix(pickup) + loc);
             tvFullLoc.setVisibility(View.VISIBLE);
         } else if (!addr.isEmpty()) {
             tvFullLoc.setText("🏠 " + addr);

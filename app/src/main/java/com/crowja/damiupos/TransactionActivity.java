@@ -38,6 +38,7 @@ import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.db.TransactionDao;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncSettings;
+import com.crowja.damiupos.util.PickupLocationLogic;
 import com.crowja.damiupos.paywall.PaywallDialogFragment;
 import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.model.Product;
@@ -258,6 +259,11 @@ public class TransactionActivity extends AppCompatActivity {
     private double selectedDestLat, selectedDestLng;
     /** Indeks lokasi tujuan terpilih dalam selectedLocations (0 = utama) — untuk fallback foto rumah. */
     private int selectedDestIndex = 0;
+    /** 📥 Lokasi Penjemputan (KEMBALI) — sengaja TERPISAH dari tujuan "Kirim ke" di atas supaya bolak-balik
+     *  Jual Air ↔ Galon Kembali tak mengubah tujuan, ongkir, maupun harga JUAL. */
+    private java.util.List<Customer.Location> pickupLocations = new ArrayList<>();
+    /** Indeks lokasi jemput terpilih dalam pickupLocations; -1 = tak ada yang berkoordinat. */
+    private int pickupIndex = -1;
     /** Foto rumah pelanggan terpilih (fallback preview lokasi utama saat lokasi belum punya foto sendiri). */
     private String custPhotoPath, custPhotoUrl;
     private View cardKirimKe;
@@ -436,7 +442,7 @@ public class TransactionActivity extends AppCompatActivity {
         toggleOwnership = findViewById(R.id.toggleOwnership);
 
         // "Kirim ke" (multi-lokasi): kartu pilih lokasi tujuan pengiriman — tampil hanya
-        // saat JUAL & pelanggan punya >1 lokasi (updateKirimKeCard).
+        // saat JUAL & pelanggan punya >1 lokasi (updateKirimKeCard). KEMBALI: "Lokasi Penjemputan".
         cardKirimKe = findViewById(R.id.cardKirimKe);
         tvSelectedKirimKe = findViewById(R.id.tvSelectedKirimKe);
         tvKirimKeCoord = findViewById(R.id.tvKirimKeCoord);
@@ -445,7 +451,10 @@ public class TransactionActivity extends AppCompatActivity {
         tvKirimKeCount = findViewById(R.id.tvKirimKeCount);
         tvLastOrderLine = findViewById(R.id.tvLastOrderLine);
         ivKirimKeThumb = findViewById(R.id.ivKirimKeThumb);
-        cardKirimKe.setOnClickListener(v -> showKirimKePicker());
+        cardKirimKe.setOnClickListener(v -> {
+            if (isKembaliSelected() && !hasPickupLocation()) openCustomerLocationForm();
+            else showKirimKePicker();
+        });
         // 🧺 "Bagi ke beberapa lokasi": pintu masuk di bawah kartu Kirim ke + kartu ringkasan saat aktif
         // (keduanya membuka lembar pembagian). Visibilitas: refreshSplitEntry / applySplitVisibility.
         tvSplitEntry = findViewById(R.id.tvSplitEntry);
@@ -1190,7 +1199,7 @@ public class TransactionActivity extends AppCompatActivity {
                 cbPrioritas.setChecked(false);
             }
         }
-        updateKirimKeCard();     // "Kirim ke" hanya untuk JUAL & pelanggan multi-lokasi
+        updateKirimKeCard();     // "Kirim ke" untuk JUAL, "Lokasi Penjemputan" untuk KEMBALI
         refreshUseSaldoCard();   // "Gunakan Saldo Komisi" hanya untuk JUAL
         // "Perangkat yang ditugaskan" hanya untuk JUAL air & role staf/marketing/SPV (bukan pencairan komisi).
         // 🧺 Mode bagi lokasi: perangkat dipilih PER LOKASI di lembar pembagian, bukan di kartu ini.
@@ -1618,6 +1627,10 @@ public class TransactionActivity extends AppCompatActivity {
 
     private boolean isJualSelected() {
         return toggleType.getCheckedButtonId() == R.id.btnTypeJual;
+    }
+
+    private boolean isKembaliSelected() {
+        return toggleType.getCheckedButtonId() == R.id.btnTypeKembali;
     }
 
     private String getSelectedOngkirType() {
@@ -2308,6 +2321,25 @@ public class TransactionActivity extends AppCompatActivity {
 
     private static final int REQUEST_NEW_CUSTOMER = 5101;
 
+    /** Kembali dari Edit Pelanggan (atau layar lain) → lokasi yang baru ditambahkan langsung terpakai untuk
+     *  penjemputan. Hanya keadaan KEMBALI yang dimuat ulang; isian form lain & tujuan JUAL tak disentuh. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (selectedCustomerId <= 0 || payoutMode || promosiMode) return;
+        Customer c = customerDao.getById(selectedCustomerId);
+        if (c == null) return;
+        Customer.Location before = pickupLocation();
+        setPickupLocations(c);
+        int keep = PickupLocationLogic.indexOfSame(pickupLocations, before);
+        if (keep >= 0) pickupIndex = keep;
+        if (isKembaliSelected()) {
+            custPhotoPath = c.getPhotoPath();
+            custPhotoUrl = c.getPhotoUrl();
+            updateKirimKeCard();
+        }
+    }
+
     private void showCustomerPicker() {
         View dialogView = LayoutInflater.from(this)
                 .inflate(R.layout.dialog_select_customer, null);
@@ -2628,6 +2660,7 @@ public class TransactionActivity extends AppCompatActivity {
         returnOverWarnCount = 0;                                          // ganti pelanggan → reset gerbang
         selectedLocations = (c != null && c.getLocations() != null)
                 ? new ArrayList<>(c.getLocations()) : new ArrayList<>();
+        setPickupLocations(c);
         // Instan (lokal, aman offline) — fetchOrderInsightsAsync (dipanggil dari applySelectedCustomer)
         // menimpanya dengan hitungan SE-CABANG begitu server membalas.
         selectedLocationCounts = c != null && c.getId() > 0
@@ -2693,8 +2726,47 @@ public class TransactionActivity extends AppCompatActivity {
         return n;
     }
 
-    /** Kartu "Kirim ke" tampil HANYA saat JUAL & pelanggan punya >1 lokasi
-     *  (disembunyikan di mode payout/promosi). Label = nama lokasi terpilih. */
+    /** Isi pilihan lokasi jemput: default lokasi UTAMA, atau lokasi pertama yang berkoordinat. Pelanggan
+     *  lama yang hanya punya koordinat dasar sudah dibuatkan lokasi "Kediaman" oleh CustomerDao. Salinan ini
+     *  belum punya lokasi → pakai lokasi salinan lain orang yang sama, seperti server. */
+    private void setPickupLocations(Customer c) {
+        java.util.List<Customer.Location> own = c != null ? c.getLocations() : null;
+        pickupLocations = PickupLocationLogic.choices(own, c != null && PickupLocationLogic.defaultIndex(own) < 0
+                ? customerDao.getLocationsOfOtherCopies(c.getId()) : null);
+        pickupIndex = PickupLocationLogic.defaultIndex(pickupLocations);
+    }
+
+    /** Lokasi jemput terpilih, atau null bila pelanggan belum punya lokasi berkoordinat. */
+    private Customer.Location pickupLocation() {
+        return pickupIndex >= 0 && pickupIndex < pickupLocations.size() ? pickupLocations.get(pickupIndex) : null;
+    }
+
+    private boolean hasPickupLocation() {
+        return PickupLocationLogic.usable(pickupLocation());
+    }
+
+    /** Buka Edit Pelanggan untuk menambah lokasi; daftar lokasi dimuat ulang di {@link #onResume}. */
+    private void openCustomerLocationForm() {
+        if (selectedCustomerId <= 0) return;
+        startActivity(new Intent(this, CustomerFormActivity.class)
+                .putExtra("customer_id", selectedCustomerId));
+    }
+
+    /** Penjemputan oleh kurir tanpa lokasi → tahan simpan. Isian form tetap utuh. */
+    private void showPickupLocationMissing() {
+        new AlertDialog.Builder(this)
+                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setTitle("Lokasi Penjemputan Belum Ada")
+                .setMessage("Pelanggan \"" + selectedCustomerName + "\" belum punya lokasi, jadi kurir tidak tahu "
+                        + "harus menjemput galon di mana.\n\nTambahkan lokasi pelanggan dulu, lalu simpan lagi. "
+                        + "Isian transaksi ini tidak hilang.")
+                .setPositiveButton("Tambah Lokasi", (d, w) -> openCustomerLocationForm())
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    /** Kartu "Kirim ke" tampil saat JUAL & pelanggan punya lokasi, atau sebagai "Lokasi Penjemputan" saat
+     *  KEMBALI (disembunyikan di mode payout/promosi). Label = nama lokasi terpilih. */
     /** Jarak tempuh + waktu perjalanan darat dari cabang (OSRM di server, di-cache server) per koordinat. */
     private final java.util.Map<String, String> routeInfoByCoord = new java.util.HashMap<>();
     private final java.util.Set<String> routeInfoPending = new java.util.HashSet<>();
@@ -2727,6 +2799,10 @@ public class TransactionActivity extends AppCompatActivity {
 
     private void updateKirimKeCard() {
         if (cardKirimKe == null) return;
+        if (isKembaliSelected()) {
+            updatePickupCard();
+            return;
+        }
         // Tampil untuk JUAL bila pelanggan punya >=1 lokasi berkoordinat. Single-lokasi = preview
         // saja (tak ada yang bisa dipilih); multi = preview + picker "Ganti". Disembunyikan di
         // mode payout/promosi.
@@ -2754,21 +2830,59 @@ public class TransactionActivity extends AppCompatActivity {
         if (!show) return;
         // Single = "Lokasi Pengiriman" (preview murni, klik mati); multi = "Kirim ke" + "Ganti ›".
         if (tvKirimKeLabel != null) tvKirimKeLabel.setText(multi ? "Kirim ke" : "Lokasi Pengiriman");
-        if (tvKirimKeGanti != null) tvKirimKeGanti.setVisibility(multi ? View.VISIBLE : View.GONE);
+        if (tvKirimKeGanti != null) {
+            tvKirimKeGanti.setText("Ganti ›");
+            tvKirimKeGanti.setVisibility(multi ? View.VISIBLE : View.GONE);
+        }
         cardKirimKe.setClickable(multi);
         // Preview lokasi tujuan terpilih: koordinat + foto (foto lokasi sendiri, atau foto rumah
         // pelanggan untuk lokasi utama). Tap thumbnail → foto layar penuh.
         Customer.Location sel = (selectedDestIndex >= 0 && selectedDestIndex < selectedLocations.size())
                 ? selectedLocations.get(selectedDestIndex) : null;
-        if (tvKirimKeCoord != null) {
-            boolean hasCoord = selectedDestLat != 0 || selectedDestLng != 0;
-            String coord = String.format(java.util.Locale.US, "%.5f, %.5f", selectedDestLat, selectedDestLng);
-            String route = hasCoord ? routeInfoByCoord.get(coord) : null;
-            tvKirimKeCoord.setText(hasCoord ? coord + (route != null ? '\n' + route : "") : "Koordinat belum diisi");
-            if (hasCoord && route == null) fetchRouteInfo(coord, selectedDestLat, selectedDestLng);
-        }
+        bindDestCoord(selectedDestLat, selectedDestLng);
         if (ivKirimKeThumb != null) {
             loadLocationThumb(ivKirimKeThumb, locationPhotoSource(sel, selectedDestIndex == 0), true);
+        }
+    }
+
+    /** Baris koordinat + jarak tempuh pada kartu lokasi (JUAL & KEMBALI). */
+    private void bindDestCoord(double lat, double lng) {
+        if (tvKirimKeCoord == null) return;
+        boolean hasCoord = lat != 0 || lng != 0;
+        String coord = String.format(java.util.Locale.US, "%.5f, %.5f", lat, lng);
+        String route = hasCoord ? routeInfoByCoord.get(coord) : null;
+        tvKirimKeCoord.setText(hasCoord ? coord + (route != null ? '\n' + route : "") : "Koordinat belum diisi");
+        if (hasCoord && route == null) fetchRouteInfo(coord, lat, lng);
+    }
+
+    /** Kartu yang sama untuk Galon Kembali: "Lokasi Penjemputan" (tanpa badge jumlah pengiriman). Pelanggan
+     *  tanpa lokasi berkoordinat tetap ditampilkan — ketuk kartu membuka Edit Pelanggan. */
+    private void updatePickupCard() {
+        boolean show = !payoutMode && !promosiMode && selectedCustomerId > 0 && !isUmumCustomer();
+        cardKirimKe.setVisibility(show ? View.VISIBLE : View.GONE);
+        refreshSplitEntry();
+        if (tvKirimKeCount != null) {
+            tvKirimKeCount.clearAnimation();
+            tvKirimKeCount.setVisibility(View.GONE);
+        }
+        if (!show) return;
+        Customer.Location loc = pickupLocation();
+        boolean has = PickupLocationLogic.usable(loc);
+        boolean multi = has && pickupLocations.size() > 1;
+        if (tvKirimKeLabel != null) tvKirimKeLabel.setText(PickupLocationLogic.CARD_LABEL);
+        if (tvSelectedKirimKe != null) {
+            tvSelectedKirimKe.setText(!has ? "⚠️ Belum ada lokasi"
+                    : loc.name != null && !loc.name.isEmpty() ? loc.name : Customer.DEFAULT_LOCATION_NAME);
+        }
+        if (tvKirimKeGanti != null) {
+            tvKirimKeGanti.setText(has ? "Ganti ›" : "Tambah ›");
+            tvKirimKeGanti.setVisibility(multi || !has ? View.VISIBLE : View.GONE);
+        }
+        cardKirimKe.setClickable(multi || !has);
+        if (has) bindDestCoord(loc.lat, loc.lng);
+        else if (tvKirimKeCoord != null) tvKirimKeCoord.setText("Ketuk untuk menambah lokasi pelanggan");
+        if (ivKirimKeThumb != null) {
+            loadLocationThumb(ivKirimKeThumb, has ? locationPhotoSource(loc, pickupIndex == 0) : null, true);
         }
     }
 
@@ -2800,19 +2914,35 @@ public class TransactionActivity extends AppCompatActivity {
     /** Picker lokasi tujuan pengiriman. Tiap pergantian me-RE-DERIVE selectedWajibOngkir
      *  dari lokasi terpilih + re-apply default Ongkos Kirim Per Galon bila wajib. */
     private void showKirimKePicker() {
-        if (selectedLocations.size() <= 1) return;
+        final boolean pickup = isKembaliSelected();
+        if ((pickup ? pickupLocations : selectedLocations).size() <= 1) return;
         // Picker kaya: tiap baris menampilkan thumbnail foto + nama + koordinat + badge Wajib Ongkir,
         // jadi staf bisa MENGINTIP foto & lokasi sambil memilih (bukan cuma daftar nama).
         final android.widget.ListView lv = new android.widget.ListView(this);
-        lv.setAdapter(new KirimKeAdapter());
+        final KirimKeAdapter adapter = new KirimKeAdapter(pickup);
+        lv.setAdapter(adapter);
         lv.setDivider(null);
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("Kirim ke")
+                .setTitle(pickup ? PickupLocationLogic.CARD_LABEL : "Kirim ke")
                 .setView(lv)
                 .setNegativeButton("Batal", null)
                 .create();
         lv.setOnItemClickListener((parent, view, pos, id) -> {
-            selectDestLocation(pos);
+            if (!pickup) {
+                selectDestLocation(pos);
+            } else if (PickupLocationLogic.usable(adapter.locs.get(pos))) {
+                // onResume bisa memuat ulang pickupLocations selagi dialog ini terbuka → cari lagi baris yang diketuk.
+                int now = PickupLocationLogic.indexOfSame(pickupLocations, adapter.locs.get(pos));
+                if (now >= 0) {
+                    pickupIndex = now;
+                    updateKirimKeCard();
+                } else {
+                    Toast.makeText(this, "Lokasi ini sudah dihapus. Pilih lagi.", Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                Toast.makeText(this, "Koordinat lokasi ini belum diisi", Toast.LENGTH_SHORT).show();
+                return;
+            }
             dlg.dismiss();
         });
         dlg.show();
@@ -2827,6 +2957,7 @@ public class TransactionActivity extends AppCompatActivity {
         for (int i = 1; i < selectedLocations.size(); i++) {
             Customer.Location l = selectedLocations.get(i);
             if (want.equals(String.format(Locale.US, "%.5f,%.5f", l.lat, l.lng))) {
+                pickupIndex = i;   // pindah ke Galon Kembali → titik yang sama
                 selectDestLocation(i);
                 return;
             }
@@ -2980,18 +3111,27 @@ public class TransactionActivity extends AppCompatActivity {
         dialog.show();
     }
 
-    /** Adapter picker "Kirim ke": baris = thumbnail foto + nama (+ "utama") + koordinat + badge. */
+    /** Adapter picker "Kirim ke": baris = thumbnail foto + nama (+ "utama") + koordinat + badge.
+     *  Lokasi Penjemputan memakai baris yang sama tanpa badge ongkir & jumlah pengiriman. */
     private class KirimKeAdapter extends android.widget.BaseAdapter {
-        @Override public int getCount() { return selectedLocations.size(); }
+        private final boolean pickup;
+        private final java.util.List<Customer.Location> locs;
 
-        @Override public Object getItem(int i) { return selectedLocations.get(i); }
+        KirimKeAdapter(boolean pickup) {
+            this.pickup = pickup;
+            this.locs = pickup ? pickupLocations : selectedLocations;
+        }
+
+        @Override public int getCount() { return locs.size(); }
+
+        @Override public Object getItem(int i) { return locs.get(i); }
 
         @Override public long getItemId(int i) { return i; }
 
         @Override public View getView(int i, View convertView, android.view.ViewGroup parent) {
             View row = convertView != null ? convertView
                     : getLayoutInflater().inflate(R.layout.item_kirim_ke_location, parent, false);
-            Customer.Location l = selectedLocations.get(i);
+            Customer.Location l = locs.get(i);
             android.widget.ImageView thumb = row.findViewById(R.id.ivLocThumb);
             TextView nm = row.findViewById(R.id.tvLocName);
             TextView coord = row.findViewById(R.id.tvLocCoord);
@@ -3007,8 +3147,8 @@ public class TransactionActivity extends AppCompatActivity {
             badge.setText(rate > 0
                     ? "🚚 Ongkir Rp" + NumberFormat.getInstance(new Locale("id", "ID")).format((long) rate) + "/galon"
                     : "🚚 Wajib Ongkir");
-            badge.setVisibility(l.wajibOngkir || rate > 0 ? View.VISIBLE : View.GONE);
-            int cnt = deliveryCountFor(i);
+            badge.setVisibility(!pickup && (l.wajibOngkir || rate > 0) ? View.VISIBLE : View.GONE);
+            int cnt = pickup ? 0 : deliveryCountFor(i);
             if (count != null) {
                 count.clearAnimation();
                 if (cnt > 0) {
@@ -3818,6 +3958,15 @@ public class TransactionActivity extends AppCompatActivity {
             jumlahKembali = 0;
         }
 
+        // 📥 Galon Kembali yang dijemput kurir wajib punya titik jemput. Titik dibekukan di sini: yang disimpan
+        // = yang disetujui di dialog, walau onResume memuat ulang daftar lokasi selagi dialog terbuka.
+        final Customer.Location pickup = isJual ? null : pickupLocation();
+        final boolean courierPickup = !isJual && PickupLocationLogic.isCourierPickup(selectedAssignUuid());
+        if (courierPickup && !PickupLocationLogic.usable(pickup)) {
+            showPickupLocationMissing();
+            return;
+        }
+
         // Galon kembali melebihi galon DIPINJAM pelanggan → peringatan TEGAS berkedip (field kolom
         // berkedip + toast). Muncul 2x sebagai konfirmasi, lalu tetap boleh lanjut (staf bisa menimpa,
         // mis. konsumen mengembalikan botol lama ekstra). Hanya JUAL pelanggan terdaftar (bukan Umum).
@@ -3857,6 +4006,9 @@ public class TransactionActivity extends AppCompatActivity {
             }
         }
         msg.append("Pelanggan: ").append(selectedCustomerName).append("\n");
+        if (courierPickup) {
+            msg.append(PickupLocationLogic.destPrefix(true)).append(pickup.name).append("\n");
+        }
         if (isJual) {
             for (TransactionItem it : items) {
                 msg.append("• ").append(it.productName).append(": ")
@@ -3929,12 +4081,12 @@ public class TransactionActivity extends AppCompatActivity {
                             // Punya hutang lama? Tawarkan sekalian menagihnya SEBELUM simpan, supaya
                             // baris pelunasannya bisa ditautkan ke transaksi ini.
                             askSettleDebt(method, () -> doSave(fIsJual, fTotalJumlah, fOngkir, fTotal,
-                                    fJumlahKembali, fOngkirType, fOwnership, fHargaBotol), fDebtOnly);
+                                    fJumlahKembali, fOngkirType, fOwnership, fHargaBotol, null), fDebtOnly);
                         }, fDebtOnly);
                     } else {
                         pendingPayment = null; // KEMBALI / promosi gratis: tidak ada pembayaran
                         doSave(fIsJual, fTotalJumlah, fOngkir, fTotal, fJumlahKembali,
-                                fOngkirType, fOwnership, fHargaBotol);
+                                fOngkirType, fOwnership, fHargaBotol, pickup);
                     }
                 })
                 .setNegativeButton("Batal", null)
@@ -4366,7 +4518,7 @@ public class TransactionActivity extends AppCompatActivity {
 
     private void doSave(boolean isJual, int totalJumlah, double ongkir,
                         double totalHarga, int jumlahKembali, String ongkirType,
-                        String ownership, double hargaBotol) {
+                        String ownership, double hargaBotol, Customer.Location pickup) {
         if (savingTrx) return;   // tombol dialog terketuk dua kali / dialog bertumpuk → order jangan tercatat ganda
         // Persist last ownership selection for next transaction. Umum dilewati: ownership-nya
         // DIPAKSA "Botol Sendiri" (bukan pilihan staf) dan restore di onCreate hanya mengenal
@@ -4412,9 +4564,9 @@ public class TransactionActivity extends AppCompatActivity {
         spec.kembali = jumlahKembali;
         spec.tanggal = selectedTrxDate;
         spec.diskon = isJual ? formDiskon : 0;
-        spec.destName = selectedDestName;
-        spec.destLat = selectedDestLat;
-        spec.destLng = selectedDestLng;
+        spec.destName = isJual ? selectedDestName : pickup != null ? pickup.name : null;
+        spec.destLat = isJual ? selectedDestLat : pickup != null ? pickup.lat : 0;
+        spec.destLng = isJual ? selectedDestLng : pickup != null ? pickup.lng : 0;
         spec.assignedDeviceUuid = selectedAssignUuid();
         // Pelanggan reseller membayar sebagian/seluruh order dari saldo komisinya / saldo cashback.
         spec.saldoUsed = isJual ? saldoDipotong() : 0;
@@ -4712,9 +4864,15 @@ public class TransactionActivity extends AppCompatActivity {
             if (assignDeviceEligible) {
                 trx.setAssignedDeviceUuid(s.assignedDeviceUuid);
             }
-        } else if (Transaction.TYPE_KEMBALI.equals(trx.getType()) && assignDeviceEligible) {
+        } else {
+            // 📥 Lokasi penjemputan — kolom yang sama dengan tujuan JUAL, jadi navigasi & antrean langsung memakainya.
+            if (s.destLat != 0 || s.destLng != 0) {
+                trx.setDeliveryDestName(s.destName);
+                trx.setDeliveryDestLat(s.destLat);
+                trx.setDeliveryDestLng(s.destLng);
+            }
             // Ambil galon ditugaskan ke perangkat lain → tugas AMBIL GALON di antreannya (TransactionDao.insert).
-            trx.setAssignedDeviceUuid(s.assignedDeviceUuid);
+            if (assignDeviceEligible) trx.setAssignedDeviceUuid(s.assignedDeviceUuid);
         }
         if (Transaction.TYPE_KEMBALI.equals(trx.getType()) && komisiAdmin && etKomisiGalon != null) {
             // 💰 Admin menetapkan komisi per galon (dibekukan di transaksi); nilainya diingat untuk berikutnya.
