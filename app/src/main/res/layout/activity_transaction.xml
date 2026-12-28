@@ -326,8 +326,8 @@
             </LinearLayout>
 
             <!-- "Kirim ke" — lokasi tujuan pengiriman untuk pelanggan MULTI-LOKASI.
-                 Tampil hanya saat JUAL & pelanggan terpilih punya >1 lokasi
-                 (dikelola TransactionActivity.updateKirimKeCard). -->
+                 Tampil hanya saat JUAL & pelanggan terpilih punya >1 lokasi; saat Galon Kembali
+                 menjadi "Lokasi Penjemputan" (dikelola TransactionActivity.updateKirimKeCard). -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardKirimKe"
                 android:layout_width="match_parent"

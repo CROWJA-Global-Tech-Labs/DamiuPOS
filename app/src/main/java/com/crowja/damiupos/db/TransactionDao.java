@@ -201,15 +201,7 @@ public class TransactionDao {
                 // supaya halaman lacak menampilkan GPS kurir yang benar.
                 values.put(DatabaseHelper.COL_DELIVERY_STAFF_ID, operatorUid);
             }
-            // Lokasi tujuan pengiriman terpilih (multi-lokasi pelanggan). Hanya ditulis
-            // bila di-set — 0/NULL = pakai koordinat pelanggan saat navigasi.
-            if (trx.getDeliveryDestName() != null && !trx.getDeliveryDestName().isEmpty()) {
-                values.put(DatabaseHelper.COL_DELIVERY_DEST_NAME, trx.getDeliveryDestName());
-            }
-            if (trx.getDeliveryDestLat() != 0 || trx.getDeliveryDestLng() != 0) {
-                values.put(DatabaseHelper.COL_DELIVERY_DEST_LAT, trx.getDeliveryDestLat());
-                values.put(DatabaseHelper.COL_DELIVERY_DEST_LNG, trx.getDeliveryDestLng());
-            }
+            putDeliveryDest(values, trx);
             // ⚡ Prioritas pengiriman diminta saat order DIBUAT (toggle "Tandai Prioritas" di
             // Transaksi Baru, cermin DeliveryController::prioritize di web) — ditulis SEKALI di sini;
             // perubahan/pembatalan setelahnya hanya boleh dari web (lihat SyncController::fillColumns
@@ -222,6 +214,8 @@ public class TransactionDao {
                 values.put(DatabaseHelper.COL_DELIVERY_PRIORITY_BY,
                         operator != null && !operator.isEmpty() ? operator : "HP");
             }
+        } else if (isKembali) {
+            putDeliveryDest(values, trx);   // langsung tercatat (tak diantrikan): lokasi penjemputannya tetap disimpan
         }
         // Jaring absensi otomatis: kalau operator (staf yang sedang clock-in) BELUM punya event
         // MASUK hari ini — mis. shift kebawa lewat tengah malam, atau sesi tersambung dari sync
@@ -261,6 +255,18 @@ public class TransactionDao {
         // (customer_uuid tanpa padanan pelanggan) di dashboard.
         requeueHistoryIfCustomerNotOnDashboard(db, trx.getCustomerId());
         return id;
+    }
+
+    /** Lokasi tujuan pengiriman (JUAL) / penjemputan (KEMBALI) terpilih. Hanya ditulis bila di-set —
+     *  0/NULL = pakai koordinat pelanggan saat navigasi. */
+    private static void putDeliveryDest(ContentValues values, Transaction trx) {
+        if (trx.getDeliveryDestName() != null && !trx.getDeliveryDestName().isEmpty()) {
+            values.put(DatabaseHelper.COL_DELIVERY_DEST_NAME, trx.getDeliveryDestName());
+        }
+        if (trx.getDeliveryDestLat() != 0 || trx.getDeliveryDestLng() != 0) {
+            values.put(DatabaseHelper.COL_DELIVERY_DEST_LAT, trx.getDeliveryDestLat());
+            values.put(DatabaseHelper.COL_DELIVERY_DEST_LNG, trx.getDeliveryDestLng());
+        }
     }
 
     /**

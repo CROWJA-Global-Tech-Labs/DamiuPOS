@@ -110,6 +110,7 @@ import com.crowja.damiupos.util.DoorSettlement;
 import com.crowja.damiupos.util.DeliveryProofPolicy;
 import com.crowja.damiupos.util.OrderChatEntry;
 import com.crowja.damiupos.util.RemoteCompleteLogic;
+import com.crowja.damiupos.util.PickupLocationLogic;
 import com.crowja.damiupos.util.PickupNearbyLogic;
 import com.crowja.damiupos.util.FailingStops;
 import com.crowja.damiupos.util.SejalurPlanLogic;
@@ -3299,7 +3300,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * diberi label "Dikirim ke lokasi reseller: …" walau dekat lokasi utama afiliasi — nama di kartu
     * tetap si afiliasi, jadi tanpa label ini kurir mengetuk pintu rumah yang salah.</p>
     */
-   static String areaLabel(Customer c, double destLat, double destLng, String destName) {
+   static String areaLabel(Customer c, double destLat, double destLng, String destName, boolean pickup) {
       String dn = cleanLabel(destName);
       if (Transaction.isResellerDestName(dn)) {
          return Transaction.resellerDestLabel(dn);
@@ -3363,7 +3364,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          }
       }
       if (elsewhere) {
-         return "Kirim ke: " + (dn.isEmpty() ? "lokasi lain" : dn);
+         return PickupLocationLogic.destPrefix(pickup) + (dn.isEmpty() ? "lokasi lain" : dn);
       }
       return area;
    }
@@ -3385,7 +3386,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    static String areaLabel(Customer c, Transaction t) {
-      return areaLabel(c, t.getDeliveryDestLat(), t.getDeliveryDestLng(), t.getDeliveryDestName());
+      return areaLabel(c, t.getDeliveryDestLat(), t.getDeliveryDestLng(), t.getDeliveryDestName(),
+            DeliveryPlanner.isPickupOnly(t));
    }
 
    /**
@@ -3622,8 +3624,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    static String queueLocationLine(Customer c, JSONObject o, String jarak) {
       String dn = cleanLabel(o.optString("dest_name", ""));
       String place = dn.isEmpty()
-            ? areaLabel(c, 0.0, 0.0, "")
-            : areaLabel(c, o.optDouble("latitude", 0.0), o.optDouble("longitude", 0.0), dn);
+            ? areaLabel(c, 0.0, 0.0, "", false)
+            : areaLabel(c, o.optDouble("latitude", 0.0), o.optDouble("longitude", 0.0), dn, o.optBoolean("pickup_only", false));
       return queueLocationLine(place, jarak);
    }
 
@@ -4929,7 +4931,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // showQueuePreview di antrean sendiri.
       boolean resellerDest = Transaction.isResellerDestName(destLocName);
       String address = resellerDest ? "🤝 " + Transaction.resellerDestLabel(destLocName)
-            : !destLocName.trim().isEmpty() ? "Kirim Ke: " + destLocName.trim() + areaSuffix : (!custAddress.isEmpty() ? custAddress + areaSuffix : "");
+            : !destLocName.trim().isEmpty() ? (q.optBoolean("pickup_only", false) ? PickupLocationLogic.destPrefix(true) : "Kirim Ke: ") + destLocName.trim() + areaSuffix : (!custAddress.isEmpty() ? custAddress + areaSuffix : "");
       Customer photoFallback = resellerDest ? null : c;
 
       // Foto lokasi: nama lokasi cocok persis (kalau ada) menang atas foto default pelanggan -
@@ -8096,8 +8098,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       String customerUuid = cleanLabel(o.optString("customer_uuid", ""));
       Customer c = customerUuid.isEmpty() ? null : this.customerDao.getBySyncUuid(customerUuid);
       String dn = cleanLabel(o.optString("dest_name", ""));
-      x.area = cleanLabel(dn.isEmpty() ? areaLabel(c, 0.0, 0.0, "")
-            : areaLabel(c, o.optDouble("latitude", 0.0), o.optDouble("longitude", 0.0), dn));
+      x.area = cleanLabel(dn.isEmpty() ? areaLabel(c, 0.0, 0.0, "", false)
+            : areaLabel(c, o.optDouble("latitude", 0.0), o.optDouble("longitude", 0.0), dn, o.optBoolean("pickup_only", false)));
       if (x.area.isEmpty()) x.area = cleanLabel(o.optString("address", ""));
       StringBuilder items = new StringBuilder();
       for (Map.Entry<String, int[]> e : this.mergedCsvChips(o.optString("items", "")).entrySet()) {
@@ -12503,7 +12505,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          // order ini), jadi tujuan sebenarnya harus terbaca jelas.
          sb.append("🤝 ").append(Transaction.resellerDestLabel(t.getDeliveryDestName())).append('\n');
       } else if (t.getDeliveryDestName() != null && !t.getDeliveryDestName().trim().isEmpty()) {
-         sb.append("\ud83d\udccd Kirim ke: ").append(t.getDeliveryDestName().trim()).append('\n');
+         sb.append("\ud83d\udccd ").append(PickupLocationLogic.destPrefix(DeliveryPlanner.isPickupOnly(t))).append(t.getDeliveryDestName().trim()).append('\n');
       }
 
       if (sb.length() > 0) {
@@ -15362,7 +15364,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // Tujuan lokasi LAIN (bukan utama) tanpa foto sendiri → jangan pakai foto rumah (= foto lokasi utama).
       if (destLoc != null && c != null && !isPrimaryLocation(c, destLoc, destLoc.name)) photoFallback = null;
       d.address = resellerDest ? "🤝 " + Transaction.resellerDestLabel(t.getDeliveryDestName())
-            : destLoc != null ? "Kirim Ke: " + safe(destLoc.name) + areaSuffix
+            : destLoc != null ? (DeliveryPlanner.isPickupOnly(t) ? PickupLocationLogic.destPrefix(true) : "Kirim Ke: ") + safe(destLoc.name) + areaSuffix
             : (t.getCustomerAddress() != null && !t.getCustomerAddress().trim().isEmpty()
                   ? t.getCustomerAddress().trim() + areaSuffix : "");
       d.detailChips = this.buildQueueDetailChips(t);

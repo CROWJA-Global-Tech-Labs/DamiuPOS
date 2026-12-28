@@ -780,6 +780,27 @@ public class CustomerDao {
         return ids;
     }
 
+    /** Lokasi salinan LAIN orang yang sama (terbaru diedit dulu), untuk titik jemput saat salinan ini belum
+     *  punya lokasi. Hanya dibaca: jangan ditempel ke Customer, nanti ikut tersimpan & tersinkron. */
+    public java.util.List<java.util.List<Customer.Location>> getLocationsOfOtherCopies(long customerId) {
+        java.util.List<java.util.List<Customer.Location>> out = new ArrayList<>();
+        java.util.List<Long> ids = mergedGroupIds(customerId);
+        ids.remove(Long.valueOf(customerId));
+        Customer base = ids.isEmpty() ? null : getById(customerId);
+        if (base == null) return out;
+        Cursor cur = dbHelper.getReadableDatabase().rawQuery(
+                "SELECT * FROM " + DatabaseHelper.TABLE_CUSTOMERS
+                        + " WHERE " + DatabaseHelper.COL_ID + " IN (" + android.text.TextUtils.join(",", ids) + ")"
+                        + " ORDER BY " + DatabaseHelper.COL_EDITED_AT + " DESC", null);
+        while (cur.moveToNext()) {
+            Customer copy = cursorToCustomer(cur);
+            if (copy.getLocations() != null && com.crowja.damiupos.util.PickupLocationLogic.mayBorrow(
+                    base.getPhone(), base.getName(), copy.getName())) out.add(copy.getLocations());
+        }
+        cur.close();
+        return out;
+    }
+
     /**
      * Galon promosi GRATIS efektif seorang pelanggan LINTAS PERANGKAT = Σ per salinan dedup-nya
      * max(hitungan lokal, srv_promo_galon). Transaksi akuisisi promo tercatat di HP MARKETING —
