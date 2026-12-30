@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.crowja.damiupos.R;
 import com.crowja.damiupos.model.ChatMessage;
 import com.crowja.damiupos.util.BitmapUtils;
+import com.crowja.damiupos.util.ChatLocationLinks;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -271,6 +272,7 @@ public class ChatMessageAdapter extends RecyclerView.Adapter<ChatMessageAdapter.
                 h.tvText.setText(m.text);
             }
             Linkify.addLinks(h.tvText, Linkify.WEB_URLS);
+            ChatLocationLinks.apply(h.tvText);
         } else if (m.edited) {
             h.tvText.setVisibility(View.VISIBLE);
             h.tvText.setTypeface(null, Typeface.ITALIC);

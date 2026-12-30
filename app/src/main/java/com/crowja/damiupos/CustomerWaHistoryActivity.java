@@ -408,6 +408,7 @@ public class CustomerWaHistoryActivity extends AppCompatActivity {
             String t = deleted ? "🚫 Pesan ini telah dihapus" : m.optString("text");
             text.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE);
             text.setText(t);
+            if (!deleted) com.crowja.damiupos.util.ChatLocationLinks.apply(text);
             text.setTypeface(null, deleted ? Typeface.ITALIC : Typeface.NORMAL);
 
             TextView reactions = v.findViewById(R.id.tvReactions);
