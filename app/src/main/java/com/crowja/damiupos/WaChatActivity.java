@@ -45,6 +45,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.crowja.damiupos.sync.WaInboxApi;
 import com.crowja.damiupos.util.BitmapUtils;
+import com.crowja.damiupos.util.ChatLocationLinks;
 import com.crowja.damiupos.util.Ts;
 
 import org.json.JSONArray;
@@ -821,6 +822,7 @@ public class WaChatActivity extends AppCompatActivity {
             boolean textEmpty = text == null || text.isEmpty();
             h.text.setVisibility(textEmpty ? View.GONE : View.VISIBLE);
             h.text.setText(text);
+            if (!m.deleted) ChatLocationLinks.apply(h.text);
             h.text.setTypeface(null, m.deleted ? android.graphics.Typeface.ITALIC : android.graphics.Typeface.NORMAL);
 
             h.reactions.setVisibility(m.reactions.isEmpty() ? View.GONE : View.VISIBLE);
@@ -831,6 +833,8 @@ public class WaChatActivity extends AppCompatActivity {
             h.meta.setText((m.edited ? "diedit · " : "") + time);
 
             h.bubble.setOnLongClickListener(v -> { showActions(m); return true; });
+            // Teks bertaut menelan sentuhan: tekan lama di teksnya juga membuka menu.
+            h.text.setOnLongClickListener(v -> { showActions(m); return true; });
 
             // pemisah tanggal → ditampilkan di atas pesan pertama tiap hari lewat prefix meta bubble pertama
             if (i == 0 || dayOf(data.get(i - 1)) != dayOf(m)) {
