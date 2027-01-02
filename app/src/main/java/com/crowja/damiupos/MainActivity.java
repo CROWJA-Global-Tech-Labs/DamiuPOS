@@ -110,6 +110,7 @@ public class MainActivity extends AppCompatActivity {
             // Sinkron baru saja membawa pesanan untuk perangkat ini dengan pelanggan belum
             // lengkap → tampilkan popup "Lengkapi Data Pelanggan" (jika ada yang antre).
             showPendingIncompleteWarnings();
+            PickupDutyGate.maybeShow(MainActivity.this);
         }
     };
 
@@ -1524,6 +1525,8 @@ public class MainActivity extends AppCompatActivity {
         // cuma sinkron dua-arah 15 menit yang sudah berjalan di latar.
         salesCardsHandler.removeCallbacks(salesCardsTicker);
         salesCardsHandler.postDelayed(salesCardsTicker, SALES_CARDS_REFRESH_MS);
+        // "Simpan & Selesaikan" di Transaksi Baru pulang ke sini, bukan ke antrean.
+        PickupDutyGate.maybeShow(this);
     }
 
     /** Peringatkan bila ada transaksi lama yang belum tersinkron (lihat TransactionDao.countUnsynced). */

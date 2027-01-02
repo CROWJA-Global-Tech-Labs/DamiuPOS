@@ -33,6 +33,7 @@ import com.crowja.damiupos.sync.LocationReporter;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncSettings;
 import com.crowja.damiupos.util.DeviceAdminRules;
+import com.crowja.damiupos.util.PickupDutyLogic;
 import com.crowja.damiupos.util.PickupNearbyLogic;
 import com.crowja.damiupos.util.Ts;
 import com.google.android.material.button.MaterialButton;
@@ -615,6 +616,7 @@ public class DeviceAdminActivity extends AppCompatActivity {
         addFlag(s, uuid, d, "delivery_proof_required", "📸 Wajib foto bukti antar", null, true);
         addFlag(s, uuid, d, "claim_requires_approval", "✋ Ambil alih pesanan butuh persetujuan", null, true);
         addPickupAlert(s, uuid, d);
+        addPickupDuty(s, uuid, d);
     }
 
     /**
@@ -658,6 +660,56 @@ public class DeviceAdminActivity extends AppCompatActivity {
             }
             try {
                 save(uuid, "flags", new JSONObject().put("pickup_alert_radius_m", r), btn, null);
+            } catch (Exception e) {
+                toast("Gagal menyusun data: " + e.getMessage());
+            }
+        });
+        s.addView(btn, topMargin(matchWrap(), 8));
+    }
+
+    /**
+     * 📥 Galon Kembali Wajib Diambil (bawaan MATI, 100 m, potong 30%), bagian "flags" yang sama. Ketiganya
+     * disimpan sekaligus lewat satu tombol: menyalakan aturan yang memotong poin tak boleh terjadi sebelum
+     * radius dan potongannya dilihat. Server lama (kunci absen) → nonaktif.
+     */
+    private void addPickupDuty(LinearLayout s, String uuid, JSONObject d) {
+        boolean known = d.has("pickup_duty_enabled");
+        boolean usable = known && d.optBoolean("is_delivery");
+        SwitchMaterial sw = switchView("📥 Galon Kembali Wajib Diambil", d.optBoolean("pickup_duty_enabled"));
+        sw.setEnabled(usable);
+        s.addView(sw);
+        s.addView(hint(!known ? "Server belum mendukung pengaturan ini. Perbarui server dulu."
+                : !usable ? "Hanya untuk perangkat delivery. Aktifkan \"Perangkat delivery\" di Identitas dulu."
+                : "Setelah HP ini menyelesaikan pesanan antar, galon kembali yang masih menunggu dalam radius dari titik pesanan itu wajib sekalian diambil hari itu juga. Kurir yang tidak bisa harus menulis alasannya, dan poin pesanan antarnya dipotong sesuai persentase. Tersimpan setelah tombol di bawah ditekan."));
+        if (!usable) return;
+        PickupDutyLogic.Rule cur = PickupDutyLogic.parseRule(d.opt("pickup_duty_enabled"),
+                d.opt("pickup_duty_radius_m"), d.opt("pickup_duty_cut_percent"));
+        s.addView(label("Radius dari titik pesanan antar (meter, 10–1000)"));
+        EditText etRadius = edit(String.valueOf(cur.radiusM), "100", InputType.TYPE_CLASS_NUMBER);
+        etRadius.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
+        s.addView(etRadius);
+        s.addView(label("Potongan poin (%, 0–100)"));
+        EditText etCut = edit(String.valueOf(cur.cutPercent), "30", InputType.TYPE_CLASS_NUMBER);
+        etCut.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
+        s.addView(etCut);
+        s.addView(hint("Isi 0 bila tidak ada potongan: kurir tetap wajib mengambil atau menulis alasan, tanpa pemberitahuan potongan poin."));
+        MaterialButton btn = button("💾 Simpan Galon Kembali Wajib", C_PRIMARY);
+        btn.setOnClickListener(v -> {
+            Integer r = DeviceAdminRules.pickupDutyRadius(etRadius.getText().toString());
+            if (r == null) {
+                etRadius.setError("Radius harus angka bulat 10–1000 meter");
+                etRadius.requestFocus();
+                return;
+            }
+            Integer cut = DeviceAdminRules.pickupDutyCut(etCut.getText().toString());
+            if (cut == null) {
+                etCut.setError("Potongan harus angka bulat 0–100");
+                etCut.requestFocus();
+                return;
+            }
+            try {
+                save(uuid, "flags", new JSONObject().put("pickup_duty_enabled", sw.isChecked())
+                        .put("pickup_duty_radius_m", r).put("pickup_duty_cut_percent", cut), btn, null);
             } catch (Exception e) {
                 toast("Gagal menyusun data: " + e.getMessage());
             }

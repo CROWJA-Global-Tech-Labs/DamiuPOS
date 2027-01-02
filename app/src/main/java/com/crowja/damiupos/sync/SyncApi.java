@@ -933,6 +933,33 @@ public class SyncApi {
         return post(cfg.getBaseUrl() + "/api/delivery/pickup-passed", body, cfg.getToken());
     }
 
+    /** Batas total pemeriksaan galon kembali wajib: kurir menunggu di layar, lewat batas → antrean lokal. */
+    public static final int PICKUP_DUTY_TIMEOUT_SEC = 4;
+
+    /**
+     * 📥 Galon kembali yang wajib sekalian diambil sesudah satu pesanan antar selesai (hanya baca). Body
+     * {@code {sale_uuid, lat, lng, done_at}} → {@code {ok, enabled, percent, radius_m, deadline_at,
+     * sale:{name,galon,cut,left}, pickups:[{uuid,name,galon,distance_m,source,holder,in_rit,latitude,longitude}]}}.
+     *
+     * @param staffUuid kurir yang menyelesaikan pesanannya: {@code cut} 0 bila poinnya milik orang lain
+     */
+    public JSONObject pickupDutyNearby(JSONObject body, @Nullable String staffUuid) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/delivery/pickup-duty/nearby", body, cfg.getToken(), staffUuid,
+                PICKUP_DUTY_TIMEOUT_SEC);
+    }
+
+    /**
+     * Laporan pop-up galon kembali wajib: {@code {sale_uuid, pickup_uuid, action: tampil|ambil|tolak, reason,
+     * percent, radius_m, done_at, at}} → {@code {ok, status, claimed, message}}. Idempoten. 409
+     * {@code sale_not_synced} = pesanannya belum sampai ke server, ulangi sesudah sinkron.
+     *
+     * @param staffUuid  staf yang MENJAWAB, bukan yang sedang login saat laporan tertahan terkirim
+     * @param timeoutSec batas total (kurir menunggu di layar); 0 = batas biasa
+     */
+    public JSONObject pickupDutyReport(JSONObject body, @Nullable String staffUuid, int timeoutSec) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/delivery/pickup-duty/report", body, cfg.getToken(), staffUuid, timeoutSec);
+    }
+
     /**
      * "Pencapaian Penjualan" (layar marketing/admin) — rekap penjualan per KARYAWAN se-cabang,
      * dihitung DI SERVER. Transaksi device-isolated di lapisan sync (HP hanya memegang barisnya
@@ -1640,17 +1667,29 @@ public class SyncApi {
 
     private JSONObject post(String url, JSONObject body, @Nullable String token,
                             @Nullable String staffUuid) throws Exception {
+        return post(url, body, token, staffUuid, 0);
+    }
+
+    /** @param timeoutSec batas total panggilan ini saja; 0 = tanpa batas total (bawaan {@link Http#SHARED}) */
+    private JSONObject post(String url, JSONObject body, @Nullable String token,
+                            @Nullable String staffUuid, int timeoutSec) throws Exception {
         Request.Builder b = new Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
                 .post(RequestBody.create(body.toString(), JSON));
         if (token != null && !token.isEmpty()) b.header("Authorization", "Bearer " + token);
         if (staffUuid != null && !staffUuid.isEmpty()) b.header("X-Staff-Uuid", staffUuid);
-        return execute(b.build());
+        OkHttpClient via = timeoutSec <= 0 ? client
+                : client.newBuilder().callTimeout(timeoutSec, TimeUnit.SECONDS).build();   // berbagi pool/dispatcher
+        return execute(via, b.build());
     }
 
     private JSONObject execute(Request req) throws Exception {
-        try (Response r = client.newCall(req).execute()) {
+        return execute(client, req);
+    }
+
+    private static JSONObject execute(OkHttpClient via, Request req) throws Exception {
+        try (Response r = via.newCall(req).execute()) {
             String s = r.body() != null ? r.body().string() : "{}";
             if (!r.isSuccessful()) throw new SyncException(r.code(), s);
             return s.isEmpty() ? new JSONObject() : new JSONObject(s);

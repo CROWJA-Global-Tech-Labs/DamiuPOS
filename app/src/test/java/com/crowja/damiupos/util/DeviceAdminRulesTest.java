@@ -49,6 +49,25 @@ public class DeviceAdminRulesTest {
     }
 
     @Test
+    public void pickupDutyRadiusAcceptsWholeMeters10To1000() {
+        for (String bad : new String[]{null, "", "abc", "9", "1001", "-50", "50.5", "10000"}) {
+            assertNull(String.valueOf(bad), DeviceAdminRules.pickupDutyRadius(bad));
+        }
+        assertEquals(Integer.valueOf(10), DeviceAdminRules.pickupDutyRadius("10"));
+        assertEquals(Integer.valueOf(1000), DeviceAdminRules.pickupDutyRadius(" 1000 "));
+    }
+
+    @Test
+    public void pickupDutyCutAcceptsWholePercent0To100() {
+        for (String bad : new String[]{null, "", "30%", "101", "-1", "2.5"}) {
+            assertNull(String.valueOf(bad), DeviceAdminRules.pickupDutyCut(bad));
+        }
+        assertEquals(Integer.valueOf(0), DeviceAdminRules.pickupDutyCut("0"));
+        assertEquals(Integer.valueOf(30), DeviceAdminRules.pickupDutyCut(" 30 "));
+        assertEquals(Integer.valueOf(100), DeviceAdminRules.pickupDutyCut("100"));
+    }
+
+    @Test
     public void receiptCodeIsUpperAlnumMaxThree() {
         assertEquals("", DeviceAdminRules.receiptCode(null));
         assertEquals("", DeviceAdminRules.receiptCode("  "));
