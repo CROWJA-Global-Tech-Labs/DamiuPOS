@@ -69,4 +69,10 @@
         android:id="@+id/action_toggle_strategy"
         android:title="👁 Sembunyikan Strategi Pengiriman"
         app:showAsAction="never" />
+
+    <!-- Judul diganti runtime: "Coba tampilan antrean baru" / "Kembali ke tampilan lama". -->
+    <item
+        android:id="@+id/action_new_queue_ui"
+        android:title="Coba tampilan antrean baru"
+        app:showAsAction="never" />
 </menu>

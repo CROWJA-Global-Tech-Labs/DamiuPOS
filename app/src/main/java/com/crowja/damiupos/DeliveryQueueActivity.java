@@ -111,6 +111,7 @@ import com.crowja.damiupos.util.DeliveryProofPolicy;
 import com.crowja.damiupos.util.OrderChatEntry;
 import com.crowja.damiupos.util.RemoteCompleteLogic;
 import com.crowja.damiupos.util.PickupLocationLogic;
+import com.crowja.damiupos.util.QueueCardText;
 import com.crowja.damiupos.util.PickupDutyLogic;
 import com.crowja.damiupos.util.PickupDutyStore;
 import com.crowja.damiupos.util.PickupNearbyLogic;
@@ -271,6 +272,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private boolean complaintOnlyOther = false;
    // Filter jenis order per tab: 0 = semua, 1 = Penjualan saja (JUAL), 2 = Ambil Galon saja (KEMBALI/ambil).
    private static final int KIND_ALL = 0, KIND_JUAL = 1, KIND_AMBIL = 2;
+   /** Tampilan antrean baru (kartu item_queue_stop + saringan dilipat), setelan HP ini, bawaan MATI. Menu titik tiga. */
+   public static final String K_NEW_QUEUE_UI = "delivery_queue_new_ui";
+   private boolean newQueueUi = false;
+   private boolean queueToolsOpen = false;
+   private final List<View> queueToolViews = new ArrayList<>();
    private int kindMine = KIND_ALL, kindOther = KIND_ALL, kindOpen = KIND_ALL;
    // Filter PRODUK per tab (badge slug, boleh banyak; kosong = semua produk).
    private final java.util.Set<String> slugMine = new java.util.HashSet<>(), slugOther = new java.util.HashSet<>(),
@@ -540,6 +546,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // Guided Delivery diputuskan SEBELUM view lain dibaca: enterGuidedChrome menyembunyikan
       // toolbar & mengunci layar tetap menyala, jadi harus terjadi sedini mungkin di onCreate.
       this.guidedMode = this.syncCfg().isGuidedDeliveryDevice();
+      this.newQueueUi = !this.guidedMode
+            && "1".equals((new SettingsDao(DatabaseHelper.getInstance(this))).get(K_NEW_QUEUE_UI, "0"));
       if (this.guidedMode) {
          this.enterGuidedChrome();
          VersionUpdater.checkAndPrompt(this);
@@ -600,7 +608,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       (new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(0, 0) {
          public boolean isLongPressDragEnabled() {
-            return DeliveryQueueActivity.this.isRunning();
+            // Urutan rit selalu dari server (runStops), geseran hanya tampilan: kartu bernomor tak boleh menyesatkan.
+            return DeliveryQueueActivity.this.isRunning() && !DeliveryQueueActivity.this.newQueueUi;
          }
 
          public int getMovementFlags(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
@@ -823,7 +832,71 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          btnRefreshRit.setOnClickListener((v) -> this.refreshRit(v, null));
       }
       this.setupStrategySwipe();
+      if (this.newQueueUi) this.setupNewQueueTools();
 
+   }
+
+   /** Tampilan baru: kotak cari dan dua baris saringan dilipat di balik satu tombol; tombol Komplain selalu terlihat. */
+   private void setupNewQueueTools() {
+      TabLayout.Tab mine = this.tabs.getTabAt(0);
+      if (mine != null) mine.setText("Antrean Saya");
+      View search = this.findViewById(id.tilSearchMine);
+      if (search != null) this.queueToolViews.add(search);
+      android.widget.CheckBox cb = this.findViewById(id.cbKomplainMine);
+      // addKindFilter memindah kotak centang ke baris geser; baris produk/wilayah disisipkan tepat di bawahnya.
+      View row = cb;
+      while (row != null && row.getParent() instanceof View && row.getParent() != this.tab1Container) row = (View) row.getParent();
+      android.view.ViewGroup box = (android.view.ViewGroup) this.tab1Container;
+      int at = row != null ? box.indexOfChild(row) : -1;
+      if (at >= 0) {
+         this.queueToolViews.add(row);
+         View next = box.getChildAt(at + 1);
+         if (next instanceof LinearLayout) this.queueToolViews.add(next);
+      }
+      View bar = this.findViewById(id.rowQueueTools);
+      if (bar != null) bar.setVisibility(View.VISIBLE);
+      // Ruang supaya kartu terakhir bisa digulir lepas dari tombol navigasi mengambang.
+      this.rv.setClipToPadding(false);
+      this.rv.setPadding(this.rv.getPaddingLeft(), this.rv.getPaddingTop(), this.rv.getPaddingRight(),
+            Math.max(this.rv.getPaddingBottom(), this.dp(96.0F)));
+      View open = this.findViewById(id.btnQueueTools);
+      if (open != null) open.setOnClickListener((v) -> {
+         this.queueToolsOpen = !this.queueToolsOpen;
+         this.updateNewQueueTools();
+      });
+      View komplain = this.findViewById(id.btnQueueKomplain);
+      if (komplain != null && cb != null) komplain.setOnClickListener((v) -> cb.toggle());
+      this.updateNewQueueTools();
+   }
+
+   private boolean mineFilterActive() {
+      return !this.searchMineQuery.isEmpty() || this.complaintOnlyMine || this.kindMine != KIND_ALL
+            || !this.slugMine.isEmpty() || !this.tagFiltersEmpty(this.slugMine);
+   }
+
+   private void updateNewQueueTools() {
+      if (!this.newQueueUi) return;
+      for (View v : this.queueToolViews) v.setVisibility(this.queueToolsOpen ? View.VISIBLE : View.GONE);
+      MaterialButton open = this.findViewById(id.btnQueueTools);
+      if (open != null) {
+         open.setText(this.queueToolsOpen ? "Tutup saringan" : (this.mineFilterActive() ? "Saringan aktif" : "Cari dan saring"));
+      }
+      MaterialButton komplain = this.findViewById(id.btnQueueKomplain);
+      if (komplain != null) {
+         int n = 0;
+         // Saat rit berjalan daftar hanya berisi perhentian rit, jadi hitungannya pun dari situ.
+         List<Transaction> shown = this.isRunning() && !this.selectionMode ? this.runStops() : this.adapter.data;
+         for (Transaction t : shown) if (t.isComplained()) n++;
+         String label = QueueCardText.complaintButton(n, this.complaintOnlyMine);
+         komplain.setText(label);
+         komplain.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+      }
+   }
+
+   private void switchNewQueueUi() {
+      SettingsDao sd = new SettingsDao(DatabaseHelper.getInstance(this));
+      sd.set(K_NEW_QUEUE_UI, this.newQueueUi ? "0" : "1");
+      this.recreate();
    }
 
    // ------------------------------------------------------------------ Refresh RIT (rute terpendek)
@@ -1053,6 +1126,16 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          toggleStrategy.setVisible(false);
       }
 
+      MenuItem newUi = menu.findItem(id.action_new_queue_ui);
+      if (newUi != null) {
+         newUi.setVisible(!this.guidedMode);
+         newUi.setTitle(this.newQueueUi ? "Kembali ke tampilan lama" : "Coba tampilan antrean baru");
+         if (this.newQueueUi) {
+            menu.findItem(id.action_view_other_device).setTitle("Lihat Antrean Perangkat Lain");
+            menu.findItem(id.action_delivery_map).setTitle("🗺 Peta Antrean Delivery");
+         }
+      }
+
       return super.onPrepareOptionsMenu(menu);
    }
 
@@ -1086,6 +1169,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return true;
       } else if (item.getItemId() == id.action_toggle_strategy) {
          this.toggleStrategyHidden();
+         return true;
+      } else if (item.getItemId() == id.action_new_queue_ui) {
+         this.switchNewQueueUi();
          return true;
       } else {
          return super.onOptionsItemSelected(item);
@@ -3083,7 +3169,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void updateMineEmptyState() {
       if (this.tvEmpty != null && this.rv != null && this.adapter != null) {
          boolean empty = this.adapter.getItemCount() == 0;
-         this.tvEmpty.setText(this.searchMineQuery.isEmpty() ? "Antrian delivery kosong 🎉" : "Tidak ditemukan");
+         if (this.newQueueUi) {
+            this.tvEmpty.setText(this.adapter.data.isEmpty() ? "Antrean kosong" : "Tidak ada order yang cocok dengan saringan");
+            this.updateNewQueueTools();
+         } else {
+            this.tvEmpty.setText(this.searchMineQuery.isEmpty() ? "Antrian delivery kosong 🎉" : "Tidak ditemukan");
+         }
          this.tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
          this.rv.setVisibility(empty ? View.GONE : View.VISIBLE);
       }
@@ -6387,6 +6478,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return;
       }
       list.removeAllViews();
+      if (this.newQueueUi) {
+         // Kartu bernomor di bawahnya sudah menampilkan perhentian; rincian rit tetap lewat "lihat seluruh rit".
+         if (more != null) more.setVisibility(View.GONE);
+         return;
+      }
       int textColor = ContextCompat.getColor(this, R.color.text_primary);
       int n = 0;
       for (Transaction s : trip.stops) {
@@ -7551,7 +7647,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    private void showRunningMoreMenu(View anchor, Transaction t, String jarakLabel) {
       PopupMenu menu = new PopupMenu(this, anchor);
-      menu.getMenu().add(0, 1, 0, "\u2190 Kembali");
+      menu.getMenu().add(0, 1, 0, this.newQueueUi ? "Hentikan rit" : "\u2190 Kembali");
       menu.getMenu().add(0, 2, 1, jarakLabel != null ? "\ud83d\udd0d " + jarakLabel + " \u00b7 Preview" : "\ud83d\udd0d Preview");
       if (WaShare.hasUsablePhone(t.getCustomerPhone())) {
          menu.getMenu().add(0, 3, 2, this.waMenuTitle("Chat WA"));
@@ -8660,6 +8756,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void applyRunModeChrome(List<Transaction> list) {
       int n = list != null ? list.size() : 0;
       List<Transaction> stops = this.runStops();
+      this.updateNewQueueTools();
       if (stops.size() == 1) {
          this.tvSummary.setText("\ud83d\ude9a Mengantar: " + safe(((Transaction)stops.get(0)).getCustomerName()) + "  ·  " + Math.max(0, n - 1) + " order menunggu");
       } else if (stops.size() > 1) {
@@ -17517,7 +17614,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             int pos = vh.getAdapterPosition();
             if (pos >= 0 && pos < vis.size() && vh instanceof VH) {
                long ms = DeliveryQueueActivity.elapsedMillis(((Transaction)vis.get(pos)).getDeliveryQueuedAt());
-               DeliveryQueueActivity.bindElapsedBadge(((VH)vh).tvElapsed, ms);
+               if (((VH)vh).tvLabel != null) this.bindWaiting((VH)vh, (Transaction)vis.get(pos));
+               else DeliveryQueueActivity.bindElapsedBadge(((VH)vh).tvElapsed, ms);
             }
          }
 
@@ -17525,12 +17623,17 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       @NonNull
       public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-         View v = LayoutInflater.from(parent.getContext()).inflate(layout.item_other_device_compact, parent, false);
+         View v = LayoutInflater.from(parent.getContext()).inflate(DeliveryQueueActivity.this.newQueueUi
+               ? layout.item_queue_stop : layout.item_other_device_compact, parent, false);
          return new VH(v);
       }
 
       public void onBindViewHolder(@NonNull VH h, int position) {
          Transaction t = (Transaction)this.shown().get(position);
+         if (h.tvLabel != null) {
+            this.bindNew(h, t);
+            return;
+         }
          boolean full = DeliveryQueueActivity.this.runningIds.contains(t.getId()) && !DeliveryQueueActivity.this.selectionMode;
          h.tvCustomer.setTextSize(17.0F);
          h.tvCustomer.setMaxLines(2);
@@ -17680,30 +17783,179 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                }
             }
 
-            if (DeliveryQueueActivity.this.selectionMode) {
-               h.itemView.setOnClickListener((v) -> {
-                  DeliveryQueueActivity.this.toggleSelected(t);
-                  this.notifyItemChanged(h.getBindingAdapterPosition());
-               });
-            } else {
-               h.itemView.setOnClickListener((v) -> DeliveryQueueActivity.this.showOrderDetail(t));
-            }
-
-            h.itemView.setOnLongClickListener((v) -> {
-               if (!DeliveryQueueActivity.this.selectionMode && !DeliveryQueueActivity.this.isRunning()) {
-                  DeliveryQueueActivity.this.enterSelectionMode();
-                  if (!DeliveryQueueActivity.this.selectionMode) {
-                     return false;
-                  } else {
-                     DeliveryQueueActivity.this.toggleSelected(t);
-                     this.notifyDataSetChanged();
-                     return true;
-                  }
-               } else {
-                  return false;
-               }
-            });
+            this.bindTaps(h, t);
          }
+      }
+
+      /** Ketuk = detail (atau pilih), tekan lama = mode pilih. Sama untuk kartu lama dan baru. */
+      private void bindTaps(VH h, Transaction t) {
+         if (DeliveryQueueActivity.this.selectionMode) {
+            h.itemView.setOnClickListener((v) -> {
+               DeliveryQueueActivity.this.toggleSelected(t);
+               this.notifyItemChanged(h.getBindingAdapterPosition());
+            });
+         } else {
+            h.itemView.setOnClickListener((v) -> DeliveryQueueActivity.this.showOrderDetail(t));
+         }
+
+         h.itemView.setOnLongClickListener((v) -> {
+            if (!DeliveryQueueActivity.this.selectionMode && !DeliveryQueueActivity.this.isRunning()) {
+               DeliveryQueueActivity.this.enterSelectionMode();
+               if (!DeliveryQueueActivity.this.selectionMode) {
+                  return false;
+               } else {
+                  DeliveryQueueActivity.this.toggleSelected(t);
+                  this.notifyDataSetChanged();
+                  return true;
+               }
+            } else {
+               return false;
+            }
+         });
+      }
+
+      /** Nomor urut antar; 0 bila order tak ada di daftar utuh. */
+      private int stopNumber(Transaction t) {
+         boolean run = DeliveryQueueActivity.this.isRunning() && !DeliveryQueueActivity.this.selectionMode;
+         List<Transaction> all = run ? DeliveryQueueActivity.this.runStops() : this.data;
+         for (int i = 0; i < all.size(); i++) if (all.get(i).getId() == t.getId()) return i + 1;
+         return 0;
+      }
+
+      private void bindWaiting(VH h, Transaction t) {
+         long ms = DeliveryQueueActivity.elapsedMillis(t.getDeliveryQueuedAt());
+         // Ambang warna sama dengan badge kartu lama (applyQueueTimerState): umur tanpa jam tutup.
+         long open = ms < 0L ? 0L : com.crowja.damiupos.util.OpenHours.age(ms, System.currentTimeMillis());
+         boolean red = open >= QUEUE_LATE_MS || isLate(t);
+         h.tvElapsed.setText(QueueCardText.waiting(ms));
+         h.tvElapsed.setTextColor(ContextCompat.getColor(DeliveryQueueActivity.this, red ? R.color.gj_danger_text
+               : (open >= QUEUE_WARN_MS ? R.color.gj_warning_text : R.color.gj_text_secondary)));
+         h.tvElapsed.setTypeface(null, open >= QUEUE_WARN_MS || red ? 1 : 0);
+      }
+
+      private QueueCardText.Facts facts(Transaction t, Customer cust) {
+         long now = System.currentTimeMillis();
+         QueueCardText.Facts f = new QueueCardText.Facts();
+         if (t.isBeforeNotBefore(now)) {
+            f.notBefore = notBeforeLabel(t.getDeliveryNotBefore());
+         } else if (DeliveryPlanner.deadlineActive(t, now)) {
+            long by = DeliveryPlanner.deadlineRankMillis(t);
+            f.due = "Batas " + Ts.hm(t.getDeliveryDueAt()) + ", berangkat sebelum " + hmMillis(by);
+            f.dueUrgent = now >= by - 10 * 60000L;
+         }
+         f.late = isLate(t);
+         if (cust != null && cust.hasOpenIssue()) f.issue = safe(cust.getIssueNote());
+         if (t.isOrderPriority()) f.priority = safe(t.getOrderPriorityReason());
+         f.destPhotoMissing = t.isDestPhotoMissing();
+         f.proofRequired = t.requiresDeliveryProof();
+         f.failedCount = t.getFailedCount();
+         f.noPhoto = t.isCustomerNoPhoto();
+         f.noCoord = t.isCustomerNoCoord();
+         int bucket = dayBucket(t.getTanggal());
+         f.pastDay = bucket < 0;
+         f.futureDay = bucket > 0;
+         f.vipCustomer = t.isCustomerPriority();
+         f.resellerOrder = t.isResellerOrder();
+         f.selfOrder = t.isSelfOrder();
+         f.ongkir = t.getOngkir() > 0.0;
+         f.edited = t.wasManuallyEdited();
+         return f;
+      }
+
+      /** Kartu tampilan baru: aturan dan aksinya sama dengan kartu lama, hanya susunannya yang berbeda. */
+      private void bindNew(VH h, Transaction t) {
+         DeliveryQueueActivity a = DeliveryQueueActivity.this;
+         boolean voidPending = t.hasPendingVoidRequest();
+         boolean picking = a.selectionMode;
+         boolean picked = picking && a.selectedIds.contains(t.getId());
+         boolean running = a.runningIds.contains(t.getId()) && !picking;
+         Customer cust = t.getCustomerId() > 0L ? a.customerDao.getById(t.getCustomerId()) : null;
+
+         int no = this.stopNumber(t);
+         h.tvStopNo.setText(picked ? "✓" : (no > 0 ? String.valueOf(no) : ""));
+         h.tvCustomer.setText(safe(t.getCustomerName()));
+         int flags = h.tvCustomer.getPaintFlags();
+         h.tvCustomer.setPaintFlags(voidPending ? flags | 16 : flags & -17);
+
+         String jarak = a.myLat == 0.0 && a.myLng == 0.0 ? null : formatJarak(distOrInf(t, a.myLat, a.myLng));
+         h.jarakLabel = jarak;
+         bindLocationLine(h.tvAdminArea, queueLocationLine(areaLabel(cust, t), jarak).replace("📍 ", ""));
+         this.bindWaiting(h, t);
+
+         String meta;
+         if (t.isVisitTask()) meta = "Kunjungan follow up";
+         else if (isPickupOnly(t)) meta = "Ambil " + t.getJumlahGalon() + " galon kosong";
+         else meta = t.getJumlahGalon() + " galon · Rp " + formatRupiah(t.getTotalHarga());
+         h.tvMeta.setText(meta + checkoutLegSuffix(t));
+         a.bindProductChips(h.productChips, t);
+         for (int i = 0; i < h.productChips.getChildCount(); i++) {
+            if (h.productChips.getChildAt(i) instanceof TextView) ((TextView) h.productChips.getChildAt(i)).setTextSize(14.0F);
+         }
+
+         List<QueueCardText.Label> labels = voidPending ? new ArrayList<>() : QueueCardText.labels(this.facts(t, cust));
+         h.rowLabel.setVisibility(labels.isEmpty() && !voidPending ? View.GONE : View.VISIBLE);
+         h.rowLabel.setOnClickListener(null);
+         h.rowLabel.setClickable(false);
+         h.tvLabelMore.setVisibility(View.GONE);
+         if (voidPending) {
+            this.paintLabel(h.tvLabel, "Void diajukan, menunggu persetujuan", QueueCardText.Tone.INFO);
+         } else if (!labels.isEmpty()) {
+            this.paintLabel(h.tvLabel, labels.get(0).text, labels.get(0).tone);
+            if (labels.size() > 1) {
+               h.tvLabelMore.setText("+" + (labels.size() - 1));
+               h.tvLabelMore.setContentDescription((labels.size() - 1) + " keterangan lain");
+               h.tvLabelMore.setVisibility(View.VISIBLE);
+               StringBuilder all = new StringBuilder();
+               for (QueueCardText.Label l : labels) all.append(all.length() > 0 ? "\n" : "").append("• ").append(l.text);
+               h.rowLabel.setOnClickListener((v) -> (new AlertDialog.Builder(a)).setTitle(safe(t.getCustomerName()))
+                     .setMessage(all).setPositiveButton("Tutup", (DialogInterface.OnClickListener) null).show());
+            }
+         }
+
+         String duty = voidPending ? "" : a.pickupDutyChip(t);
+         h.tvPickupDuty.setText(duty);
+         h.tvPickupDuty.setVisibility(duty.isEmpty() ? View.GONE : View.VISIBLE);
+         a.bindPlaceNote(h.tvPlaceNote, t, voidPending ? "" : this.placeNote(t, cust));
+         bindOrderNote(h.tvOrderNote, voidPending ? null : t.getCatatan());
+
+         h.btnKomplain.setVisibility(t.isComplained() && !picking ? View.VISIBLE : View.GONE);
+         h.btnKomplain.setOnClickListener((v) -> a.openChatLog(t));
+
+         h.card.setCardBackgroundColor(voidPending ? 0xFFEEEEEE : 0xFFFFFFFF);
+         boolean late = !voidPending && isLate(t);
+         h.card.setStrokeWidth(a.dp(picked ? 3.0F : (late ? 2.0F : 1.0F)));
+         h.card.setStrokeColor(picked ? ThemeColors.primary(a)
+               : ContextCompat.getColor(a, late ? R.color.gj_danger : R.color.gj_divider));
+
+         h.rowActions.setVisibility(voidPending || picking ? View.GONE : View.VISIBLE);
+         if (running) {
+            h.btnTakeOver.setText("Selesaikan");
+            h.btnTakeOver.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF15803D));
+            h.btnTakeOver.setOnClickListener((v) -> a.maybeWarnIncompleteThenComplete(t));
+            h.btnMore.setOnClickListener((v) -> a.showRunningMoreMenu(v, t, h.jarakLabel));
+         } else {
+            h.btnTakeOver.setText(t.isVisitTask() ? "Kunjungi sekarang" : (isPickupOnly(t) ? "Ambil sekarang" : "Antar sekarang"));
+            h.btnTakeOver.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ThemeColors.primary(a)));
+            h.btnTakeOver.setOnClickListener((v) -> a.startRun(t));
+            h.btnMore.setOnClickListener((v) -> a.showCompactMoreMenu(v, t, h.jarakLabel));
+         }
+
+         if (voidPending) {
+            h.itemView.setOnClickListener((v) -> a.showOrderDetail(t));
+            h.itemView.setOnLongClickListener((v) -> false);
+         } else {
+            this.bindTaps(h, t);
+         }
+      }
+
+      private void paintLabel(TextView tv, String text, QueueCardText.Tone tone) {
+         int bg = tone == QueueCardText.Tone.DANGER ? R.color.gj_danger_bg
+               : (tone == QueueCardText.Tone.WARN ? R.color.gj_warning_bg : R.color.gj_info_bg);
+         int fg = tone == QueueCardText.Tone.DANGER ? R.color.gj_danger_text
+               : (tone == QueueCardText.Tone.WARN ? R.color.gj_warning_text : R.color.gj_info_text);
+         tv.setText(text);
+         tv.setTextColor(ContextCompat.getColor(DeliveryQueueActivity.this, fg));
+         tv.setBackgroundTintList(ContextCompat.getColorStateList(DeliveryQueueActivity.this, bg));
       }
 
       public int getItemCount() {
@@ -17713,6 +17965,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       public void onViewRecycled(@NonNull VH h) {
          super.onViewRecycled(h);
          this.stopBlink(h);
+         if (h.tvPriorityBig == null) return;   // kartu tampilan baru tak berkedip
          h.tvPriorityBig.clearAnimation();
          h.tvPriorityBig.setAlpha(1.0F);
       }
@@ -17766,6 +18019,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          MaterialButton btnTakeOver;
          LinearLayout productChips;
          String jarakLabel;
+         // Hanya ada di item_queue_stop (tampilan baru); null di kartu lama.
+         TextView tvStopNo;
+         TextView tvLabel;
+         TextView tvLabelMore;
+         View rowLabel;
+         View rowActions;
+         MaterialButton btnKomplain;
 
          VH(View v) {
             super(v);
@@ -17790,6 +18050,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             this.btnMore = (MaterialButton)v.findViewById(id.btnMore);
             this.btnTakeOver = (MaterialButton)v.findViewById(id.btnTakeOver);
             this.productChips = (LinearLayout)v.findViewById(id.productChips);
+            this.tvStopNo = (TextView)v.findViewById(id.tvStopNo);
+            this.tvLabel = (TextView)v.findViewById(id.tvLabel);
+            this.tvLabelMore = (TextView)v.findViewById(id.tvLabelMore);
+            this.rowLabel = v.findViewById(id.rowLabel);
+            this.rowActions = v.findViewById(id.rowActions);
+            this.btnKomplain = (MaterialButton)v.findViewById(id.btnKomplain);
          }
       }
    }
