@@ -2,6 +2,7 @@ package com.crowja.damiupos.util;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Kartu layar Masalah tampilan baru: satu tombol utama, paling banyak satu tombol selesai, sisanya di "Lainnya".
@@ -113,6 +114,17 @@ public final class IssueCardLogic {
     /** Buang ikon emoji di depan kalimat lama ("🤖 Eskalasi AI" menjadi "Eskalasi AI"). */
     public static String plain(String s) {
         return s == null ? "" : s.replaceFirst("^[^\\p{L}\\p{N}\"(]+", "").trim();
+    }
+
+    /** "PESANAN BELUM SELESAI" menjadi "Pesanan belum selesai"; nama, akun (" · ") dan kode (" #") dibiarkan. */
+    public static String sentence(String s) {
+        if (s == null || s.isEmpty()) return "";
+        int dot = s.indexOf(" · ");
+        int hash = s.indexOf(" #");
+        int cut = dot < 0 ? hash : hash < 0 ? dot : Math.min(dot, hash);
+        String a = cut < 0 ? s : s.substring(0, cut);
+        if (a.isEmpty()) return s;
+        return a.charAt(0) + a.substring(1).toLowerCase(Locale.ROOT).replace(" — ", ", ") + (cut < 0 ? "" : s.substring(cut));
     }
 
     public static String toolsButton(boolean open, boolean active) {

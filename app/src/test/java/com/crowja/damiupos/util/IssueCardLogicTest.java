@@ -138,6 +138,15 @@ public class IssueCardLogicTest {
     }
 
     @Test
+    public void hurufKapitalDirapikan_namaDanKodeTetap() {
+        assertEquals("Pesanan tertunda, belum selesai", IssueCardLogic.sentence("PESANAN TERTUNDA — BELUM SELESAI"));
+        assertEquals("Pesanan sudah selesai · diantar Budi", IssueCardLogic.sentence("PESANAN SUDAH SELESAI · diantar Budi"));
+        assertEquals("Dijanjikan ke tim #VKMDL", IssueCardLogic.sentence("DIJANJIKAN KE TIM #VKMDL"));
+        assertEquals("Koreksi galon · Akun A #VKMDL", IssueCardLogic.sentence("KOREKSI GALON · Akun A #VKMDL"));
+        assertEquals("", IssueCardLogic.sentence(""));
+    }
+
+    @Test
     public void saringanAktifSelaluDisebut() {
         assertEquals("", IssueCardLogic.filters(null, "", null));
         assertEquals("Hanya tampil: Komplain · cari \"budi\" · Jumat, 1 Jan 2027",
