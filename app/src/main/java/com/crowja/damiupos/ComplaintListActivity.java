@@ -139,6 +139,14 @@ public class ComplaintListActivity extends AppCompatActivity {
             if (IssueReminder.hasBranchRole(me)) root.post(() -> setRemote(true));
         }
 
+        if (IssueDutyActivity.needed(this)) {
+            MaterialButton mine = smallButton("📋 Bereskan masalahku satu per satu");
+            mine.setOnClickListener(v -> startActivity(new Intent(this, IssueDutyActivity.class)));
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+            mlp.setMargins(dp(12), dp(2), dp(12), dp(2));
+            root.addView(mine, mlp);
+        }
+
         LinearLayout kinds = new LinearLayout(this);
         kinds.setOrientation(LinearLayout.HORIZONTAL);
         kinds.setPadding(dp(12), dp(2), dp(12), dp(2));
@@ -372,11 +380,6 @@ public class ComplaintListActivity extends AppCompatActivity {
     private String handlerLine(Transaction t) {
         String[] rm = remoteMeta.get(t);
         boolean done = t.getDeliveryDoneAt() != null && !t.getDeliveryDoneAt().trim().isEmpty();
-        if (done) {
-            String by = t.getCompletedByName() != null ? t.getCompletedByName().trim() : "";
-            if (by.isEmpty() && rm != null && rm[2] != null) by = rm[2].trim();
-            return "✅ PESANAN SUDAH SELESAI" + (by.isEmpty() ? "" : " · diantar " + by);
-        }
         // Pemegang: perangkat yang memegang order (nama dari server; order di antrean HP ini → "HP ini").
         String who = "";
         if (rm != null) {
@@ -401,12 +404,20 @@ public class ComplaintListActivity extends AppCompatActivity {
                 else if (hold != null && !hold.isEmpty()) who = "perangkat lain (memuat…)";
             }
         }
+        String duty = rm != null ? rm[3] : IssueReminder.dutyOf(new SettingsDao(DatabaseHelper.getInstance(this)), uuidOf(t));
+        if (!duty.isEmpty()) who = duty;   // jawaban server yang menentukan, sama dengan web dan wizard Pulang
+        if (done) {
+            String by = t.getCompletedByName() != null ? t.getCompletedByName().trim() : "";
+            if (by.isEmpty() && rm != null && rm[2] != null) by = rm[2].trim();
+            return "✅ PESANAN SUDAH SELESAI" + (by.isEmpty() ? "" : " · diantar " + by)
+                    + (isActive(t) && !duty.isEmpty() ? "\n👤 Wajib menyelesaikan: " + duty : "");
+        }
         boolean running = false;
         try { running = new SettingsDao(DatabaseHelper.getInstance(this)).getDeliveryRunningTrxIds().contains(t.getId()); } catch (Throwable ignored) { }
         String status = Transaction.DELIVERY_TERTUNDA.equals(t.getDeliveryStatus()) ? "⏸ PESANAN TERTUNDA — BELUM SELESAI"
                 : running ? "🚚 SEDANG DIANTAR — BELUM SELESAI" : "⏳ PESANAN BELUM SELESAI";
         StringBuilder sb = new StringBuilder(status);
-        sb.append("\n").append("👤 Wajib ditangani: ").append(who.isEmpty() ? "kurir pemegang pesanan ini" : who);
+        sb.append("\n").append("👤 Wajib menyelesaikan: ").append(who.isEmpty() ? "kurir pemegang pesanan ini" : who);
         if (rm != null) return sb.toString();
         int k = ritIds.indexOf(t.getId());
         if (k >= 0) sb.append("\n").append("🚚 Antrean rit ke-").append(k + 1).append(" dari ").append(ritIds.size());
@@ -738,6 +749,16 @@ public class ComplaintListActivity extends AppCompatActivity {
         meta.setTextSize(13f);
         meta.setPadding(0, dp(2), 0, dp(2));
         c.addView(meta);
+
+        String duty = js(o, "duty");
+        if (open && !duty.isEmpty()) {
+            TextView dv = new TextView(this);
+            dv.setText("👤 Wajib menyelesaikan: " + duty);
+            dv.setTextColor(C_TEXT);
+            dv.setTextSize(13f);
+            dv.setTypeface(null, Typeface.BOLD);
+            c.addView(dv);
+        }
 
         if (!open) {
             TextView done = new TextView(this);
@@ -1071,7 +1092,7 @@ public class ComplaintListActivity extends AppCompatActivity {
                 remoteNotes.put(o.optString("uuid", ""), TransactionDao.problemNoteOf(o.optString("issue_summary", "")));
                 if (!isComplaintOrder(t)) t.setDeliveryQueuedAt(nz(o.optString("issue_at", "")));   // dasar hari & "Sejak jam" kartu
             }
-            remoteMeta.put(t, new String[]{o.optString("uuid", ""), nz(o.optString("customer_uuid", "")), nz(o.optString("device_name", ""))});
+            remoteMeta.put(t, new String[]{o.optString("uuid", ""), nz(o.optString("customer_uuid", "")), nz(o.optString("device_name", "")), nz(o.optString("duty", ""))});
             remoteAll.add(t);
         }
     }

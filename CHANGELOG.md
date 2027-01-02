@@ -19,6 +19,15 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 - **Riwayat Chat WA** di Detail Pelanggan: pesan WA pelanggan per hari, tiap sesi diberi judul (Follow Up, Pesanan, Komplain, dst.).
 - Butuh endpoint `/api/wa-inbox/*` di DAMIUPOS-Online (lihat `docs/WA_INBOX_API.md` di repo server). Reaksi & voice note tergantung dukungan FREZ WA Bridge.
 
+## Versi 1.4.450: Masalah Dijawab Sebelum Pulang
+
+- **Pulang**: sebelum foto pulang, semua masalah yang jadi tanggung jawabmu ditampilkan satu per satu dengan ringkasan, chat terakhir, dan nama staf yang tahu ceritanya.
+- Tiap masalah dijawab **Sudah selesai** (dari mana kamu tahu dan apa yang dilakukan) atau **Selesaikan besok** (beserta alasannya). Yang ditunda ditanyakan lagi saat Pulang berikutnya.
+- Penanggung jawabnya staf di HP yang terakhir memegang pesanan itu, walaupun pesanannya sudah selesai. Kartu di menu **Masalah** menulis namanya.
+- Mau dicicil? Buka **Masalah**, lalu **Bereskan masalahku satu per satu**.
+- Tidak ada sinyal? Tetap bisa pulang, masalahnya ditanyakan lagi saat Pulang berikutnya.
+- Butuh endpoint `/api/masalah/wajib*` di DAMIUPOS-Online; saklarnya di Pengaturan Komplain.
+
 ## Versi 1.4.449: Galon Kembali Wajib
 
 - **📥 Galon kembali wajib diambil sekalian**: kalau depot menyalakannya untuk HP ini, pop-up muncul sesudah pesanan antar selesai dan masih ada galon kembali di dekat situ. Pilih **Ambil sekarang** atau **Tidak bisa ambil** dengan alasan.

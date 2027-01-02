@@ -109,6 +109,17 @@ public final class IssueReminder {
      */
     private static final String K_STAFF_ESC = "staff_escalations_cache";
 
+    /** uuid pesanan bermasalah -> staf yang wajib menyelesaikan ("Zaky (HP ZAKY)"), dihitung server. */
+    private static final String K_DUTIES = "issue_duties_cache";
+
+    public static String dutyOf(SettingsDao sd, String uuid) {
+        try {
+            return uuid == null ? "" : new org.json.JSONObject(sd.get(K_DUTIES, "{}")).optString(uuid, "");
+        } catch (org.json.JSONException e) {
+            return "";
+        }
+    }
+
     public static List<org.json.JSONObject> staffEscalations(SettingsDao sd) {
         List<org.json.JSONObject> out = new ArrayList<>();
         try {
@@ -210,8 +221,12 @@ public final class IssueReminder {
         }
         try {   // server lama tanpa /api/escalations → cache dibiarkan
             String staff = com.crowja.damiupos.sync.LocationReporter.currentStaffUuid(ctx);
-            org.json.JSONArray esc = new com.crowja.damiupos.sync.SyncApi(cfg).escalations(true, staff).optJSONArray("escalations");
-            if (esc != null) new SettingsDao(DatabaseHelper.getInstance(ctx)).set(K_STAFF_ESC, esc.toString());
+            org.json.JSONObject res = new com.crowja.damiupos.sync.SyncApi(cfg).escalations(true, staff);
+            org.json.JSONArray esc = res.optJSONArray("escalations");
+            SettingsDao sd = new SettingsDao(DatabaseHelper.getInstance(ctx));
+            if (esc != null) sd.set(K_STAFF_ESC, esc.toString());
+            org.json.JSONObject duties = res.optJSONObject("duties");
+            if (duties != null) sd.set(K_DUTIES, duties.toString());
         } catch (Throwable ignored) {
         }
         if (ok) lastRefreshAt = System.currentTimeMillis();
