@@ -13,7 +13,6 @@ import android.webkit.WebSettings;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.imageview.ShapeableImageView;
 
 import java.io.File;
@@ -32,6 +31,7 @@ import com.crowja.damiupos.db.UserDao;
 import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.model.User;
+import com.crowja.damiupos.util.CustomerDetailSections;
 
 import java.util.List;
 
@@ -41,6 +41,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
      *  popup ditutup — dipakai Mode Keliling supaya terasa seperti popup di atas layarnya sendiri. */
     public static final String EXTRA_HISTORY_ONLY = "history_only";
     private boolean historyOnly;
+
+    /** Tampilan baru (activity_customer_detail_new), setelan HP ini, bawaan MATI. Menu titik tiga. */
+    public static final String K_NEW_DETAIL_UI = "customer_detail_new_ui";
+    private boolean newUi;
 
     /** Menu: tandai "Sudah Order Ulang" (serah-terima pelanggan marketing → perangkat lain). */
     private static final int MENU_HANDOFF = 10;
@@ -54,6 +58,9 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private static final int MENU_STOP_SUB = 14;
     /** ✨ Prioritas Dinamis: rincian butir + hapus (tampil hanya bila ada butir). */
     private static final int MENU_DYNAMIC_PRIORITY = 15;
+    /** Hapus pelanggan: hanya di tampilan baru (tampilan lama memakai tombol merahnya). */
+    private static final int MENU_DELETE = 16;
+    private static final int MENU_NEW_UI = 17;
     private static final String[] STOP_SUB_PRESETS = {
             "Pindah rumah", "Pindah ke depot lain", "Harga terlalu mahal", "Kualitas air kurang",
             "Pengiriman sering terlambat", "Pakai air PDAM / sumur / galon sendiri", "Usaha tutup",
@@ -76,7 +83,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private TextView tvNama, tvTelepon, tvAlamat, tvCatatanOrder, tvOrigin, tvAfiliasi, tvIssueBanner;
     private TextView tvDynamicPriority;
     private TextView tvSaldoGalon;
-    private MaterialCardView cardHutang;
+    private View cardHutang;
     private TextView tvHutangSisa;
     private TextView tvHutangRiwayat;
     private com.google.android.material.button.MaterialButton btnBayarHutang;
@@ -86,7 +93,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private View cardGift;
     private android.widget.LinearLayout llGifts;
     private boolean canManageGift;
-    private MaterialCardView cardCashback;
+    private View cardCashback;
     private TextView tvCashbackSaldo, tvCashbackInfo;
     private android.widget.LinearLayout llCashback;
     private com.crowja.damiupos.db.CustomerCashbackDao cashbackDao;
@@ -95,14 +102,14 @@ public class CustomerDetailActivity extends AppCompatActivity {
     private RecyclerView rvTransactions;
     private TransactionAdapter adapter;
     private ShapeableImageView ivFoto;
-    private MaterialCardView cardMap;
+    private View cardMap;
     private WebView webMap;
     private boolean mapLoaded;
-    private MaterialCardView cardDeliveryMetric;
+    private View cardDeliveryMetric;
     private TextView tvDeliveryAvg, tvDeliveryCount;
-    private MaterialCardView cardLastOrder, cardPricelist;
+    private View cardLastOrder, cardPricelist;
     /** 💰 Total belanja seumur hidup (order-insights → lifetime) — hanya saat terhubung server. */
-    private MaterialCardView cardLifetime;
+    private View cardLifetime;
     private TextView tvLifetimeTotal, tvLifetimeMeta;
     /** Penanda permintaan order-insights terbaru — balasan lama (pelanggan/loadData sebelumnya) dibuang. */
     private int lastOrderRequest;
@@ -113,19 +120,33 @@ public class CustomerDetailActivity extends AppCompatActivity {
     /** Pin posisi LIVE perangkat lain — dipasang di semua peta aplikasi. */
     private LiveDeviceOverlay liveDev;
 
+    // Tampilan baru: kelompok yang bisa dilipat, urutannya sama dengan CustomerDetailSections.
+    private static final int[] SEC_CARD = {R.id.cardRingkasan, R.id.cardUang, R.id.cardLokasi, R.id.cardRiwayat};
+    private static final int[] SEC_HEAD = {R.id.headRingkasan, R.id.headUang, R.id.headLokasi, R.id.headRiwayat};
+    private static final int[] SEC_BODY = {R.id.bodyRingkasan, R.id.bodyUang, R.id.bodyLokasi, R.id.bodyRiwayat};
+    private static final String[] SEC_TITLE = {"Ringkasan", "Uang", "Lokasi", "Riwayat"};
+    private static final String STATE_SECTIONS = "detail_sections_open";
+    private final boolean[] secOpen = new boolean[CustomerDetailSections.COUNT];
+    /** Bahan ringkasan yang baru diketahui saat kartunya diisi. */
+    private String deliveryAvg;
+    private boolean specialPrice, anyOngkir;
+    private int locationCount;
+    private long lastOrderMs;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_customer_detail);
+        dbHelper = DatabaseHelper.getInstance(this);
+        settingsDao = new com.crowja.damiupos.db.SettingsDao(dbHelper);
+        newUi = "1".equals(settingsDao.get(K_NEW_DETAIL_UI, "0"));
+        setContentView(newUi ? R.layout.activity_customer_detail_new : R.layout.activity_customer_detail);
 
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        dbHelper = DatabaseHelper.getInstance(this);
         customerDao = new CustomerDao(dbHelper);
         transactionDao = new TransactionDao(dbHelper);
-        settingsDao = new com.crowja.damiupos.db.SettingsDao(dbHelper);
 
         customerId = getIntent().getLongExtra("customer_id", -1);
         if (customerId == -1) {
@@ -233,17 +254,169 @@ public class CustomerDetailActivity extends AppCompatActivity {
         });
 
         // Delete button — HANYA Admin (& mode single-user/owner). Non-admin: sembunyikan.
+        // Tampilan baru: pindah ke menu titik tiga (MENU_DELETE), aturannya sama.
         View btnHapus = findViewById(R.id.btnHapus);
-        btnHapus.setOnClickListener(v -> confirmDelete());
-        btnHapus.setVisibility(canDeleteCustomer() ? View.VISIBLE : View.GONE);
+        if (btnHapus != null) {
+            btnHapus.setOnClickListener(v -> confirmDelete());
+            btnHapus.setVisibility(canDeleteCustomer() ? View.VISIBLE : View.GONE);
+        }
 
         // FAB - new transaction for this customer
-        findViewById(R.id.fabAddTransaction).setOnClickListener(v -> {
+        // Id-nya sengaja beda per layout: jenis tombolnya beda, dan recreate() memulihkan state per id.
+        findViewById(newUi ? R.id.btnTransaksiBaru : R.id.fabAddTransaction).setOnClickListener(v -> {
             Intent intent = new Intent(this, TransactionActivity.class);
             intent.putExtra("customer_id", customerId);
             intent.putExtra("type", Transaction.TYPE_JUAL);
             startActivity(intent);
         });
+
+        if (newUi) setupSections(savedInstanceState);
+    }
+
+    // ------------------------------------------------------------------ Tampilan baru
+
+    private void setupSections(Bundle state) {
+        boolean[] saved = state != null ? state.getBooleanArray(STATE_SECTIONS) : null;
+        for (int i = 0; i < SEC_HEAD.length; i++) {
+            final int sec = i;
+            secOpen[i] = saved != null && saved.length == secOpen.length ? saved[i] : CustomerDetailSections.openAtFirst(i);
+            View head = findViewById(SEC_HEAD[i]);
+            ((TextView) head.findViewById(R.id.tvSectionTitle)).setText(SEC_TITLE[i]);
+            head.setOnClickListener(v -> setSectionOpen(sec, !secOpen[sec]));
+            setSectionOpen(i, secOpen[i]);
+        }
+        findViewById(R.id.tvPriority).setOnClickListener(v -> showPriorityDialog());
+        findViewById(R.id.tileHutang).setOnClickListener(v -> {
+            setSectionOpen(CustomerDetailSections.UANG, true);
+            androidx.core.widget.NestedScrollView sv = findViewById(R.id.detailScroll);
+            sv.post(() -> sv.smoothScrollTo(0, findViewById(SEC_CARD[CustomerDetailSections.UANG]).getTop()));
+        });
+        // Baris transaksi memakai kartu bersama yang teksnya kecil; dibesarkan hanya di layar ini.
+        rvTransactions.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+            @Override
+            public void onChildViewAttachedToWindow(@androidx.annotation.NonNull View view) {
+                readable(view);
+                if (view instanceof com.google.android.material.card.MaterialCardView) {
+                    com.google.android.material.card.MaterialCardView card = (com.google.android.material.card.MaterialCardView) view;
+                    card.setCardElevation(0f);
+                    card.setStrokeColor(getColor(R.color.gj_divider));
+                    card.setStrokeWidth(dp(1));
+                }
+            }
+
+            @Override
+            public void onChildViewDetachedFromWindow(@androidx.annotation.NonNull View view) {
+            }
+        });
+    }
+
+    private void setSectionOpen(int sec, boolean open) {
+        secOpen[sec] = open;
+        findViewById(SEC_BODY[sec]).setVisibility(open ? View.VISIBLE : View.GONE);
+        View head = findViewById(SEC_HEAD[sec]);
+        head.findViewById(R.id.ivSectionArrow).setRotation(open ? -90f : 90f);
+        androidx.core.view.ViewCompat.setStateDescription(head, open ? "Terbuka" : "Tertutup");
+        // Peta baru dimuat saat kelompoknya dibuka (lihat loadMap).
+        if (open && sec == CustomerDetailSections.LOKASI && currentCustomer != null) loadMap(currentCustomer);
+    }
+
+    @Override
+    protected void onSaveInstanceState(@androidx.annotation.NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        if (newUi) out.putBooleanArray(STATE_SECTIONS, secOpen);
+    }
+
+    /** Isi tanda penting, kotak hutang, dan baris ringkasan tiap kelompok. Tampilan lama: tak berbuat apa-apa. */
+    private void renderSections() {
+        Customer c = currentCustomer;
+        if (!newUi || c == null) return;
+        CustomerDetailSections.Facts f = new CustomerDetailSections.Facts();
+        f.debt = debtDao.balanceFor(customerId);
+        f.cashback = cashbackDao.balanceFor(customerId);
+        for (com.crowja.damiupos.db.CustomerGiftDao.Row g : giftDao.listForCustomer(customerId)) {
+            if (!g.given()) f.giftsWaiting++;
+        }
+        f.specialPrice = specialPrice;
+        f.walkIn = isUmum(c);
+        f.reseller = c.isReseller();
+        f.lastOrderMs = lastOrderMs;
+        f.transactions = Math.max(c.getTotalTransaksi(), adapter.getItemCount());
+        f.address = c.getAddress();
+        f.locations = locationCount;
+        f.ongkir = anyOngkir;
+        f.photo = c.hasPhoto();
+        f.deliveryAvg = deliveryAvg;
+
+        for (int i = 0; i < SEC_HEAD.length; i++) {
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+            for (CustomerDetailSections.Part p : CustomerDetailSections.summary(
+                    i, f, System.currentTimeMillis(), java.util.TimeZone.getDefault())) {
+                if (sb.length() > 0) sb.append(" · ");
+                int from = sb.length();
+                sb.append(p.text);
+                if (p.tone == CustomerDetailSections.Tone.NORMAL) continue;
+                sb.setSpan(new android.text.style.ForegroundColorSpan(getColor(
+                        p.tone == CustomerDetailSections.Tone.DANGER ? R.color.gj_danger_text : R.color.gj_warning_text)),
+                        from, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        from, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            TextView tv = findViewById(SEC_HEAD[i]).findViewById(R.id.tvSectionSummary);
+            tv.setText(sb);
+            tv.setVisibility(sb.length() > 0 ? View.VISIBLE : View.GONE);
+        }
+
+        boolean owes = f.debt > 0;
+        findViewById(R.id.tileHutang).setBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(getColor(owes ? R.color.gj_danger_bg : R.color.gj_fill_subtle)));
+        ((TextView) findViewById(R.id.tvTileHutang)).setText(CustomerDetailSections.rupiah(f.debt));
+        int color = getColor(owes ? R.color.gj_danger_text : R.color.gj_text_secondary);
+        for (int id : new int[]{R.id.tvTileHutang, R.id.tvTileHutangLabel, R.id.tvTileHutangHint}) {
+            ((TextView) findViewById(id)).setTextColor(color);
+        }
+
+        TextView prio = findViewById(R.id.tvPriority);
+        prio.setText(CustomerDetailSections.priorityText(c.getPriorityReason()));
+        prio.setVisibility(c.isFixedPriority() ? View.VISIBLE : View.GONE);
+    }
+
+    private static boolean isUmum(Customer c) {
+        return c.getName() != null && CustomerDao.UMUM_NAME.equalsIgnoreCase(c.getName().trim());
+    }
+
+    /**
+     * Tampilan baru: tak ada teks di bawah 14sp, teks/tombol yang bisa diketuk setinggi minimal 48dp, dan warna
+     * dari kartu bersama yang kontrasnya di bawah 4,5:1 diganti.
+     */
+    private <T extends View> T readable(T root) {
+        if (!newUi) return root;
+        if (root instanceof TextView) {
+            TextView tv = (TextView) root;
+            float min = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14f,
+                    getResources().getDisplayMetrics());
+            if (tv.getTextSize() < min) tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, min);
+            android.graphics.drawable.Drawable bg = tv.getBackground();
+            if (tv.getCurrentTextColor() == 0xFFE65100) {
+                tv.setTextColor(getColor(R.color.gj_warning_text));
+            } else if (tv.getCurrentTextColor() == 0xFFFFFFFF && bg instanceof android.graphics.drawable.GradientDrawable
+                    && ((android.graphics.drawable.GradientDrawable) bg).getColor() != null) {
+                tv.setTextColor(CustomerDetailSections.textOn(
+                        ((android.graphics.drawable.GradientDrawable) bg).getColor().getDefaultColor()));
+            }
+            if (tv.isClickable()) {
+                tv.setMinHeight(dp(48));
+                if (!(tv instanceof android.widget.Button)) tv.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            }
+        } else if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) readable(g.getChildAt(i));
+        }
+        return root;
+    }
+
+    /** Tulisan tampilan baru tanpa emoji di depannya. */
+    private String lead(String emoji, String text) {
+        return newUi ? text : emoji + " " + text;
     }
 
     private void openWaHistory() {
@@ -284,6 +457,12 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
         menu.add(0, MENU_STOP_SUB, 4, "🚫 Berhenti Berlangganan")
                 .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
+        menu.add(0, MENU_NEW_UI, 5, newUi ? "Kembali ke tampilan lama" : "Coba tampilan detail baru")
+                .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
+        if (newUi) {
+            menu.add(0, MENU_DELETE, 6, "Hapus pelanggan")
+                    .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
+        }
         return true;
     }
 
@@ -313,6 +492,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
             dyn.setVisible(n > 0);
             dyn.setTitle("✨ Prioritas Dinamis (" + n + ")");
         }
+        android.view.MenuItem del = menu.findItem(MENU_DELETE);
+        if (del != null) {
+            del.setVisible(canDeleteCustomer());
+        }
         return super.onPrepareOptionsMenu(menu);
     }
 
@@ -340,6 +523,15 @@ public class CustomerDetailActivity extends AppCompatActivity {
         }
         if (item.getItemId() == MENU_STOP_SUB) {
             showStopSubscriptionDialog();
+            return true;
+        }
+        if (item.getItemId() == MENU_NEW_UI) {
+            settingsDao.set(K_NEW_DETAIL_UI, newUi ? "0" : "1");
+            recreate();
+            return true;
+        }
+        if (item.getItemId() == MENU_DELETE) {
+            confirmDelete();
             return true;
         }
         return super.onOptionsItemSelected(item);
@@ -872,6 +1064,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
      * belum ada satu pun order JUAL yang sudah selesai diantar untuk dihitung.</p>
      */
     private void renderDeliveryMetric(List<Transaction> transactions) {
+        deliveryAvg = null;
         if (!canSeeDeliveryMetric) {
             cardDeliveryMetric.setVisibility(View.GONE);
             return;
@@ -890,7 +1083,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
             return;
         }
         cardDeliveryMetric.setVisibility(View.VISIBLE);
-        tvDeliveryAvg.setText(TransactionAdapter.formatDeliverySeconds(sum / n));
+        deliveryAvg = TransactionAdapter.formatDeliverySeconds(sum / n);
+        tvDeliveryAvg.setText(deliveryAvg);
         tvDeliveryCount.setText("dari " + n + " order selesai");
     }
 
@@ -932,7 +1126,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 : "Belum ada saldo cashback.");
         llCashback.removeAllViews();
         for (int i = 0; i < Math.min(3, rows.size()); i++) {
-            llCashback.addView(cashbackRow(rows.get(i), null));
+            llCashback.addView(readable(cashbackRow(rows.get(i), null)));
         }
         findViewById(R.id.btnCashbackHistory).setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -979,7 +1173,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 .setPositiveButton("Tutup", null)
                 .create();
         for (com.crowja.damiupos.db.CustomerCashbackDao.Entry e : cashbackDao.historyFor(customerId)) {
-            box.addView(cashbackRow(e, dialog));
+            box.addView(readable(cashbackRow(e, dialog)));
         }
         dialog.show();
     }
@@ -1073,7 +1267,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
             t.setText("Belum ada gift.");
             t.setTextColor(0xFF78350F);
             t.setTextSize(12);
-            llGifts.addView(t);
+            llGifts.addView(readable(t));
             return;
         }
         for (com.crowja.damiupos.db.CustomerGiftDao.Row r : rows) {
@@ -1092,7 +1286,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 t.setBackgroundResource(android.R.drawable.list_selector_background);
                 t.setOnClickListener(v -> showGiftActions(r));
             }
-            llGifts.addView(t);
+            llGifts.addView(readable(t));
         }
     }
 
@@ -1327,13 +1521,13 @@ public class CustomerDetailActivity extends AppCompatActivity {
         // Catatan Order: instruksi pengiriman tetap — ketuk teksnya untuk edit (placeholder = trigger).
         boolean hasOrderNote = customer.getOrderNote() != null && !customer.getOrderNote().trim().isEmpty();
         tvCatatanOrder.setText(hasOrderNote
-                ? "📝 " + customer.getOrderNote().trim()
-                : "📝 Ketuk untuk menambahkan Catatan Order");
+                ? lead("📝", newUi ? "Catatan order: " + customer.getOrderNote().trim() : customer.getOrderNote().trim())
+                : lead("📝", "Ketuk untuk menambahkan Catatan Order"));
 
         // Tag perangkat asal pelanggan (gabungan lintas salinan).
         java.util.List<String> origins = customer.getOriginLabels();
         if (origins != null && !origins.isEmpty()) {
-            tvOrigin.setText("📱 Perangkat: " + android.text.TextUtils.join(" + ", origins));
+            tvOrigin.setText(lead("📱", "Perangkat: ") + android.text.TextUtils.join(" + ", origins));
             tvOrigin.setVisibility(View.VISIBLE);
         } else {
             tvOrigin.setVisibility(View.GONE);
@@ -1345,10 +1539,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
         String linkedName = (linkedUuid != null && !linkedUuid.isEmpty())
                 ? customerDao.nameBySyncUuid(linkedUuid) : null;
         if (linkedName != null && !linkedName.isEmpty()) {
-            tvAfiliasi.setText("🤝 Terafiliasi ke reseller: " + linkedName);
+            tvAfiliasi.setText(lead("🤝", "Terafiliasi ke reseller: ") + linkedName);
             tvAfiliasi.setVisibility(View.VISIBLE);
         } else if (linkedUuid != null && !linkedUuid.isEmpty()) {
-            tvAfiliasi.setText("🤝 Terafiliasi ke reseller");
+            tvAfiliasi.setText(lead("🤝", "Terafiliasi ke reseller"));
             tvAfiliasi.setVisibility(View.VISIBLE);
         } else {
             tvAfiliasi.setVisibility(View.GONE);
@@ -1357,7 +1551,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         // ✨ Prioritas Dinamis — butir dari kriteria server (radius / penjualan / komplain); tap = rincian + hapus.
         java.util.List<com.crowja.damiupos.model.Customer.DynamicPriority> dyn = customer.getDynamicPriorityItems();
         if (!dyn.isEmpty()) {
-            StringBuilder sb = new StringBuilder("✨ Prioritas Dinamis: ");
+            StringBuilder sb = new StringBuilder(lead("✨", "Prioritas Dinamis: "));
             for (int i = 0; i < dyn.size(); i++) {
                 if (i > 0) sb.append(", ");
                 sb.append(dyn.get(i).name);
@@ -1380,7 +1574,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 sb.append("\nCatatan: ").append(customer.getIssueNote().trim());
             }
             sb.append("\n(ketuk untuk ubah / tandai sudah diperbaiki)");
-            tvIssueBanner.setText(sb.toString());
+            tvIssueBanner.setText(newUi
+                    ? CustomerDetailSections.issueText(customer.issueLabelList(), customer.getIssueNote()) : sb.toString());
             tvIssueBanner.setVisibility(View.VISIBLE);
         } else {
             tvIssueBanner.setVisibility(View.GONE);
@@ -1392,9 +1587,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
         // Satu angka jelas: "Galon Dipinjam" = galon yang masih dipinjam pelanggan (belum kembali).
         tvSaldoGalon.setText(String.valueOf(customer.getSaldoGalon()));
         // Ketuk kartu untuk koreksi (admin langsung, staf mengajukan) — beri tanda ✏️ supaya terlihat.
-        ((TextView) findViewById(R.id.tvSaldoGalonLabel))
-                .setText(canDeleteCustomer() || canRequestPinjamCorrection()
-                        ? "Galon Dipinjam  ✏️ Koreksi" : "Galon Dipinjam");
+        boolean canFix = canDeleteCustomer() || canRequestPinjamCorrection();
+        TextView pinjamLabel = findViewById(R.id.tvSaldoGalonLabel);
+        if (newUi) pinjamLabel.setVisibility(canFix ? View.VISIBLE : View.GONE);
+        else pinjamLabel.setText(canFix ? "Galon Dipinjam  ✏️ Koreksi" : "Galon Dipinjam");
 
         renderHutang();
         renderGifts();
@@ -1412,6 +1608,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         renderDeliveryMetric(transactions);
         renderPricelist(customer);
         renderLastOrder(transactions);
+        renderSections();
 
         // "Selengkapnya ›" → popup histori dari server (semua perangkat); perlu terhubung server.
         boolean enrolled = new com.crowja.damiupos.sync.SyncSettings(settingsDao).isEnrolled();
@@ -1454,6 +1651,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         List<com.crowja.damiupos.model.Product> products = new com.crowja.damiupos.db.ProductDao(dbHelper).getAll();
         if (products.isEmpty()) {
             cardPricelist.setVisibility(View.GONE);
+            specialPrice = false;
             return;
         }
 
@@ -1516,6 +1714,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
             note.setText(sb.toString());
             note.setVisibility(sb.length() > 0 ? View.VISIBLE : View.GONE);
         }
+        specialPrice = anySpecial;
+        readable(rows);
         cardPricelist.setVisibility(View.VISIBLE);
     }
 
@@ -1562,25 +1762,34 @@ public class CustomerDetailActivity extends AppCompatActivity {
             name.setText(p.getName());
             name.setTextSize(13f);
             name.setTextColor(primary);
-            name.setMaxLines(1);
+            name.setMaxLines(newUi ? 2 : 1);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(name);
 
+            // Tampilan baru: harga standar di bawah harga khusus, supaya nama produk tetap terbaca.
+            android.widget.LinearLayout prices = row;
+            if (newUi) {
+                prices = new android.widget.LinearLayout(this);
+                prices.setOrientation(android.widget.LinearLayout.VERTICAL);
+                prices.setGravity(android.view.Gravity.END);
+                row.addView(prices);
+            }
             if (special) {
                 TextView std = new TextView(this);
                 std.setText(rupiah(p.getHargaJual()));
                 std.setTextSize(11f);
                 std.setTextColor(secondary);
                 std.setPaintFlags(std.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
-                std.setPadding(0, 0, dp(6), 0);
-                row.addView(std);
+                std.setPadding(0, 0, newUi ? 0 : dp(6), 0);
+                std.setGravity(android.view.Gravity.END);
+                prices.addView(std);
             }
             TextView tvPrice = new TextView(this);
             tvPrice.setText((special ? "⭐ " : "") + rupiah(price));
             tvPrice.setTextSize(14f);
             tvPrice.setTypeface(tvPrice.getTypeface(), android.graphics.Typeface.BOLD);
             tvPrice.setTextColor(primary);
-            row.addView(tvPrice);
+            prices.addView(tvPrice, newUi ? 0 : -1);
             rows.addView(row);
         }
         return anySpecial;
@@ -1604,6 +1813,8 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 break;
             }
         }
+        long seen = com.crowja.damiupos.util.Ts.millisOrMin(currentCustomer.getSrvLastJual());
+        lastOrderMs = Math.max(0, seen);
         if (lt != null) {
             bindLastOrder(lt.getTanggal(), lt.getReceiptNo(), lt.getDeliveryStatus(), lt.getPaymentMethodLabel(),
                     lt.getTotalHarga(), localBadges(lt), "perangkat ini", lt.getDeliveryDestName(),
@@ -1660,6 +1871,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 bindLastOrder(str(flo, "tanggal"), str(flo, "receipt_no"), str(flo, "delivery_status"),
                         payLabel(str(flo, "payment_method")), flo.optDouble("total", 0), badges, who, str(flo, "dest"),
                         str(flo, "done_at"), str(flo, "queued_at"));
+                renderSections();
             });
         }).start();
     }
@@ -1671,6 +1883,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         TextView meta = findViewById(R.id.tvLastOrderMeta);
         android.widget.LinearLayout row = findViewById(R.id.lastOrderBadges);
         long ms = com.crowja.damiupos.util.Ts.millis(tanggal);
+        if (ms != Long.MAX_VALUE) lastOrderMs = Math.max(lastOrderMs, ms);
         String when = ms == Long.MAX_VALUE ? (tanggal == null ? "-" : tanggal)
                 : new java.text.SimpleDateFormat("EEE, d MMM yyyy HH:mm", new java.util.Locale("id", "ID"))
                         .format(new java.util.Date(ms));
@@ -1678,6 +1891,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
 
         row.removeAllViews();
         for (Object[] b : badges) row.addView(badge((String) b[0], (Integer) b[1]));
+        readable(row);
         ((View) row.getParent()).setVisibility(badges.isEmpty() ? View.GONE : View.VISIBLE);
 
         StringBuilder sb = new StringBuilder(rupiah(total));
@@ -1816,7 +2030,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                     org.json.JSONArray arr = fres.optJSONArray("transactions");
                     for (int i = 0; arr != null && i < arr.length(); i++) {
                         org.json.JSONObject t = arr.optJSONObject(i);
-                        if (t != null) list.addView(historyRow(t));
+                        if (t != null) list.addView(readable(historyRow(t)));
                     }
                     boolean hasMore = fres.optBoolean("has_more", false);
                     status.setVisibility(list.getChildCount() == 0 ? View.VISIBLE : View.GONE);
@@ -2314,6 +2528,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                             .decodeSampled(path, 1024, 1024));
                     final String finalPath = path;
                     ivFoto.setOnClickListener(v -> showFullScreenPhoto(finalPath));
+                    describePhoto(true);
                     return;
                 } catch (Exception ignored) {}
             }
@@ -2324,12 +2539,21 @@ public class CustomerDetailActivity extends AppCompatActivity {
         }
         ivFoto.setImageResource(android.R.drawable.ic_menu_gallery);
         ivFoto.setOnClickListener(null);
+        describePhoto(false);
+    }
+
+    /** Pembaca layar (tampilan baru): jangan menyebut foto yang tidak ada. */
+    private void describePhoto(boolean loaded) {
+        if (!newUi) return;
+        ivFoto.setContentDescription(loaded ? "Foto pelanggan, ketuk untuk memperbesar" : "Belum ada foto pelanggan");
+        if (!loaded) ivFoto.setClickable(false);
     }
 
     /** Unduh foto rumah dari server (baris sinkron tanpa file lokal) di background lalu tampilkan. */
     private void loadPhotoFromUrl(String url) {
         ivFoto.setImageResource(android.R.drawable.ic_menu_gallery);
         ivFoto.setOnClickListener(null);
+        describePhoto(false);
         final String name = "cust_" + customerId + "_" + Integer.toHexString(url.hashCode()) + ".jpg";
         new Thread(() -> {
             final File f = com.crowja.damiupos.util.BitmapUtils.downloadToCache(
@@ -2347,6 +2571,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed() || b == null) return;
                 ivFoto.setImageBitmap(b);
                 ivFoto.setOnClickListener(v -> showFullScreenPhoto(f.getAbsolutePath()));
+                describePhoto(true);
             });
         }).start();
     }
@@ -2464,6 +2689,17 @@ public class CustomerDetailActivity extends AppCompatActivity {
             locs.add(new Customer.Location(Customer.DEFAULT_LOCATION_NAME,
                     customer.getLatitude(), customer.getLongitude(), customer.isWajibOngkir()));
         }
+        locationCount = locs.size();
+        anyOngkir = false;
+        for (Customer.Location l : locs) anyOngkir |= l.chargesOngkir();
+        if (newUi) {
+            findViewById(R.id.boxNoLocation).setVisibility(locs.isEmpty() && !isUmum(customer) ? View.VISIBLE : View.GONE);
+            if (locs.isEmpty()) {
+                android.widget.LinearLayout strip = findViewById(R.id.llHousePhotos);
+                bindLocationThumbs(strip, locationPhotos(new Customer.Location(), customer));
+                readable(strip);
+            }
+        }
         if (locs.isEmpty()) {
             cardMap.setVisibility(View.GONE);
             return;
@@ -2478,6 +2714,10 @@ public class CustomerDetailActivity extends AppCompatActivity {
 
         // Tombol Navigasi di header → lokasi UTAMA (entri pertama).
         Customer.Location primary = locs.get(0);
+        if (newUi) {
+            ((TextView) findViewById(R.id.btnNavigate)).setText(locs.size() > 1 && primary.name != null && !primary.name.isEmpty()
+                    ? "Navigasi ke " + primary.name : "Navigasi");
+        }
         findViewById(R.id.btnNavigate).setOnClickListener(v ->
                 navigateTo(customer.getName(), primary.name, primary.lat, primary.lng));
 
@@ -2519,11 +2759,15 @@ public class CustomerDetailActivity extends AppCompatActivity {
                 // Pratinjau foto lokasi langsung di baris (thumbnail, ketuk = layar penuh). Lokasi UTAMA
                 // tanpa foto lokasi memakai foto rumah pelanggan — sama dengan Preview antrean.
                 bindLocationThumbs(row.findViewById(R.id.llLocThumbs), locationPhotos(l, i == 0 ? customer : null));
-                list.addView(row);
+                // Satu lokasi: tombol Navigasi besar di atas sudah menuju titik yang sama.
+                if (newUi && locs.size() == 1) row.findViewById(R.id.btnLocNav).setVisibility(View.GONE);
+                // Teksnya lebih besar: badge disusun ke bawah supaya tak terjepit di layar sempit.
+                if (newUi) ((android.widget.LinearLayout) utama.getParent()).setOrientation(android.widget.LinearLayout.VERTICAL);
+                list.addView(readable(row));
             }
         }
 
-        if (mapLoaded) return;
+        if (mapLoaded || (newUi && !secOpen[CustomerDetailSections.LOKASI])) return;
         mapLoaded = true;
 
         WebSettings ws = webMap.getSettings();

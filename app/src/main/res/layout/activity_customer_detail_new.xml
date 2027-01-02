@@ -1,0 +1,693 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Detail Pelanggan TAMPILAN BARU (CustomerDetailActivity.K_NEW_DETAIL_UI). Id-nya sama dengan
+     activity_customer_detail supaya kode pengisinya satu; btnHapus tak ada di sini, pindah ke menu titik tiga. -->
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/gj_canvas">
+
+    <com.google.android.material.appbar.AppBarLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <androidx.appcompat.widget.Toolbar
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/actionBarSize"
+            android:background="?attr/colorPrimary"
+            android:titleTextColor="@color/white"
+            app:navigationIcon="@drawable/ic_arrow_back"
+            app:title="@string/detail_pelanggan" />
+    </com.google.android.material.appbar.AppBarLayout>
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/detailScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <!-- Siapa orangnya, tanda penting, galon dipinjam, hutang, lalu aksi utama. -->
+            <com.google.android.material.card.MaterialCardView style="@style/CustDetailCard">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.imageview.ShapeableImageView
+                            android:id="@+id/ivFoto"
+                            android:layout_width="64dp"
+                            android:layout_height="64dp"
+                            android:background="@color/grey_light"
+                            android:scaleType="centerCrop"
+                            android:src="@android:drawable/ic_menu_gallery"
+                            app:shapeAppearanceOverlay="@style/CircleImageView"
+                            app:strokeColor="@color/gj_divider"
+                            app:strokeWidth="1dp" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvNama"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/gj_text_primary"
+                                android:textSize="20sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvTelepon"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:textColor="@color/gj_text_secondary"
+                                android:textSize="16sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvIssueBanner"
+                        style="@style/CustDetailSign"
+                        android:backgroundTint="@color/gj_danger_bg"
+                        android:textColor="@color/gj_danger_text" />
+
+                    <TextView
+                        android:id="@+id/tvPriority"
+                        style="@style/CustDetailSign"
+                        android:backgroundTint="@color/gj_warning_bg"
+                        android:textColor="@color/gj_warning_text" />
+
+                    <TextView
+                        android:id="@+id/tvDynamicPriority"
+                        style="@style/CustDetailSign"
+                        android:backgroundTint="@color/gj_purple_tint"
+                        android:textColor="@color/gj_purple_glyph" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
+
+                        <!-- Ketuk = koreksi (admin langsung, staf mengajukan). -->
+                        <LinearLayout
+                            android:id="@+id/cardSaldoGalon"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_queue_label"
+                            android:backgroundTint="@color/gj_primary_container"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:orientation="vertical"
+                            android:padding="12dp">
+
+                            <TextView
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp"
+                                android:text="Galon dipinjam"
+                                android:textColor="@color/gj_on_primary_container" />
+
+                            <TextView
+                                android:id="@+id/tvSaldoGalon"
+                                style="@style/CustDetailValue"
+                                android:text="0"
+                                android:textColor="@color/gj_on_primary_container"
+                                android:textSize="22sp" />
+
+                            <TextView
+                                android:id="@+id/tvSaldoGalonLabel"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp"
+                                android:text="Ketuk untuk koreksi"
+                                android:textColor="@color/gj_on_primary_container" />
+                        </LinearLayout>
+
+                        <!-- Ketuk = buka kelompok Uang. -->
+                        <LinearLayout
+                            android:id="@+id/tileHutang"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_queue_label"
+                            android:backgroundTint="@color/gj_fill_subtle"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:orientation="vertical"
+                            android:padding="12dp">
+
+                            <TextView
+                                android:id="@+id/tvTileHutangLabel"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp"
+                                android:text="Hutang" />
+
+                            <TextView
+                                android:id="@+id/tvTileHutang"
+                                style="@style/CustDetailValue"
+                                android:layout_width="match_parent"
+                                android:maxLines="1"
+                                android:text="Rp 0"
+                                android:textSize="20sp"
+                                app:autoSizeMaxTextSize="20sp"
+                                app:autoSizeMinTextSize="14sp"
+                                app:autoSizeTextType="uniform" />
+
+                            <TextView
+                                android:id="@+id/tvTileHutangHint"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp"
+                                android:text="Ketuk untuk rincian" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnWhatsapp"
+                            style="@style/CustDetailButton"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="2"
+                            android:minHeight="52dp"
+                            android:text="Chat"
+                            android:textColor="@color/gj_success_text"
+                            app:backgroundTint="@color/gj_green_tint"
+                            app:icon="@drawable/gj_ic_chat"
+                            app:iconTint="@color/gj_success_text" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTransaksiBaru"
+                            style="@style/CustDetailButton"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="3"
+                            android:minHeight="52dp"
+                            android:text="Transaksi baru" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnEdit"
+                        style="@style/CustDetailButton.Outlined"
+                        android:text="Edit data pelanggan" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- RINGKASAN -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardRingkasan"
+                style="@style/CustDetailCard">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/headRingkasan"
+                        layout="@layout/view_customer_section_header" />
+
+                    <LinearLayout
+                        android:id="@+id/bodyRingkasan"
+                        style="@style/CustDetailBody">
+
+                        <!-- Catatan order ikut ke tiap transaksi baru. Ketuk = ubah. -->
+                        <TextView
+                            android:id="@+id/tvCatatanOrder"
+                            style="@style/CustDetailSign"
+                            android:layout_marginTop="0dp"
+                            android:background="@drawable/bg_queue_note"
+                            android:textColor="#4D3500"
+                            android:textSize="15sp"
+                            android:visibility="visible" />
+
+                        <LinearLayout
+                            android:id="@+id/cardLastOrder"
+                            style="@style/CustDetailBlock"
+                            android:visibility="gone">
+
+                            <TextView
+                                style="@style/CustDetailTitle"
+                                android:text="Transaksi terakhir" />
+
+                            <TextView
+                                android:id="@+id/tvLastOrderHead"
+                                style="@style/CustDetailText"
+                                android:textColor="@color/gj_text_primary" />
+
+                            <HorizontalScrollView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:scrollbars="none">
+
+                                <LinearLayout
+                                    android:id="@+id/lastOrderBadges"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal" />
+                            </HorizontalScrollView>
+
+                            <TextView
+                                android:id="@+id/tvLastOrderMeta"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="6dp" />
+                        </LinearLayout>
+
+                        <!-- Hanya muncul saat terhubung server dan sudah pernah belanja. -->
+                        <LinearLayout
+                            android:id="@+id/cardLifetime"
+                            style="@style/CustDetailBlock"
+                            android:visibility="gone">
+
+                            <TextView
+                                style="@style/CustDetailTitle"
+                                android:text="Total belanja seumur hidup" />
+
+                            <TextView
+                                android:id="@+id/tvLifetimeTotal"
+                                style="@style/CustDetailValue"
+                                android:layout_marginTop="2dp"
+                                android:text="Rp 0" />
+
+                            <TextView
+                                android:id="@+id/tvLifetimeMeta"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvAfiliasi"
+                            style="@style/CustDetailText"
+                            android:layout_marginTop="12dp"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/tvOrigin"
+                            style="@style/CustDetailText"
+                            android:layout_marginTop="8dp"
+                            android:visibility="gone" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnKembalikanGalonBeli"
+                            style="@style/CustDetailButton.Outlined"
+                            android:layout_marginTop="12dp"
+                            android:text="Kembalikan galon beli" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- UANG -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardUang"
+                style="@style/CustDetailCard">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/headUang"
+                        layout="@layout/view_customer_section_header" />
+
+                    <LinearLayout
+                        android:id="@+id/bodyUang"
+                        style="@style/CustDetailBody">
+
+                        <LinearLayout
+                            android:id="@+id/cardHutang"
+                            style="@style/CustDetailBlock"
+                            android:layout_marginTop="0dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    style="@style/CustDetailTitle"
+                                    android:layout_width="0dp"
+                                    android:layout_weight="1"
+                                    android:text="Hutang" />
+
+                                <TextView
+                                    android:id="@+id/tvHutangSisa"
+                                    style="@style/CustDetailValue"
+                                    android:text="Rp 0" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvHutangRiwayat"
+                                style="@style/CustDetailText" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnBayarHutang"
+                                style="@style/CustDetailButton"
+                                android:text="Catat pembayaran" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnCatatHutang"
+                                style="@style/CustDetailButton.Outlined"
+                                android:text="Tambah hutang" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/cardCashback"
+                            style="@style/CustDetailBlock"
+                            android:layout_marginTop="20dp"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    style="@style/CustDetailTitle"
+                                    android:layout_width="0dp"
+                                    android:layout_weight="1"
+                                    android:text="Saldo cashback" />
+
+                                <TextView
+                                    android:id="@+id/tvCashbackSaldo"
+                                    style="@style/CustDetailValue"
+                                    android:text="Rp 0" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tvCashbackInfo"
+                                style="@style/CustDetailText" />
+
+                            <LinearLayout
+                                android:id="@+id/llCashback"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:baselineAligned="false"
+                                android:divider="@drawable/space_8dp"
+                                android:orientation="horizontal"
+                                android:showDividers="middle">
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnAddCashback"
+                                    style="@style/CustDetailButton.Outlined"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:text="Beri cashback" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnCashbackHistory"
+                                    style="@style/CustDetailButton.Outlined"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:text="Riwayat cashback" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/cardGift"
+                            style="@style/CustDetailBlock"
+                            android:layout_marginTop="20dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                style="@style/CustDetailTitle"
+                                android:text="Gift pelanggan" />
+
+                            <LinearLayout
+                                android:id="@+id/llGifts"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:orientation="vertical" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:baselineAligned="false"
+                                android:divider="@drawable/space_8dp"
+                                android:orientation="horizontal"
+                                android:showDividers="middle">
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnAddGift"
+                                    style="@style/CustDetailButton.Outlined"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:text="Tambah gift" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnGiftHistory"
+                                    style="@style/CustDetailButton.Outlined"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:text="Riwayat gift" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/cardPricelist"
+                            style="@style/CustDetailBlock"
+                            android:layout_marginTop="20dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                style="@style/CustDetailTitle"
+                                android:text="Daftar harga pelanggan ini" />
+
+                            <LinearLayout
+                                android:id="@+id/pricelistRows"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:orientation="vertical" />
+
+                            <TextView
+                                android:id="@+id/tvPricelistNote"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="6dp"
+                                android:visibility="gone" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- LOKASI -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardLokasi"
+                style="@style/CustDetailCard">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/headLokasi"
+                        layout="@layout/view_customer_section_header" />
+
+                    <LinearLayout
+                        android:id="@+id/bodyLokasi"
+                        style="@style/CustDetailBody">
+
+                        <TextView
+                            style="@style/CustDetailTitle"
+                            android:text="Alamat" />
+
+                        <TextView
+                            android:id="@+id/tvAlamat"
+                            style="@style/CustDetailText"
+                            android:textSize="15sp" />
+
+                        <!-- Pelanggan tanpa koordinat: foto rumahnya tetap terlihat di sini. -->
+                        <LinearLayout
+                            android:id="@+id/boxNoLocation"
+                            style="@style/CustDetailBlock"
+                            android:visibility="gone">
+
+                            <TextView
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp"
+                                android:text="Lokasi di peta belum ditandai. Tambahkan lewat Edit data pelanggan." />
+
+                            <LinearLayout
+                                android:id="@+id/llHousePhotos"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/cardMap"
+                            style="@style/CustDetailBlock"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/tvLocationTitle"
+                                style="@style/CustDetailTitle"
+                                android:text="Lokasi Pelanggan" />
+
+                            <WebView
+                                android:id="@+id/webMap"
+                                android:layout_width="match_parent"
+                                android:layout_height="200dp"
+                                android:layout_marginTop="8dp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnNavigate"
+                                style="@style/CustDetailButton"
+                                android:text="Navigasi"
+                                app:icon="@android:drawable/ic_menu_directions" />
+
+                            <LinearLayout
+                                android:id="@+id/locationsList"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:orientation="vertical" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- RIWAYAT -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardRiwayat"
+                style="@style/CustDetailCard">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/headRiwayat"
+                        layout="@layout/view_customer_section_header" />
+
+                    <LinearLayout
+                        android:id="@+id/bodyRiwayat"
+                        style="@style/CustDetailBody">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnWaHistory"
+                            style="@style/CustDetailButton.Outlined"
+                            android:layout_marginTop="0dp"
+                            android:layout_marginBottom="12dp"
+                            android:text="Riwayat chat WA"
+                            android:visibility="gone" />
+
+                        <!-- Hanya admin/marketing/spv. -->
+                        <LinearLayout
+                            android:id="@+id/cardDeliveryMetric"
+                            style="@style/CustDetailBlock"
+                            android:layout_marginTop="0dp"
+                            android:layout_marginBottom="12dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                style="@style/CustDetailTitle"
+                                android:text="Rata-rata waktu pengiriman" />
+
+                            <TextView
+                                android:id="@+id/tvDeliveryAvg"
+                                style="@style/CustDetailValue"
+                                android:layout_marginTop="2dp"
+                                android:text="-" />
+
+                            <TextView
+                                android:id="@+id/tvDeliveryCount"
+                                style="@style/CustDetailText"
+                                android:layout_marginTop="0dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvHistoryHeader"
+                                style="@style/CustDetailTitle"
+                                android:layout_width="0dp"
+                                android:layout_weight="1"
+                                android:text="@string/histori_transaksi" />
+
+                            <TextView
+                                android:id="@+id/tvHistoryMore"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:background="?attr/selectableItemBackground"
+                                android:gravity="center"
+                                android:minHeight="48dp"
+                                android:paddingStart="12dp"
+                                android:text="Selengkapnya ›"
+                                android:textColor="?attr/colorPrimary"
+                                android:textSize="15sp"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvHistoryNote"
+                            style="@style/CustDetailText"
+                            android:visibility="gone" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvTransactions"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:nestedScrollingEnabled="false" />
+
+                        <TextView
+                            android:id="@+id/tvEmptyHistory"
+                            style="@style/CustDetailText"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/belum_ada_transaksi"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+</androidx.coordinatorlayout.widget.CoordinatorLayout>
