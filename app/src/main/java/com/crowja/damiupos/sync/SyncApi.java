@@ -1390,9 +1390,12 @@ public class SyncApi {
         return post(cfg.getBaseUrl() + "/api/escalations/" + android.net.Uri.encode(uuid) + "/resolve", b, cfg.getToken(), staffUuid);
     }
 
-    /** Masalah yang wajib dijawab staf ini sebelum Pulang: {@code {required, note_min, staff[], items[]}}. */
-    public JSONObject issueDuty(@Nullable String staffUuid) throws Exception {
-        return get(cfg.getBaseUrl() + "/api/masalah/wajib", cfg.getToken(), staffUuid, 20);
+    /**
+     * Masalah yang wajib dijawab staf ini sebelum Pulang, termasuk yang hari ini tak ada penanggung jawabnya:
+     * {@code {required, note_min, staff[], items[]}}. fromMenu = dibuka sendiri, hanya masalah miliknya.
+     */
+    public JSONObject issueDuty(@Nullable String staffUuid, boolean fromMenu) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/masalah/wajib" + (fromMenu ? "?dari=menu" : ""), cfg.getToken(), staffUuid, 20);
     }
 
     /** Chat terakhir satu masalah; server membacanya langsung dari WhatsApp, jadi bisa beberapa detik. */

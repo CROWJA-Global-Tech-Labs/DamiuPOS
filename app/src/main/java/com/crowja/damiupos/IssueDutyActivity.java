@@ -51,7 +51,8 @@ import java.util.Map;
 
 /**
  * 📋 Wizard "Bereskan Masalah": masalah yang wajib diselesaikan staf ini, satu per satu, dengan ringkasan dan chat-nya,
- * lalu dijawab "sudah selesai" atau "selesaikan besok". Daftarnya dihitung server ({@code /api/masalah/wajib}).
+ * lalu dijawab "sudah selesai" atau "selesaikan besok". Daftarnya dihitung server ({@code /api/masalah/wajib}); saat Pulang
+ * ikut memuat masalah yang hari ini tak ada penanggung jawabnya, supaya tak ada yang terlewat.
  *
  * <p>{@link #EXTRA_REQUIRED} = dibuka oleh tombol Pulang: RESULT_OK berarti semua sudah dijawab (atau memang tak ada),
  * selain itu Pulang batal. Tanpa itu dibuka dari menu Masalah dan boleh ditutup kapan saja.</p>
@@ -163,7 +164,7 @@ public class IssueDutyActivity extends AppCompatActivity {
 
     private void load() {
         footer.setVisibility(View.GONE);
-        step.setText(required ? "Memeriksa masalahmu sebelum pulang…" : "Memuat masalahmu…");
+        step.setText(required ? "Memeriksa masalah sebelum pulang…" : "Memuat masalahmu…");
         bar.setIndeterminate(true);
         body.removeAllViews();
         new Thread(() -> {
@@ -171,7 +172,7 @@ public class IssueDutyActivity extends AppCompatActivity {
             int code = 0;
             String msg = null;
             try {
-                res = new SyncApi(cfg).issueDuty(staffUuid);
+                res = new SyncApi(cfg).issueDuty(staffUuid, !required);
             } catch (SyncApi.SyncException e) {
                 code = e.code;
                 msg = e.serverMessage();
@@ -252,7 +253,7 @@ public class IssueDutyActivity extends AppCompatActivity {
         scroll.scrollTo(0, 0);
 
         if (required && answered == 0) {
-            body.addView(text("Sebelum pulang, jawab dulu semua masalah yang jadi tanggung jawabmu. Baca ringkasan dan chat-nya. Kalau belum jelas, tanya konsumen atau staf lain.", 13f, C_MUTED));
+            body.addView(text("Sebelum pulang, jawab dulu masalahmu, juga masalah yang hari ini belum ada yang menangani. Baca ringkasan dan chat-nya. Kalau belum jelas, tanya konsumen atau staf lain.", 13f, C_MUTED));
         }
 
         LinearLayout head = card(0xFFFFF8E1, 0xFFEF6C00);
@@ -267,14 +268,27 @@ public class IssueDutyActivity extends AppCompatActivity {
         }
         int delays = o.optInt("delays", 0);
         if (delays > 0) head.addView(bold("⏰ Sudah ditunda " + delays + " kali", 13f, C_RED));
+        String shared = IssueDutyLogic.sharedText(str(o, "shared"));
+        if (!shared.isEmpty()) head.addView(text("🙋 " + shared, 13f, C_TEXT));
         body.addView(head);
+
+        String about = str(o, "about");
+        if (!about.isEmpty()) {
+            LinearLayout what = section("ℹ️ Ini soal apa?");
+            what.addView(text(about, 15f, C_TEXT));
+            String doneWhen = str(o, "done_when");
+            if (!doneWhen.isEmpty()) what.addView(bold("✅ " + doneWhen, 14f, C_GREEN));
+            String onlyLater = str(o, "only_later");
+            if (!onlyLater.isEmpty()) what.addView(bold("🔒 " + onlyLater, 14f, C_RED));
+        }
 
         LinearLayout sum = section("📋 Ringkasan masalah");
         List<String> points = strings(o.optJSONArray("summary"));
         sum.addView(text(points.isEmpty() ? "Belum ada ringkasan dari Agen AI. Baca chat di bawah untuk tahu masalahnya." : bullets(points), 15f, C_TEXT));
         String brief = str(o, "brief");
         if (!brief.isEmpty()) {
-            sum.addView(bold("Ringkasan chat", 13f, C_MUTED));
+            String briefTitle = str(o, "brief_title");
+            sum.addView(bold(briefTitle.isEmpty() ? "Keterangan tambahan" : briefTitle, 13f, C_MUTED));
             sum.addView(text(brief, 14f, C_TEXT));
         }
 
@@ -425,10 +439,11 @@ public class IssueDutyActivity extends AppCompatActivity {
     private void setChatReady(boolean ready) {
         chatReady = ready;
         boolean on = chatReady && !sending;
-        btnDone.setEnabled(on);
+        boolean done = on && !items.isEmpty() && str(items.get(0), "only_later").isEmpty();   // uang orang lain: hanya bisa ditunda
+        btnDone.setEnabled(done);
         btnLater.setEnabled(on);
         btnSkip.setEnabled(!sending);
-        btnDone.setAlpha(on ? 1f : 0.5f);
+        btnDone.setAlpha(done ? 1f : 0.5f);
         btnLater.setAlpha(on ? 1f : 0.5f);
     }
 
@@ -501,7 +516,7 @@ public class IssueDutyActivity extends AppCompatActivity {
         if (items.isEmpty()) return;
         final JSONObject o = items.get(0);
         LinearLayout box = dialogBox();
-        box.addView(text("Masalahnya tetap terbuka atas namamu dan ditanyakan lagi besok.", 14f, C_MUTED));
+        box.addView(text(IssueDutyLogic.laterText(!str(o, "shared").isEmpty()), 14f, C_MUTED));
         box.addView(bold("Kenapa baru bisa besok?", 14f, C_TEXT));
         final EditText note = input("Misalnya: konsumen baru di rumah besok pagi", 3);
         note.setText(draft(o));
