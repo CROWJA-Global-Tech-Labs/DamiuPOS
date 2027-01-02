@@ -226,6 +226,23 @@ public class SyncApi {
         return post(cfg.getBaseUrl() + "/api/galon-corrections", body, cfg.getToken());
     }
 
+    /** Galon yang DIBELI konsumen & belum dikembalikan: {available, total, pending, unpriced, debt, lots:[{tanggal, qty, price}]}. */
+    public JSONObject bottleReturns(String customerUuid) throws Exception {
+        return get(bottleReturnsUrl(customerUuid), cfg.getToken());
+    }
+
+    /**
+     * Catat pengembalian galon beli: {uuid (kunci idempoten), qty, shown_amount, note, requester_name, requester_staff_uuid}.
+     * Server membuat Galon Kembali + Pengeluaran milik HP ini. 409 bila harganya berbeda dari yang tampil, 422 bila sisanya kurang.
+     */
+    public JSONObject returnBottles(String customerUuid, JSONObject body) throws Exception {
+        return post(bottleReturnsUrl(customerUuid), body, cfg.getToken());
+    }
+
+    private String bottleReturnsUrl(String customerUuid) throws Exception {
+        return cfg.getBaseUrl() + "/api/customers/" + java.net.URLEncoder.encode(customerUuid, "UTF-8") + "/bottle-returns";
+    }
+
     /**
      * Ajukan VOID sebuah transaksi antrian delivery (+alasan wajib). Server membuat permintaan
      * PENDING dan mengirim link persetujuan ke email izin void; transaksi baru dibatalkan

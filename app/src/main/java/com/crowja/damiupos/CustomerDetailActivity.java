@@ -154,6 +154,7 @@ public class CustomerDetailActivity extends AppCompatActivity {
         webMap = findViewById(R.id.webMap);
         tvSaldoGalon = findViewById(R.id.tvSaldoGalon);
         findViewById(R.id.cardSaldoGalon).setOnClickListener(v -> showKoreksiPinjamDialog());
+        findViewById(R.id.btnKembalikanGalonBeli).setOnClickListener(v -> showKembalikanGalonBeli());
         cardHutang = findViewById(R.id.cardHutang);
         tvHutangSisa = findViewById(R.id.tvHutangSisa);
         tvHutangRiwayat = findViewById(R.id.tvHutangRiwayat);
@@ -649,6 +650,22 @@ public class CustomerDetailActivity extends AppCompatActivity {
                     loadData();
                 })
                 .show();
+    }
+
+    /** 🍶 Galon yang dulu DIBELI konsumen dikembalikan; uangnya sebesar harga belinya dan masuk Pengeluaran. */
+    private void showKembalikanGalonBeli() {
+        if (currentCustomer == null) return;
+        if (CustomerDao.UMUM_NAME.equalsIgnoreCase(
+                currentCustomer.getName() != null ? currentCustomer.getName().trim() : "")) {
+            Toast.makeText(this, "Pembelian galon Pelanggan Umum tidak dicatat per orang", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!canDeleteCustomer() && !canRequestPinjamCorrection()) {
+            Toast.makeText(this, "Peran Anda tidak boleh mencatat pengembalian galon", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        KembalikanGalonBeliDialog.show(this, customerDao.getSyncUuidById(customerId),
+                currentCustomer.getName() != null ? currentCustomer.getName() : "Konsumen", this::loadData);
     }
 
     private void showFlagProblemDialog() {

@@ -301,6 +301,19 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- Galon yang DIBELI konsumen dikembalikan, uangnya sebesar harga belinya (KembalikanGalonBeliDialog). -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnKembalikanGalonBeli"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:layout_marginTop="8dp"
+                android:text="🍶 Kembalikan Galon Beli"
+                android:textAllCaps="false"
+                android:textSize="13sp"
+                app:cornerRadius="10dp" />
+
             <!-- TOTAL BELANJA SEUMUR HIDUP: JUAL selesai lintas SEMUA salinan/perangkat orang ini (server
                  order-insights → lifetime, CustomerLifetime::totals). Gone bila belum terhubung server,
                  offline, kunci tak ada, atau belum pernah belanja. Diisi CustomerDetailActivity#bindLifetime. -->
