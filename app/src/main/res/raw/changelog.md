@@ -8,6 +8,14 @@ Brand: by FREZ Tech & Innovation Labs.
 - **Analisa & Prediksi pindah ke web dashboard**: metrik penjualan 30 hari, prediksi order air baku/segel/tutup, serta biaya & laba per galon kini dihitung & ditampilkan di dashboard online (menu **Analisa & Prediksi**), bukan lagi di HP. Liter/galon diatur dari **Konfigurasi** dashboard.
 - **Provisioning saat setup awal**: HP baru bisa langsung terhubung ke cabang dengan **Scan QR** dari dashboard di layar setup awal.
 
+## Versi 1.4.455: Ditanya Saat Masuk
+
+- **Masuk**: kalau di hari kerja terakhir tombol Pulang tidak ditekan, masalah yang terlewat ditanyakan dulu sebelum mulai kerja, lengkap dengan ringkasan dan chat-nya.
+- Jawabannya **Sudah selesai** atau **Kerjakan hari ini**. Yang dipilih untuk hari ini ditanyakan lagi saat Pulang.
+- Hanya masalahmu sendiri. Yang selalu menekan Pulang tidak ditanya apa-apa saat Masuk.
+- Tidak ada sinyal? Tetap bisa mulai kerja, dan ditanyakan lagi begitu HP tersambung.
+- Butuh DAMIUPOS-Online terbaru.
+
 ## Versi 1.4.454: Rit Lebih Cepat Jalan
 
 - **▶ Jalankan** cukup 2 ketukan dari layar Pesanan. Daftar pelanggan, muatan, dan jaraknya ada di satu lembar. Tekan saat galon sudah dimuat dan siap berangkat, karena dua pelanggan pertama langsung dikabari.

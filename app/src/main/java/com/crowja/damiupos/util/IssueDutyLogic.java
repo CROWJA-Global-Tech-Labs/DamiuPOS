@@ -9,6 +9,11 @@ public final class IssueDutyLogic {
 
     public static final String DONE = "selesai";
     public static final String LATER = "besok";
+    /** Hanya saat Masuk. */
+    public static final String TODAY = "hari_ini";
+
+    /** Belum tahu ada masalah terlewat atau tidak: server belum terjangkau. */
+    public static final int UNKNOWN = -1;
 
     public static final String WITH_CUSTOMER = "konsumen";
     public static final String WITH_STAFF = "staf";
@@ -28,6 +33,22 @@ public final class IssueDutyLogic {
     /** Gagal memuat daftarnya saat Pulang: server lama yang belum punya wizard tak boleh menahan orang pulang. */
     public static boolean passOnError(int httpCode) {
         return httpCode == 404;
+    }
+
+    /** Masalah terlewat yang harus ditanyakan saat Masuk. Server lama tak mengenal "saat: masuk" dan mengirim daftar Pulang. */
+    public static int missedCount(@Nullable String when, boolean required, int items) {
+        return "masuk".equals(when) && required ? items : 0;
+    }
+
+    /** @param day hari kerja terakhir, "31 Des"; boleh kosong */
+    public static String missedIntro(@Nullable String day) {
+        String d = day == null || day.trim().isEmpty() ? "Di hari kerja terakhirmu" : "Di hari kerja terakhirmu (" + day.trim() + ")";
+        return d + " tombol Pulang tidak ditekan di HP, jadi masalah ini belum kamu jawab. Jawab dulu sebelum mulai kerja. "
+                + "Sudah beres? Pilih Sudah selesai. Belum? Pilih Kerjakan hari ini.";
+    }
+
+    public static String missedLeaveText(int left) {
+        return "Masih ada " + left + " masalah yang terlewat. Kalau belum sempat dibereskan, pilih Kerjakan hari ini.";
     }
 
     public static String progress(int answered, int total) {

@@ -55,6 +55,16 @@ public class IssueDutyLogicTest {
     }
 
     @Test
+    public void masukAsksOnlyWhatTheServerMarkedAsMissed() {
+        assertEquals(3, IssueDutyLogic.missedCount("masuk", true, 3));
+        assertEquals(0, IssueDutyLogic.missedCount("masuk", false, 3));   // kewajibannya dimatikan di web
+        assertEquals(0, IssueDutyLogic.missedCount("", true, 3));         // server lama mengirim daftar Pulang
+        assertEquals(0, IssueDutyLogic.missedCount(null, true, 3));
+        assertTrue(IssueDutyLogic.missedIntro("31 Des").startsWith("Di hari kerja terakhirmu (31 Des) tombol Pulang"));
+        assertTrue(IssueDutyLogic.missedIntro(" ").startsWith("Di hari kerja terakhirmu tombol Pulang"));
+    }
+
+    @Test
     public void textsStayReadable() {
         assertEquals("Masalah 1 dari 3", IssueDutyLogic.progress(0, 3));
         assertEquals("Masalah 3 dari 3", IssueDutyLogic.progress(3, 3));

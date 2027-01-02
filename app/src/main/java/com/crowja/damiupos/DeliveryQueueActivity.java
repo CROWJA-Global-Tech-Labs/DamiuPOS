@@ -3003,6 +3003,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       super.onResume();
       if (this.applyGuidedToggle()) return;
       this.bindDepotNotice();
+      IssueDutyActivity.askMissed(this);
       ArmadaPicker.askIfNeeded(this);   // HP Pengiriman Terpandu tak pernah singgah di beranda
       if (this.dataGateTrxId > 0L) this.findViewById(android.R.id.content).post(this::resumeDataGate);
       SettingsDao lateCfg = new SettingsDao(DatabaseHelper.getInstance(this));

@@ -1,5 +1,6 @@
 package com.crowja.damiupos;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -7,6 +8,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
@@ -44,6 +47,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -56,10 +60,17 @@ import java.util.Map;
  *
  * <p>{@link #EXTRA_REQUIRED} = dibuka oleh tombol Pulang: RESULT_OK berarti semua sudah dijawab (atau memang tak ada),
  * selain itu Pulang batal. Tanpa itu dibuka dari menu Masalah dan boleh ditutup kapan saja.</p>
+ *
+ * <p>{@link #EXTRA_MASUK} = sesudah absen Masuk ({@link #askMissed}), bagi yang terakhir kerja tidak menekan Pulang:
+ * jawabannya "sudah selesai" atau "kerjakan hari ini", dan layarnya tak bisa dilewati selama ada sinyal.</p>
  */
 public class IssueDutyActivity extends AppCompatActivity {
 
     public static final String EXTRA_REQUIRED = "issue_duty_required";
+    /** Dibuka sesudah absen Masuk: masalah yang terlewat karena terakhir kerja tidak menekan Pulang. */
+    public static final String EXTRA_MASUK = "issue_duty_masuk";
+    /** Jeda sebelum mencoba lagi bila server tak terjangkau, supaya tak diulang di tiap buka layar. */
+    private static final long MISSED_RETRY_MS = 60_000L;
 
     private static final int C_TEXT = 0xFF212121;
     private static final int C_MUTED = 0xFF616161;
@@ -71,7 +82,15 @@ public class IssueDutyActivity extends AppCompatActivity {
 
     private SyncSettings cfg;
     private String staffUuid;
+    private static boolean missedChecking;
+    private static long missedFailedAt;
+
     private boolean required;
+    /** Mode Masuk; {@link #required} juga benar. */
+    private boolean masuk;
+    private String lastDay = "";
+    /** Jawaban terakhir gagal terkirim karena internet: di mode Masuk ini satu-satunya jalan untuk kerja dulu. */
+    private boolean offline;
     private int noteMin = IssueDutyLogic.NOTE_MIN;
 
     private final List<JSONObject> items = new ArrayList<>();
@@ -105,12 +124,53 @@ public class IssueDutyActivity extends AppCompatActivity {
         return new Intent(ctx, IssueDutyActivity.class).putExtra(EXTRA_REQUIRED, true);
     }
 
+    /**
+     * Dari onResume layar utama: sesudah absen Masuk, tanyakan masalah yang terlewat. Diperiksa di latar belakang dulu,
+     * jadi yang tak punya masalah terlewat tak melihat apa-apa. Tanpa sinyal: dicoba lagi begitu tersambung.
+     */
+    public static void askMissed(Activity a) {
+        final SettingsDao dao = new SettingsDao(DatabaseHelper.getInstance(a));
+        final SyncSettings cfg = new SyncSettings(dao);
+        final long uid = dao.getCurrentUserId();
+        if (uid <= 0 || cfg.getMissedDutyUser() != uid || missedChecking || !needed(a)) return;
+        if (!dao.getDeliveryRunningTrxIds().isEmpty()) return;   // sudah di jalan: jangan menutup layar antar
+        if (System.currentTimeMillis() - missedFailedAt < MISSED_RETRY_MS) return;
+        final String staff = LocationReporter.currentStaffUuid(a);
+        final WeakReference<Activity> ref = new WeakReference<>(a);
+        missedChecking = true;
+        new Thread(() -> {
+            int found = IssueDutyLogic.UNKNOWN;
+            try {
+                found = missedCount(new SyncApi(cfg).issueDutyMissed(staff));
+            } catch (SyncApi.SyncException e) {
+                if (IssueDutyLogic.passOnError(e.code)) found = 0;
+            } catch (Exception ignored) {   // tanpa sinyal
+            }
+            final int n = found;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                missedChecking = false;
+                if (n == IssueDutyLogic.UNKNOWN) missedFailedAt = System.currentTimeMillis();
+                if (n == 0 && cfg.getMissedDutyUser() == uid) cfg.setMissedDutyUser(0);
+                Activity now = ref.get();
+                if (n <= 0 || now == null || now.isFinishing() || now.isDestroyed() || dao.getCurrentUserId() != uid) return;
+                now.startActivity(new Intent(now, IssueDutyActivity.class).putExtra(EXTRA_REQUIRED, true).putExtra(EXTRA_MASUK, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            });
+        }, "masalah-masuk").start();
+    }
+
+    private static int missedCount(JSONObject res) {
+        JSONArray a = res.optJSONArray("items");
+        return IssueDutyLogic.missedCount(res.optString("saat"), res.optBoolean("required", false), a == null ? 0 : a.length());
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         cfg = new SyncSettings(new SettingsDao(DatabaseHelper.getInstance(this)));
         staffUuid = LocationReporter.currentStaffUuid(this);
         required = getIntent().getBooleanExtra(EXTRA_REQUIRED, false);
+        masuk = getIntent().getBooleanExtra(EXTRA_MASUK, false);
         setTitle("📋 Bereskan Masalah");
         if (getSupportActionBar() != null) getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         setContentView(buildRoot());
@@ -149,6 +209,15 @@ public class IssueDutyActivity extends AppCompatActivity {
             finish();
             return;
         }
+        if (masuk) {
+            AlertDialog.Builder b = new AlertDialog.Builder(this)
+                    .setTitle("Jawab dulu, ya")
+                    .setMessage(IssueDutyLogic.missedLeaveText(items.size()))
+                    .setPositiveButton("Lanjut jawab", null);
+            if (offline) b.setNegativeButton("Tidak ada sinyal, kerja dulu", (d, w) -> workFirst());
+            b.show();
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Batal pulang?")
                 .setMessage("Masih ada " + items.size() + " masalah yang belum kamu jawab. Yang sudah dijawab tetap tersimpan.")
@@ -160,11 +229,18 @@ public class IssueDutyActivity extends AppCompatActivity {
                 .show();
     }
 
+    /** Mode Masuk tanpa sinyal: mulai kerja, lalu ditanyakan lagi begitu tersambung. */
+    private void workFirst() {
+        missedFailedAt = System.currentTimeMillis();
+        setResult(RESULT_CANCELED);
+        finish();
+    }
+
     // ------------------------------------------------------------------ memuat
 
     private void load() {
         footer.setVisibility(View.GONE);
-        step.setText(required ? "Memeriksa masalah sebelum pulang…" : "Memuat masalahmu…");
+        step.setText(masuk ? "Memeriksa masalah yang terlewat…" : required ? "Memeriksa masalah sebelum pulang…" : "Memuat masalahmu…");
         bar.setIndeterminate(true);
         body.removeAllViews();
         new Thread(() -> {
@@ -172,7 +248,8 @@ public class IssueDutyActivity extends AppCompatActivity {
             int code = 0;
             String msg = null;
             try {
-                res = new SyncApi(cfg).issueDuty(staffUuid, !required);
+                SyncApi api = new SyncApi(cfg);
+                res = masuk ? api.issueDutyMissed(staffUuid) : api.issueDuty(staffUuid, !required);
             } catch (SyncApi.SyncException e) {
                 code = e.code;
                 msg = e.serverMessage();
@@ -200,7 +277,8 @@ public class IssueDutyActivity extends AppCompatActivity {
             if (o != null && !str(o, "key").isEmpty()) items.add(o);
         }
         staffNames.addAll(strings(res.optJSONArray("staff")));
-        if (required && (!res.optBoolean("required", false) || items.isEmpty())) {
+        lastDay = str(res, "last_day");
+        if (masuk ? missedCount(res) == 0 : required && (!res.optBoolean("required", false) || items.isEmpty())) {
             pass();
             return;
         }
@@ -210,6 +288,7 @@ public class IssueDutyActivity extends AppCompatActivity {
     }
 
     private void pass() {
+        if (masuk) cfg.setMissedDutyUser(0);
         setResult(RESULT_OK);
         finish();
     }
@@ -221,12 +300,18 @@ public class IssueDutyActivity extends AppCompatActivity {
                 .setTitle("Tidak tersambung ke server")
                 .setCancelable(false)
                 .setPositiveButton("Coba lagi", (d, w) -> load())
-                .setNegativeButton(required ? "Batal pulang" : "Tutup", (d, w) -> {
+                .setNegativeButton(masuk ? "Kerja dulu" : required ? "Batal pulang" : "Tutup", (d, w) -> {
+                    if (masuk) {
+                        workFirst();
+                        return;
+                    }
                     setResult(RESULT_CANCELED);
                     finish();
                 });
         String why = serverMessage != null ? serverMessage : "Periksa internet HP ini.";
-        if (required) {
+        if (masuk) {
+            b.setMessage(why + "\n\nKalau memang tidak ada sinyal, kamu boleh mulai kerja. Masalah yang terlewat ditanyakan lagi begitu HP ini tersambung.");
+        } else if (required) {
             b.setMessage(why + "\n\nKalau memang tidak ada sinyal, kamu boleh pulang. Masalah yang belum dijawab tetap atas namamu dan ditanyakan lagi saat Pulang berikutnya.");
             b.setNeutralButton("Pulang tanpa sinyal", (d, w) -> pass());
         } else {
@@ -252,7 +337,9 @@ public class IssueDutyActivity extends AppCompatActivity {
         btnSkip.setVisibility(items.size() > 1 ? View.VISIBLE : View.GONE);
         scroll.scrollTo(0, 0);
 
-        if (required && answered == 0) {
+        if (masuk && answered == 0) {
+            body.addView(text(IssueDutyLogic.missedIntro(lastDay), 13f, C_MUTED));
+        } else if (required && answered == 0) {
             body.addView(text("Sebelum pulang, jawab dulu masalahmu, juga masalah yang hari ini belum ada yang menangani. Baca ringkasan dan chat-nya. Kalau belum jelas, tanya konsumen atau staf lain.", 13f, C_MUTED));
         }
 
@@ -536,6 +623,25 @@ public class IssueDutyActivity extends AppCompatActivity {
         d.show();
     }
 
+    /** Mode Masuk: dikerjakan hari ini. Rencananya boleh kosong, karena masih ditanyakan lagi saat Pulang. */
+    private void askToday() {
+        if (items.isEmpty()) return;
+        final JSONObject o = items.get(0);
+        LinearLayout box = dialogBox();
+        box.addView(text("Masalahnya tetap atas namamu dan ditanyakan lagi saat Pulang nanti.", 14f, C_MUTED));
+        box.addView(bold("Apa rencanamu? (boleh kosong)", 14f, C_TEXT));
+        final EditText note = input("Misalnya: siang ini kutelepon, lalu galonnya kutukar", 3);
+        note.setText(draft(o));
+        box.addView(note);
+        final AlertDialog d = new AlertDialog.Builder(this).setTitle("📌 Kerjakan hari ini").setView(wrap(box))
+                .setPositiveButton("Simpan", (x, w) -> send(o, IssueDutyLogic.TODAY, note.getText().toString(), new JSONObject()))
+                .setNegativeButton("Kembali", null).create();
+        d.setOnDismissListener(x -> {
+            if (items.contains(o)) drafts.put(str(o, "key"), note.getText().toString());
+        });
+        d.show();
+    }
+
     private void send(final JSONObject o, final String action, String note, final JSONObject b) {
         if (sending) return;
         sending = true;
@@ -544,19 +650,23 @@ public class IssueDutyActivity extends AppCompatActivity {
         new Thread(() -> {
             String err = null;
             boolean gone = false;
+            boolean noSignal = false;
             try {
-                b.put("key", str(o, "key")).put("action", action).put("note", note.trim()).put("via", required ? "pulang" : "hp");
+                b.put("key", str(o, "key")).put("action", action).put("note", note.trim()).put("via", masuk ? "masuk" : required ? "pulang" : "hp");
                 new SyncApi(cfg).issueDutyAnswer(b, staffUuid);
             } catch (SyncApi.SyncException e) {
                 gone = e.code == 404;   // masalahnya sudah dihapus dari server
                 err = e.serverMessage() != null ? e.serverMessage() : "Gagal menyimpan (kode " + e.code + ").";
             } catch (Exception e) {
                 err = "Gagal menyimpan. Periksa internet, lalu coba lagi.";
+                noSignal = true;
             }
+            final boolean fNoSignal = noSignal;
             final String fErr = gone ? null : err;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 sending = false;
+                offline = fNoSignal;
                 if (fErr != null) {
                     step.setText(IssueDutyLogic.progress(answered, total));
                     setChatReady(chatReady);
@@ -584,7 +694,7 @@ public class IssueDutyActivity extends AppCompatActivity {
             IssueReminder.refreshAsync(this, true, null);   // badge & daftar Masalah ikut berkurang
         }
         if (required) {
-            toast("✅ Semua masalah sudah dijawab. Lanjut foto pulang.");
+            toast(masuk ? "✅ Semua sudah dijawab. Selamat bekerja, nanti jangan lupa tekan Pulang." : "✅ Semua masalah sudah dijawab. Lanjut foto pulang.");
             pass();
             return;
         }
@@ -623,7 +733,7 @@ public class IssueDutyActivity extends AppCompatActivity {
         footer.setPadding(dp(12), dp(8), dp(12), dp(8));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        btnLater = solid("⏰ Selesaikan besok", 0xFFE65100, v -> askLater());
+        btnLater = masuk ? solid("📌 Kerjakan hari ini", 0xFF1565C0, v -> askToday()) : solid("⏰ Selesaikan besok", 0xFFE65100, v -> askLater());
         btnDone = solid("✅ Sudah selesai", 0xFF2E7D32, v -> askDone());
         row.addView(btnLater, weight());
         row.addView(btnDone, weight());
