@@ -39,6 +39,7 @@ import com.crowja.damiupos.db.TransactionDao;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncSettings;
 import com.crowja.damiupos.util.PickupLocationLogic;
+import com.crowja.damiupos.util.SaleOptionsSummary;
 import com.crowja.damiupos.paywall.PaywallDialogFragment;
 import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.model.Product;
@@ -58,6 +59,19 @@ import java.util.List;
 import java.util.Locale;
 
 public class TransactionActivity extends AppCompatActivity {
+
+    /** Form ringkas (activity_transaction_compact: opsi jarang dilipat, total + Simpan menempel di bawah),
+     *  setelan HP ini, bawaan MATI. Menu titik tiga. Hitungan & penyimpanan sama untuk kedua tampilan. */
+    public static final String K_NEW_SALE_UI = "transaction_new_ui";
+    private boolean newSaleUi = false;
+    /** Bagian "Opsi lain" form ringkas; null di tampilan lama. */
+    private View boxSaleOptions, ivSaleOptions;
+    private TextView tvSaleOptionsSummary, tvSaleHeld;
+    private LinearLayout boxSaleBottle;
+    /** onCreate sudah mengisi semua view & nilai awal, jadi ringkasan boleh dihitung. */
+    private boolean saleFormReady = false;
+    /** Isi form sesaat setelah dibuka, pembanding "sudah diisi?" saat ganti tampilan. */
+    private String saleFormInitial = "";
 
     /** Intent extra: ParsedOrder JSON (dari OrderInbox). Kalau di-set,
      *  items hasil parser di-prefill ke form transaksi. */
@@ -385,7 +399,9 @@ public class TransactionActivity extends AppCompatActivity {
             }
         }
 
-        setContentView(R.layout.activity_transaction);
+        newSaleUi = "1".equals(sGuard.get(K_NEW_SALE_UI, "0"));
+        setContentView(newSaleUi ? R.layout.activity_transaction_compact : R.layout.activity_transaction);
+        if (newSaleUi) setupCompactForm();
 
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -659,8 +675,10 @@ public class TransactionActivity extends AppCompatActivity {
         });
         findViewById(R.id.btnSimpanMore).setOnClickListener(v -> {
             android.widget.PopupMenu m = new android.widget.PopupMenu(this, v);
-            m.getMenu().add(0, 1, 0, "✅ Simpan & Selesaikan");
+            m.getMenu().add(0, 1, 0, newSaleUi ? "Simpan & Selesaikan" : "✅ Simpan & Selesaikan");
+            if (newSaleUi && btnTertunda.getVisibility() == View.VISIBLE) m.getMenu().add(0, 2, 1, "Tunda pesanan");
             m.setOnMenuItemClickListener(item -> {
+                if (item.getItemId() == 2) { showTertundaScheduleDialog(); return true; }
                 // Foto bukti WAJIB (perangkat ini ditandai di dashboard, atau setelan cabang) →
                 // "Simpan & Selesaikan" melompati kamera, jadi tak boleh dipakai: simpan biasa, lalu
                 // selesaikan dari Antrian Delivery (gerbang fotonya ada di sana).
@@ -747,6 +765,221 @@ public class TransactionActivity extends AppCompatActivity {
         maybeEnterPayoutMode();
         // Mode Input Promosi Galon: pelanggan baru terkunci + toggle Gratis/Berbayar.
         maybeEnterPromosiMode();
+        saleFormReady = true;
+        saleFormInitial = saleFormSnapshot();
+        refreshSaleOptions();
+    }
+
+    // --- Form ringkas ---
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, 1, 0, newSaleUi ? "Pakai form lama" : "Pakai form ringkas")
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() != 1) return super.onOptionsItemSelected(item);
+        if (saleFormSnapshot().equals(saleFormInitial)) {
+            switchSaleUi();
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle("Ganti tampilan form?")
+                    .setMessage("Isian transaksi ini belum disimpan dan akan hilang.")
+                    .setPositiveButton("Ganti, hapus isian", (d, w) -> switchSaleUi())
+                    .setNegativeButton("Batal", null)
+                    .show();
+        }
+        return true;
+    }
+
+    /** Dibuka ulang dari intent yang sama (bukan recreate: state lama akan terbaca sebagai ketikan staf). */
+    private void switchSaleUi() {
+        settingsDao.set(K_NEW_SALE_UI, newSaleUi ? "0" : "1");
+        // Mulai dulu baru tutup: dari layar yang sudah finish, Android memaksa NEW_TASK dan form bisa tak terbuka.
+        startActivity(new Intent(getIntent()).setFlags(0));
+        finish();
+        overridePendingTransition(0, 0);
+    }
+
+    /** Jalankan isian otomatis dari server; form yang belum disentuh staf tetap dihitung belum diisi. */
+    private void applyServerDefaults(Runnable apply) {
+        boolean untouched = saleFormReady && saleFormSnapshot().equals(saleFormInitial);
+        apply.run();
+        if (untouched) saleFormInitial = saleFormSnapshot();
+    }
+
+    /** Spinner di dalam "Opsi lain" yang terlipat tak memulihkan pilihannya sendiri (tak pernah di-layout). */
+    @Override
+    protected void onSaveInstanceState(android.os.Bundle out) {
+        super.onSaveInstanceState(out);
+        if (newSaleUi && assignDeviceEligible) out.putString("sale_assign_uuid", selectedAssignUuid());
+    }
+
+    @Override
+    protected void onRestoreInstanceState(android.os.Bundle in) {
+        super.onRestoreInstanceState(in);
+        if (!newSaleUi) return;
+        int pos = spinnerAssignDevice != null ? assignUuids.indexOf(in.getString("sale_assign_uuid")) : -1;
+        if (pos > 0) spinnerAssignDevice.setSelection(pos);
+        refreshSaleOptions();
+    }
+
+    /** Semua isian form sebagai teks, hanya untuk dibandingkan. */
+    private String saleFormSnapshot() {
+        StringBuilder sb = new StringBuilder();
+        for (ProductEntry pe : productEntries) sb.append(pe.etQty.getText()).append('x').append(pe.etPrice.getText()).append('|');
+        EditText[] fields = {etBottleQty, etBottlePrice, etJumlahKembali, etHargaGantiRugi, etJumlahRusak, etKomisiGalon,
+                etOngkir, etDiskon, etCatatan, etPriorityReason, etSaldoDipotong, etCashbackDipotong,
+                etPayoutNominal, etPayoutGalonQty, etPayoutNilai, etPayoutNote};
+        for (EditText et : fields) sb.append(et != null ? et.getText() : "").append('|');
+        MaterialButtonToggleGroup[] toggles = {toggleType, toggleOngkirMode, toggleOwnership, toggleReturnMode,
+                toggleGratisBerbayar, togglePayoutType};
+        for (MaterialButtonToggleGroup t : toggles) sb.append(t != null ? t.getCheckedButtonId() : 0).append('|');
+        sb.append(cbPrioritas != null && cbPrioritas.isChecked()).append(cbUseSaldo != null && cbUseSaldo.isChecked())
+                .append(cbUseCashback != null && cbUseCashback.isChecked()).append('|');
+        return sb.append(selectedCustomerId).append('|').append(selectedResellerId).append('|').append(selectedDestIndex)
+                .append('|').append(pickupIndex).append('|').append(selectedAssignUuid()).append('|').append(galonTypePick)
+                .append(galonSpecPick).append('|').append(trxDatePickedManually).append(multiLocMode)
+                .append(confirmedProductGiftId).toString();
+    }
+
+    private void setupCompactForm() {
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        boxSaleOptions = findViewById(R.id.boxSaleOptions);
+        ivSaleOptions = findViewById(R.id.ivSaleOptions);
+        tvSaleOptionsSummary = findViewById(R.id.tvSaleOptionsSummary);
+        tvSaleHeld = findViewById(R.id.tvSaleHeld);
+        boxSaleBottle = findViewById(R.id.boxSaleBottle);
+        findViewById(R.id.rowSaleOptions).setOnClickListener(v ->
+                openSaleOptions(boxSaleOptions.getVisibility() != View.VISIBLE));
+        openSaleOptions(false);
+        findViewById(R.id.btnKembaliMinus).setOnClickListener(v -> {
+            int q = parseIntOr(etJumlahKembali, 0);
+            if (q > 0) etJumlahKembali.setText(String.valueOf(q - 1));
+        });
+        findViewById(R.id.btnKembaliPlus).setOnClickListener(v ->
+                etJumlahKembali.setText(String.valueOf(parseIntOr(etJumlahKembali, 0) + 1)));
+        TextWatcher w = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) { refreshSaleOptions(); }
+        };
+        for (int id : new int[]{R.id.etCatatan, R.id.etPriorityReason, R.id.etKomisiGalon}) {
+            ((EditText) findViewById(id)).addTextChangedListener(w);
+        }
+    }
+
+    private void openSaleOptions(boolean open) {
+        boxSaleOptions.setVisibility(open ? View.VISIBLE : View.GONE);
+        ivSaleOptions.setRotation(open ? 270f : 90f);
+        androidx.core.view.ViewCompat.setStateDescription(findViewById(R.id.rowSaleOptions), open ? "Terbuka" : "Terlipat");
+    }
+
+    /** Form ringkas: buka "Opsi lain" bila kolomnya ada di dalam, gulir ke sana, fokuskan kolom isian. */
+    private void revealSaleField(View target) {
+        if (!newSaleUi || target == null) return;
+        for (Object p = target.getParent(); p instanceof View; p = ((View) p).getParent()) {
+            if (p == boxSaleOptions) { openSaleOptions(true); break; }
+        }
+        target.post(() -> {
+            if (target instanceof EditText) target.requestFocus();
+            android.graphics.Rect area = new android.graphics.Rect(0, -dp(64), target.getWidth(), target.getHeight() + dp(64));
+            target.requestRectangleOnScreen(area, true);
+        });
+    }
+
+    /** Isian "Opsi lain" yang akan ikut tersimpan. */
+    private SaleOptionsSummary.Facts saleOptionFacts() {
+        SaleOptionsSummary.Facts f = new SaleOptionsSummary.Facts();
+        f.jual = isJualSelected();
+        f.multiLoc = multiLocMode;
+        f.freePromo = promosiMode && isPromosiGratis();
+        f.ongkirType = getSelectedOngkirType();
+        f.ongkir = parseDoubleOr(etOngkir, 0);
+        f.ongkirTotal = currentOngkirTotal();
+        f.ongkirRequired = selectedWajibOngkir;
+        f.diskon = diskonActive() ? lastJualDiskon : 0;
+        f.ownership = getSelectedOwnership();
+        f.water = getTotalJumlah();
+        f.umum = isUmumCustomer();
+        f.bottles = TransactionItem.bottleQty(items);
+        f.bottlePrice = TransactionItem.bottleUnitPrice(items);
+        f.reseller = selectedResellerId > 0 ? selectedResellerName : null;
+        // Dibagi ke beberapa lokasi: jenis Campur dan tanggal mundur tidak ikut disimpan.
+        f.galonType = galonTypePick == null || multiLocMode && GalonTypeUi.CAMPUR.equals(galonTypePick) ? null
+                : GalonTypeUi.CAMPUR.equals(galonTypePick) ? "Campur" : GalonTypeUi.label(galonTypePick);
+        f.priority = cbPrioritas != null && cbPrioritas.isChecked();
+        f.priorityReason = etPriorityReason != null && etPriorityReason.getText() != null
+                ? etPriorityReason.getText().toString() : null;
+        String dev = assignDeviceEligible ? selectedAssignUuid() : null;
+        f.device = dev == null ? null : OPEN_DISPATCH_TARGET.equals(dev) ? "semua staf (Pesanan Terbuka)" : deviceLabelFor(dev);
+        boolean mundur = multiLocMode && selectedTrxDate != null
+                && selectedTrxDate.compareTo(trxDbFmt.format(new Date())) < 0;
+        f.pickedDate = trxDatePickedManually && !mundur && tvSelectedTrxDate != null
+                ? tvSelectedTrxDate.getText().toString().replace('\n', ' ') : null;
+        f.komisiPerGalon = komisiAdmin && etKomisiGalon != null
+                ? com.crowja.damiupos.util.GalonCommission.parse(etKomisiGalon) : 0;
+        f.note = etCatatan.getText() != null ? etCatatan.getText().toString() : null;
+        return f;
+    }
+
+    /** Segarkan judul "Opsi lain" & keterangan galon dipinjam (form ringkas saja). */
+    private void refreshSaleOptions() {
+        if (!newSaleUi || !saleFormReady || payoutMode) return;
+        SaleOptionsSummary.Facts facts = saleOptionFacts();
+        java.util.List<SaleOptionsSummary.Item> list = SaleOptionsSummary.items(facts);
+        tvSaleOptionsSummary.setText(SaleOptionsSummary.line(list, facts));
+        tvSaleOptionsSummary.setTextColor(androidx.core.content.ContextCompat.getColor(this,
+                SaleOptionsSummary.anyWarn(list) ? R.color.gj_danger_text
+                        : list.isEmpty() ? R.color.gj_text_tertiary : R.color.gj_on_primary_container));
+        tvSaleOptionsSummary.setTypeface(null, list.isEmpty()
+                ? android.graphics.Typeface.NORMAL : android.graphics.Typeface.BOLD);
+        boxSaleBottle.setVisibility(multiLocMode ? View.GONE : View.VISIBLE);
+        tvSaleHeld.setText(selectedCustomerId > 0 && !isUmumCustomer()
+                ? "Dipinjam pelanggan: " + selectedHeld : "Botol kosong yang diterima");
+    }
+
+    /**
+     * Form ringkas: periksa dan pilih cara bayar dalam SATU dialog (pengganti "Konfirmasi Transaksi" lalu
+     * "Metode Pembayaran"). Isian "Opsi lain" yang belum disebut di rincian ikut ditulis.
+     *
+     * @param pay           false = tak ada pembayaran (Galon Kembali, promosi gratis): satu tombol Simpan, cb(null)
+     * @param withoutHutang true = tanpa pilihan Hutang (kunjungan tanpa barang)
+     */
+    private void showSaleConfirm(SpannableStringBuilder msg, boolean pay, boolean withoutHutang, OnPayment cb) {
+        String rest = SaleOptionsSummary.confirmLine(SaleOptionsSummary.items(saleOptionFacts()));
+        if (!rest.isEmpty()) msg.append("\n\n").append(rest);
+        boolean tunda = tertundaRequested && tertundaResumeAtDb != null;
+        String title = tunda ? "Periksa, lalu tunda pesanan" : completeAfterSave ? "Periksa, lalu simpan dan selesaikan"
+                : "Periksa, lalu simpan";
+        if (tunda && tvSelectedTrxDate != null) {
+            msg.append("\nDilanjutkan ").append(tvSelectedTrxDate.getText().toString().replace('\n', ' '));
+        }
+        View v = getLayoutInflater().inflate(R.layout.dialog_sale_confirm, null);
+        ((TextView) v.findViewById(R.id.tvSaleConfirmMessage)).setText(msg);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle(title).setView(v)
+                .setNegativeButton("Ubah lagi", null).create();
+        // Ketukan kedua pada Simpan (ketuk ganda) tak boleh mengenai cara bayar yang baru muncul.
+        final long[] shownAt = {Long.MAX_VALUE};
+        dlg.setOnShowListener(d -> shownAt[0] = android.os.SystemClock.uptimeMillis());
+        int[] ids = {R.id.btnPayTunai, R.id.btnPayQris, R.id.btnPayTransfer, R.id.btnPayHutang, R.id.btnSaleConfirmSave};
+        String[] methods = {Transaction.PAY_TUNAI, Transaction.PAY_QRIS, Transaction.PAY_TRANSFER, Transaction.PAY_HUTANG, null};
+        for (int i = 0; i < ids.length; i++) {
+            final String method = methods[i];
+            v.findViewById(ids[i]).setOnClickListener(b -> {
+                if (!dlg.isShowing() || android.os.SystemClock.uptimeMillis() - 500 < shownAt[0]) return;
+                dlg.dismiss();
+                cb.onPick(method);
+            });
+        }
+        v.findViewById(R.id.boxSalePay).setVisibility(pay ? View.VISIBLE : View.GONE);
+        v.findViewById(R.id.btnPayHutang).setVisibility(withoutHutang ? View.GONE : View.VISIBLE);
+        v.findViewById(R.id.btnSaleConfirmSave).setVisibility(pay ? View.GONE : View.VISIBLE);
+        dlg.show();
     }
 
     /** Aktifkan mode Promosi kalau dibuka dengan EXTRA_PROMOSI (dari alur Input Promosi Galon). */
@@ -1217,6 +1450,7 @@ public class TransactionActivity extends AppCompatActivity {
         }
         applySplitVisibility();
         updateTotal();
+        refreshSaleOptions();
     }
 
     /** "Perangkat yang ditugaskan" (staf/marketing/SPV): siapkan picker perangkat penangan. Item 0 =
@@ -1257,6 +1491,7 @@ public class TransactionActivity extends AppCompatActivity {
         spinnerAssignDevice.setOnTouchListener((v, ev) -> { assignUserTouched = true; return false; });
         spinnerAssignDevice.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                refreshSaleOptions();
                 if (suppressAssignConfirm) { suppressAssignConfirm = false; assignPrevPos = pos; return; }
                 boolean isOpenDispatch = pos > 0 && pos < assignUuids.size()
                         && OPEN_DISPATCH_TARGET.equals(assignUuids.get(pos));
@@ -1349,6 +1584,7 @@ public class TransactionActivity extends AppCompatActivity {
         spinnerAssignDevice.setAdapter(ad);
         int keep = prev != null ? assignUuids.indexOf(prev) : 0;
         spinnerAssignDevice.setSelection(keep >= 0 ? keep : 0);
+        refreshSaleOptions();
     }
 
     /** Default picker ke perangkat WILAYAH pelanggan terpilih. Hanya bila picker masih di posisi 0
@@ -1360,6 +1596,7 @@ public class TransactionActivity extends AppCompatActivity {
         if (toggleType.getCheckedButtonId() == R.id.btnTypeKembali) {
             if (assignAutoPos > 0 && spinnerAssignDevice.getSelectedItemPosition() == assignAutoPos) {
                 spinnerAssignDevice.setSelection(0);
+                refreshSaleOptions();
             }
             assignAutoPos = 0;
             return;
@@ -1386,6 +1623,7 @@ public class TransactionActivity extends AppCompatActivity {
         if (idx > 0) {
             assignAutoPos = idx;
             spinnerAssignDevice.setSelection(idx);
+            refreshSaleOptions();
         }
     }
 
@@ -1426,7 +1664,7 @@ public class TransactionActivity extends AppCompatActivity {
                 .setTitle("📍 Di luar wilayah")
                 .setMessage(message)
                 .setPositiveButton("Ya, kirim", (d, w) -> { regionConfirmed = true; proceed.run(); })
-                .setNegativeButton("Batal", null)
+                .setNegativeButton("Batal", (d, w) -> revealSaleField(multiLocMode ? null : cardAssignDevice))
                 .show();
     }
 
@@ -1460,7 +1698,7 @@ public class TransactionActivity extends AppCompatActivity {
                 }
                 if (devices != null) {
                     cfg.setDeviceRoster(devices.toString());
-                    runOnUiThread(() -> { populateAssignSpinner(); selectWilayahDefaultDevice(); });
+                    runOnUiThread(() -> applyServerDefaults(() -> { populateAssignSpinner(); selectWilayahDefaultDevice(); }));
                 }
             } catch (Throwable ignored) {}
         }).start();
@@ -1565,6 +1803,14 @@ public class TransactionActivity extends AppCompatActivity {
             tvGalonTypeRow.setOnClickListener(v -> pickGalonType());
             android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = dp(8);
+            if (newSaleUi) {
+                tvGalonTypeRow.setBackgroundResource(0);
+                tvGalonTypeRow.setTextSize(16f);
+                tvGalonTypeRow.setTextColor(androidx.core.content.ContextCompat.getColor(this, R.color.gj_text_primary));
+                tvGalonTypeRow.setPadding(0, 0, 0, 0);
+                tvGalonTypeRow.setMinHeight(dp(48));
+                tvGalonTypeRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            }
             box.addView(tvGalonTypeRow, box.indexOfChild(til), lp);
             refreshGalonTypeRow();
         } catch (Exception ignored) {
@@ -1584,7 +1830,14 @@ public class TransactionActivity extends AppCompatActivity {
         } else {
             label = GalonTypeUi.label(galonTypePick);
         }
-        tvGalonTypeRow.setText("🚰 Jenis galon: " + label + "  ·  ketuk untuk ubah (opsional)");
+        if (newSaleUi) {
+            SpannableStringBuilder sb = new SpannableStringBuilder("Jenis galon: " + label);
+            appendStyled(sb, "   Ubah ›", androidx.core.content.ContextCompat.getColor(this, R.color.gj_primary), true, 1f);
+            tvGalonTypeRow.setText(sb);
+        } else {
+            tvGalonTypeRow.setText("🚰 Jenis galon: " + label + "  ·  ketuk untuk ubah (opsional)");
+        }
+        refreshSaleOptions();
     }
 
     /** Jumlah galon berbayar per slug produk di keranjang (Campur wajib cocok dengan ini). */
@@ -1652,11 +1905,11 @@ public class TransactionActivity extends AppCompatActivity {
         } else {
             tilOngkir.setVisibility(View.VISIBLE);
             if (Transaction.ONGKIR_BORONGAN.equals(mode)) {
-                tilOngkir.setHint("Ongkos Kirim Borongan");
+                tilOngkir.setHint(newSaleUi ? "Ongkos kirim borongan" : "Ongkos Kirim Borongan");
                 userEditedOngkir = false;
                 applyBoronganDefault();
             } else {
-                tilOngkir.setHint("Ongkos Kirim / Botol Galon");
+                tilOngkir.setHint(newSaleUi ? "Ongkos kirim per galon" : "Ongkos Kirim / Botol Galon");
                 userEditedOngkir = false;
                 // Tarif lokasi tujuan menang atas tarif default Pengaturan.
                 double defaultOngkir = selectedOngkirRate > 0
@@ -1700,6 +1953,14 @@ public class TransactionActivity extends AppCompatActivity {
     }
 
     private void updateTotal() {
+        hitungTotal();
+        refreshSaleOptions();
+    }
+
+    /** Diskon yang dipotong di total terakhir, untuk ringkasan "Opsi lain". */
+    private double lastJualDiskon = 0;
+
+    private void hitungTotal() {
         if (tilDiskon != null) tilDiskon.setVisibility(diskonActive() ? View.VISIBLE : View.GONE);
         if (!isJualSelected()) {
             // KEMBALI mode
@@ -1742,7 +2003,8 @@ public class TransactionActivity extends AppCompatActivity {
             total = subtotal + ongkir * getTotalJumlah();
         }
         // Botol yang dibeli sudah di subtotal (baris 🍶 Botol Galon) — tak ada lagi harga_botol × galon.
-        total -= diskonFor(total);
+        lastJualDiskon = diskonFor(total);
+        total -= lastJualDiskon;
         NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
         tvTotalHarga.setText("Rp " + nf.format(total));
         lastJualTotal = total;
@@ -1757,8 +2019,10 @@ public class TransactionActivity extends AppCompatActivity {
         layoutPriorityReason = findViewById(R.id.layoutPriorityReason);
         etPriorityReason = findViewById(R.id.etPriorityReason);
         if (cbPrioritas == null) return;
-        cbPrioritas.setOnCheckedChangeListener((b, checked) ->
-                layoutPriorityReason.setVisibility(checked ? View.VISIBLE : View.GONE));
+        cbPrioritas.setOnCheckedChangeListener((b, checked) -> {
+            layoutPriorityReason.setVisibility(checked ? View.VISIBLE : View.GONE);
+            refreshSaleOptions();
+        });
     }
 
     // --- Gunakan Saldo Komisi (pelanggan reseller) ---
@@ -2002,7 +2266,7 @@ public class TransactionActivity extends AppCompatActivity {
         List<Product> products = productDao.getAll();
         for (Product p : products) {
             MaterialCardView row = (MaterialCardView) LayoutInflater.from(this)
-                    .inflate(R.layout.item_product_entry, llItems, false);
+                    .inflate(newSaleUi ? R.layout.item_product_entry_compact : R.layout.item_product_entry, llItems, false);
             TextView tvDot = row.findViewById(R.id.tvItemDot);
             TextView tvName = row.findViewById(R.id.tvItemName);
             TextView tvLastBought = row.findViewById(R.id.tvItemLastBought);
@@ -2071,7 +2335,7 @@ public class TransactionActivity extends AppCompatActivity {
      */
     private void buildBottleEntry() {
         bottleRow = (MaterialCardView) LayoutInflater.from(this)
-                .inflate(R.layout.item_product_entry, llItems, false);
+                .inflate(newSaleUi ? R.layout.item_product_entry_compact : R.layout.item_product_entry, llItems, false);
         TextView tvDot = bottleRow.findViewById(R.id.tvItemDot);
         TextView tvName = bottleRow.findViewById(R.id.tvItemName);
         etBottleQty = bottleRow.findViewById(R.id.etItemQty);
@@ -2101,7 +2365,13 @@ public class TransactionActivity extends AppCompatActivity {
         });
         bottleRow.findViewById(R.id.btnItemPlus).setOnClickListener(v ->
                 etBottleQty.setText(String.valueOf(parseIntOr(etBottleQty, 0) + 1)));
-        llItems.addView(bottleRow);
+        // Form ringkas: baris botol bersama pilihan Pinjam/Beli/Sendiri di "Opsi lain".
+        if (boxSaleBottle != null) {
+            boxSaleBottle.removeAllViews();
+            boxSaleBottle.addView(bottleRow);
+        } else {
+            llItems.addView(bottleRow);
+        }
     }
 
     /** Set jumlah botol (programatik); {@code asUserChoice} = dianggap pilihan staf (tak disamakan air lagi). */
@@ -2166,6 +2436,7 @@ public class TransactionActivity extends AppCompatActivity {
     /** Kedipkan view (peringatan tegas) beberapa kali via alpha animation. */
     private void blinkView(android.view.View v) {
         if (v == null) return;
+        if (newSaleUi) { revealSaleField(v); return; }   // tanpa kedip; pesannya sudah di Toast
         android.view.animation.AlphaAnimation a = new android.view.animation.AlphaAnimation(1f, 0.15f);
         a.setDuration(280);
         a.setRepeatCount(5);
@@ -2179,7 +2450,7 @@ public class TransactionActivity extends AppCompatActivity {
      *  view supaya animasinya tak tetap "berjalan" di latar begitu view disembunyikan lalu
      *  dipakai ulang untuk pelanggan lain. */
     private void blinkViewForever(android.view.View v) {
-        if (v == null) return;
+        if (v == null || newSaleUi) return;
         android.view.animation.AlphaAnimation a = new android.view.animation.AlphaAnimation(1f, 0.3f);
         a.setDuration(500);
         a.setRepeatCount(android.view.animation.Animation.INFINITE);
@@ -2196,6 +2467,7 @@ public class TransactionActivity extends AppCompatActivity {
      */
     private void startLastBoughtBlink(MaterialCardView card) {
         stopLastBoughtBlink(card);
+        if (newSaleUi) { card.setStrokeColor(Color.parseColor("#FBC02D")); return; }
         android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofArgb(
                 Color.TRANSPARENT, Color.parseColor("#FBC02D"));
         anim.setDuration(600);
@@ -2231,6 +2503,7 @@ public class TransactionActivity extends AppCompatActivity {
             tvSelectedReseller.setText("Tidak ada");
             btnClearReseller.setVisibility(View.GONE);
         }
+        refreshSaleOptions();
     }
 
     /**
@@ -2634,7 +2907,7 @@ public class TransactionActivity extends AppCompatActivity {
                         && Customer.Location.historyRateAllowed(curLoc)) {
                     selectedOngkirRate = lastPerGalon;
                     selectedWajibOngkir = true;
-                    if (isJualSelected() && !(promosiMode && isPromosiGratis())) applyPerGalonDefault();
+                    if (isJualSelected() && !(promosiMode && isPromosiGratis())) applyServerDefaults(this::applyPerGalonDefault);
                 }
                 selectedLocationCounts = counts;
                 updateKirimKeCard();
@@ -2814,6 +3087,7 @@ public class TransactionActivity extends AppCompatActivity {
                 && isJualSelected() && selectedLocations.size() >= 1 && !multiLocMode;
         cardKirimKe.setVisibility(show ? View.VISIBLE : View.GONE);
         refreshSplitEntry();
+        refreshSaleOptions();   // lokasi lain → status wajib ongkirnya ikut ganti
         if (tvSelectedKirimKe != null) {
             tvSelectedKirimKe.setText(selectedDestName != null && !selectedDestName.isEmpty()
                     ? selectedDestName : "—");
@@ -2822,7 +3096,7 @@ public class TransactionActivity extends AppCompatActivity {
             int cnt = deliveryCountFor(selectedDestIndex);
             tvKirimKeCount.clearAnimation();
             if (cnt > 0) {
-                tvKirimKeCount.setText(cnt + "×");
+                tvKirimKeCount.setText(newSaleUi ? "· " + cnt + "x dikirim" : cnt + "×");
                 tvKirimKeCount.setVisibility(View.VISIBLE);
                 blinkViewForever(tvKirimKeCount);
             } else {
@@ -2853,7 +3127,8 @@ public class TransactionActivity extends AppCompatActivity {
         boolean hasCoord = lat != 0 || lng != 0;
         String coord = String.format(java.util.Locale.US, "%.5f, %.5f", lat, lng);
         String route = hasCoord ? routeInfoByCoord.get(coord) : null;
-        tvKirimKeCoord.setText(hasCoord ? coord + (route != null ? '\n' + route : "") : "Koordinat belum diisi");
+        if (newSaleUi && route != null) tvKirimKeCoord.setText(route);   // angka koordinat tak dibaca staf
+        else tvKirimKeCoord.setText(hasCoord ? coord + (route != null ? '\n' + route : "") : "Koordinat belum diisi");
         if (hasCoord && route == null) fetchRouteInfo(coord, lat, lng);
     }
 
@@ -3559,7 +3834,8 @@ public class TransactionActivity extends AppCompatActivity {
                 .setTitle(missing ? "⚠️ Pelanggan Wajib Ongkir" : "⚠️ Pelanggan Bebas Ongkir")
                 .setMessage(msg + "\n\nPerbaiki dulu, atau tekan \"Tetap lanjutkan\" DUA KALI "
                         + "untuk melanjutkan dengan keputusan Anda.")
-                .setNegativeButton("Perbaiki dulu", null)
+                .setNegativeButton("Perbaiki dulu", (d, w) -> revealSaleField(
+                        tilOngkir.getVisibility() == View.VISIBLE ? etOngkir : ongkirModeContainer))
                 .setPositiveButton("Tetap lanjutkan", null)   // listener dipasang manual di bawah
                 .create();
         // Listener dipasang SETELAH show(): listener bawaan selalu menutup dialog pada klik pertama,
@@ -3814,6 +4090,18 @@ public class TransactionActivity extends AppCompatActivity {
     }
 
     private void save() {
+        EditText[] checked = {etBottlePrice, etJumlahKembali, etHargaGantiRugi, etJumlahRusak};
+        if (newSaleUi) for (EditText et : checked) if (et != null) et.setError(null);
+        validateAndConfirm();
+        // Kolom yang ditolak bisa terlipat atau di luar layar → buka dan gulir ke sana.
+        if (newSaleUi) {
+            for (EditText et : checked) {
+                if (et != null && et.getError() != null) { revealSaleField(et); break; }
+            }
+        }
+    }
+
+    private void validateAndConfirm() {
         if (selectedCustomerId == -1) {
             Toast.makeText(this, "Pilih pelanggan terlebih dahulu", Toast.LENGTH_SHORT).show();
             return;
@@ -4065,6 +4353,21 @@ public class TransactionActivity extends AppCompatActivity {
         // Harga satuan botol (baris 🍶); uangnya sudah di items — tak dilipat lagi ke total di luar baris.
         final double fHargaBotol = isJual ? TransactionItem.bottleUnitPrice(items) : 0;
 
+        if (newSaleUi) {
+            // Cabang yang sama dengan dialog lama di bawah, tetapi cara bayar dipilih di dialog ini juga.
+            boolean bayar = fIsJual && !(promosiMode && isPromosiGratis() && fTotal <= 0);
+            showSaleConfirm(msg, bayar, fDebtOnly, method -> {
+                pendingPayment = method;
+                if (method != null) {
+                    askSettleDebt(method, () -> doSave(fIsJual, fTotalJumlah, fOngkir, fTotal,
+                            fJumlahKembali, fOngkirType, fOwnership, fHargaBotol, null), fDebtOnly);
+                } else {
+                    doSave(fIsJual, fTotalJumlah, fOngkir, fTotal, fJumlahKembali,
+                            fOngkirType, fOwnership, fHargaBotol, pickup);
+                }
+            });
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Konfirmasi Transaksi")
                 .setMessage(msg)
@@ -4231,13 +4534,14 @@ public class TransactionActivity extends AppCompatActivity {
             if (d != null) {
                 // 2 baris (card sempit): tanggal di atas, jam di bawah.
                 tvSelectedTrxDate.setText(trxDateOnlyFmt.format(d)
-                        + "\n" + trxTimeOnlyFmt.format(d));
+                        + (newSaleUi ? " " : "\n") + trxTimeOnlyFmt.format(d));
             } else {
                 tvSelectedTrxDate.setText("Sekarang");
             }
         } catch (Exception e) {
             tvSelectedTrxDate.setText("Sekarang");
         }
+        refreshSaleOptions();
     }
 
     /**
@@ -5424,7 +5728,7 @@ public class TransactionActivity extends AppCompatActivity {
             appendStyled(sb, "\n" + detail, colorSub, false, 0.85f);
             TextView row = new TextView(this);
             row.setText(sb);
-            row.setTextSize(13);
+            row.setTextSize(newSaleUi ? 17 : 13);
             row.setPadding(0, pad, 0, pad);
             row.setOnClickListener(v -> openSplitSheet());
             llCheckoutParts.addView(row);
@@ -5603,6 +5907,13 @@ public class TransactionActivity extends AppCompatActivity {
         final List<CheckoutPart> snapshot = new ArrayList<>();
         for (CheckoutPart p : legs) snapshot.add(p.copy());
         final String ownership = umumSafeOwnership(getSelectedOwnership());
+        if (newSaleUi) {
+            showSaleConfirm(msg, true, false, method -> {
+                pendingPayment = method;
+                askSettleDebt(method, () -> doSaveCheckout(snapshot, ownership, pinjam));
+            });
+            return;
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Konfirmasi Transaksi — " + legs.size() + " Lokasi")
                 .setMessage(msg)
