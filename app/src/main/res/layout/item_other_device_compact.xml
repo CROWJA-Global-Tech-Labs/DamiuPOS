@@ -118,7 +118,7 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-                <!-- 📥 Galon Kembali Wajib, khusus Tab 1: "Wajib ambil: …" di kartu pesanan antar, "Wajib hari ini" di
+                <!-- 📥 Galon Kembali Wajib, khusus Tab 1: "Wajib ambil: …" di kartu pesanan antar, "Wajib diambil" di
                      kartu galon kembali yang sudah dijanjikan. Tab 2/3 tak pernah mengisinya. -->
                 <TextView
                     android:id="@+id/tvPickupDuty"

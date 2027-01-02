@@ -23,8 +23,8 @@ public final class PickupDutySync {
             if (!cfg.isEnrolled() || store.outbox().isEmpty()) return;
             SyncApi api = new SyncApi(cfg);
             for (PickupDutyStore.Dropped d : store.flush(op -> send(api, op, 0), System.currentTimeMillis())) {
-                OnlineNotifier.postNotif(ctx, "Galon kembali tidak jadi wajib",
-                        PickupDutyLogic.claimFailed(d.op.pickupName, d.message, d.op.cut > 0),
+                OnlineNotifier.postNotif(ctx, PickupDutyLogic.droppedTitle(d.why),
+                        PickupDutyLogic.droppedText(d.why, d.op.pickupName, d.message, d.op.cut > 0),
                         PickupDutyLogic.notifId(d.op.pickupUuid));
             }
         } catch (Throwable ignored) {
@@ -50,7 +50,7 @@ public final class PickupDutySync {
             if (!op.reason.isEmpty()) b.put("reason", op.reason);
             JSONObject r = api.pickupDutyReport(b, op.staffUuid, timeoutSec);
             return new PickupDutyStore.Reply(200, "", r.optString("status", ""),
-                    r.isNull("message") ? "" : r.optString("message", ""));
+                    r.isNull("message") ? "" : r.optString("message", ""), r.optBoolean("claimed", true));
         } catch (SyncApi.SyncException e) {
             return new PickupDutyStore.Reply(e.code, e.body, "", e.serverMessage());
         } catch (Exception e) {

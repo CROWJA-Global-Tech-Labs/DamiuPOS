@@ -273,9 +273,34 @@ public class PickupDutyStoreTest {
         assertEquals("p1", dropped.get(0).op.pickupUuid);
         assertEquals("Pak Budi", dropped.get(0).op.pickupName);
         assertEquals("Pesanan sudah diambil HP lain.", dropped.get(0).message);
+        assertEquals(PickupDutyStore.Why.REFUSED, dropped.get(0).why);
         assertEquals("kabar susulannya tahu ada poin yang dipertaruhkan", 1.5, dropped.get(0).op.cut, 0);
         assertEquals(1, store.promisedToday(TODAY).size());
         assertEquals("p2", store.promisedToday(TODAY).get(0).pickupUuid);
+    }
+
+    @Test
+    public void everySavedTakeThatDoesNotCountIsReported() {
+        store.enqueue(op("s0", "basi", PickupDutyLogic.ACTION_TAKE, NOW - PickupDutyStore.EXPIRE_AFTER_MS - 1));
+        store.enqueue(op("s0", "basi2", PickupDutyLogic.ACTION_SHOWN, NOW - PickupDutyStore.EXPIRE_AFTER_MS - 1));
+        for (String p : new String[]{"batal", "tolak", "telat", "lewat", "oke", "diambil"}) {
+            store.promise(p, "s1", 3, TODAY);
+            store.enqueue(op("s1", p, PickupDutyLogic.ACTION_TAKE, NOW));
+        }
+        List<String> out = new ArrayList<>();
+        for (Dropped d : store.flush(o -> {
+            switch (o.pickupUuid) {
+                case "batal": return new Reply(200, "", "diabaikan", "", false);
+                case "tolak": return new Reply(422, "{}", "", "");
+                case "telat": return new Reply(200, "", "janji", "", false);
+                case "lewat": return new Reply(200, "", "lewat", "", false);
+                case "diambil": return new Reply(200, "", "diambil", "", false);
+                default: return new Reply(200, "", "janji", "", true);
+            }
+        }, NOW)) out.add(d.op.pickupUuid + ":" + d.why);
+        assertEquals(Arrays.asList("basi:UNRECORDED", "batal:GONE", "tolak:UNRECORDED", "telat:LATE", "lewat:LATE"), out);
+        assertEquals("chip tinggal di yang berlaku", 2, store.promisedToday(TODAY).size());
+        assertTrue(store.outbox().isEmpty());
     }
 
     @Test

@@ -71,7 +71,7 @@ public final class PickupDutyStore {
         public List<Pickup> shown = new ArrayList<>();
     }
 
-    /** Pickup yang dijanjikan "diambil hari ini" (chip di kartu antrean). */
+    /** Pickup yang dipilih "Ambil sekarang" dan belum selesai (chip di kartu antrean). */
     public static final class Promise {
         public String pickupUuid = "";
         public String saleUuid = "";
@@ -126,8 +126,15 @@ public final class PickupDutyStore {
         /** Status kewajiban di server ("janji", "gugur", "diabaikan", …). */
         public final String status;
         public final String message;
+        /** Jawaban "ambil": pickup-nya ada di HP ini di server. false = tak pernah dipindah ke sini. */
+        public final boolean claimed;
 
         public Reply(int code, String body, String status, String message) {
+            this(code, body, status, message, true);
+        }
+
+        public Reply(int code, String body, String status, String message, boolean claimed) {
+            this.claimed = claimed;
             this.code = code;
             this.body = body;
             this.status = nz(status);
@@ -139,13 +146,27 @@ public final class PickupDutyStore {
         Reply send(Op op);
     }
 
-    /** Janji yang ditolak server saat dikirim belakangan (pickup direbut / butuh persetujuan pemiliknya). */
+    /** Kenapa jawaban "ambil" yang dikirim belakangan tidak jadi berlaku. */
+    public enum Why {
+        /** Server menolak memindahkannya (pickup direbut / butuh persetujuan pemiliknya). */
+        REFUSED,
+        /** Aturan, pesanan, atau pickup-nya sudah tidak ada. */
+        GONE,
+        /** Baru sampai sesudah harinya lewat: kartunya tak dipindah, kewajibannya tetap tercatat. */
+        LATE,
+        /** Ditolak permanen atau terlalu lama tertahan di HP. */
+        UNRECORDED
+    }
+
+    /** Jawaban "ambil" yang tidak jadi berlaku, untuk dikabarkan ke kurir. */
     public static final class Dropped {
         public final Op op;
+        public final Why why;
         public final String message;
 
-        Dropped(Op op, String message) {
+        Dropped(Op op, Why why, String message) {
             this.op = op;
+            this.why = why;
             this.message = message;
         }
     }
@@ -240,7 +261,7 @@ public final class PickupDutyStore {
         }
     }
 
-    /** Jawaban kurir: laporannya masuk kotak keluar, "ambil" jadi janji hari ini, dan tak ditanyakan lagi. */
+    /** Jawaban kurir: laporannya masuk kotak keluar, "ambil" jadi kewajiban yang ditandai di antrean, dan tak ditanyakan lagi. */
     public void answer(Op op, String today) {
         synchronized (LOCK) {
             enqueue(op);
@@ -375,7 +396,7 @@ public final class PickupDutyStore {
      * sudah ada di server). Laporan yang ditunda ikut menahan laporan berikutnya dari pesanan yang sama,
      * jadi "ambil" tak pernah mendahului "tampil"-nya. Aman dipanggil dua thread: yang kedua menunggu.
      *
-     * @return janji yang ternyata ditolak server, untuk dikabarkan ke kurir
+     * @return jawaban "ambil" yang tidak jadi berlaku, untuk dikabarkan ke kurir
      */
     public List<Dropped> flush(Sender sender, long nowMs) {
         List<Dropped> out = new ArrayList<>();
@@ -384,6 +405,10 @@ public final class PickupDutyStore {
             for (Op op : outbox()) {
                 if (nowMs - op.createdAtMs > EXPIRE_AFTER_MS) {
                     remove(op.id);
+                    if (PickupDutyLogic.ACTION_TAKE.equals(op.action)) {
+                        unpromise(op.pickupUuid);
+                        out.add(new Dropped(op, Why.UNRECORDED, ""));
+                    }
                     continue;
                 }
                 if (held.contains(op.saleUuid)) continue;
@@ -397,9 +422,13 @@ public final class PickupDutyStore {
                 remove(op.id);
                 if (!PickupDutyLogic.ACTION_TAKE.equals(op.action)) continue;
                 // Ditolak permanen / gugur / aturannya sudah mati → bukan kewajiban lagi, chip-nya hilang.
-                if (v == PickupDutyLogic.SEND_DROP || "gugur".equals(r.status) || "diabaikan".equals(r.status)) {
+                Why why = v == PickupDutyLogic.SEND_DROP ? Why.UNRECORDED
+                        : "gugur".equals(r.status) ? Why.REFUSED
+                        : "diabaikan".equals(r.status) ? Why.GONE
+                        : !r.claimed && ("janji".equals(r.status) || "lewat".equals(r.status)) ? Why.LATE : null;
+                if (why != null) {
                     unpromise(op.pickupUuid);
-                    if ("gugur".equals(r.status)) out.add(new Dropped(op, r.message));
+                    out.add(new Dropped(op, why, r.message));
                 }
             }
         }
