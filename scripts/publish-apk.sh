@@ -15,7 +15,11 @@
 # "a version" would hit every build ever shipped. Android also refuses to install an APK whose
 # versionCode is LOWER than the installed one.
 #
-# Usage: scripts/publish-apk.sh
+# RILIS DOBEL: beberapa sesi bisa menerbitkan bersamaan (1.4.453 pernah terbit dua kali, selisih satu
+# menit). Sebelum membangun, skrip mengambil kunci di server dan menolak nomor versi yang sudah terbit.
+#
+# Usage: scripts/publish-apk.sh          terbitkan
+#        scripts/publish-apk.sh --cek    periksa saja apakah boleh terbit; tidak membangun atau mengubah apa pun
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,6 +49,46 @@ REMOTE_LARAVEL="domains/damiupos.hantechno.my.id/laravel"
 PUBLIC_BASE="https://dashboard.airfrez.com"
 APK_LOCAL="app/build/outputs/apk/release/app-release.apk"
 GRADLE_FILE="app/build.gradle"
+REMOTE_PHP="/opt/alt/php82/usr/bin/php"
+
+CEK_SAJA=0
+case "${1:-}" in
+    "") ;;
+    --cek) CEK_SAJA=1 ;;
+    *) echo "ERROR: pilihan tidak dikenal: $1 (hanya --cek)." >&2; exit 1 ;;
+esac
+
+# ---- Kunci rilis di server ------------------------------------------------------------------
+# Satu folder = satu rilis yang sedang berjalan; flock membuat ambil dan lepas tidak bisa bersela.
+# Kunci yang lebih tua dari 30 menit dianggap milik proses yang mati, jadi boleh diambil alih.
+LOCK_TOKEN="$(date +%s)-$$-$RANDOM"
+LOCK_HELD=0
+server() { ssh -p "$SSH_PORT" "$SSH_HOST" "$@"; }
+kunci() {   # $1 = ambil|lepas, $2 = keterangan pemegang
+    tr -d '\r' <<'REMOTE' | server "flock -w 20 ~/.apk-rilis.mutex bash -s -- $1 $LOCK_TOKEN '$(printf '%s' "${2:-}" | tr -cd 'A-Za-z0-9 ._:/()-')'"
+d=~/.apk-rilis.lock
+if [ "$1" = lepas ]; then
+    [ "$(cat "$d/token" 2>/dev/null)" = "$2" ] && rm -rf "$d"
+    exit 0
+fi
+if [ -d "$d" ]; then
+    umur=$(( $(date +%s) - $(stat -c %Y "$d") ))
+    if [ "$umur" -lt 1800 ]; then
+        echo "Mulai $((umur / 60)) menit lalu: $(cat "$d/pemegang" 2>/dev/null)"
+        exit 0
+    fi
+    rm -rf "$d"
+fi
+mkdir "$d" && printf '%s' "$2" > "$d/token" && printf '%s' "$3" > "$d/pemegang" && echo KUNCI_OK
+REMOTE
+}
+lepas_kunci() {
+    [ "$LOCK_HELD" = "1" ] || return 0
+    LOCK_HELD=0
+    kunci lepas || echo "WARNING: kunci rilis di server belum terlepas; lepas sendiri sesudah 30 menit." >&2
+}
+# Nomor versi tertinggi yang pernah terbit, dari label "1.4.453 (1471) · ..." (unggahan lewat web tidak bernomor).
+PHP_TERBIT='$terbit = (int) \App\Models\AppVersion::pluck("version_name")->map(fn ($n) => preg_match("/\((\d+)\)/", (string) $n, $m) ? (int) $m[1] : 0)->max();'
 
 # ---- Bump versionCode (+1) & versionName (last numeric segment +1) --------------------------
 read_version_code() { sed -n 's/^[[:space:]]*versionCode[[:space:]]\+\([0-9]\+\).*/\1/p' "$GRADLE_FILE" | head -1; }
@@ -82,9 +126,36 @@ restore_version_on_fail() {
         echo "↩︎  Gagal sebelum terbit — versi dikembalikan ke $OLD_NAME ($OLD_CODE). Perbaiki lalu jalankan lagi;" >&2
         echo "    versi akan naik SEKALI ke $NEW_NAME ($NEW_CODE) saat build+terbit benar-benar sukses." >&2
     fi
+    lepas_kunci
     return $status
 }
 trap restore_version_on_fail EXIT
+
+echo "==> Memeriksa rilis lain dan versi yang sudah terbit…"
+LOCK_HELD=1   # dilepas oleh trap EXIT; pelepasan hanya berlaku untuk token milik proses ini
+KUNCI="$(kunci ambil "versi $NEW_NAME ($NEW_CODE), $(hostname), $ROOT")" \
+    || { echo "ERROR: tidak bisa mengambil kunci rilis di server. Tidak ada yang diterbitkan." >&2; exit 1; }
+if [ "$KUNCI" != "KUNCI_OK" ]; then
+    LOCK_HELD=0
+    echo "ERROR: APK sedang diterbitkan sesi lain. $KUNCI" >&2
+    echo "       Tidak ada yang diterbitkan. Tunggu sampai selesai, lalu lihat apakah perubahanmu sudah ikut." >&2
+    exit 1
+fi
+TERBIT="$(server "cd ${REMOTE_LARAVEL} && ${REMOTE_PHP} artisan tinker --execute='${PHP_TERBIT} echo \"TERBIT=\".\$terbit;'" 2>/dev/null \
+    | sed -n 's/.*TERBIT=\([0-9]\+\).*/\1/p' | tail -1)" || true
+if [ -z "$TERBIT" ]; then
+    echo "ERROR: tidak bisa membaca versi yang sudah terbit dari server. Tidak ada yang diterbitkan." >&2
+    exit 1
+fi
+if [ "$TERBIT" -ge "$NEW_CODE" ]; then
+    echo "ERROR: $NEW_NAME ($NEW_CODE) tidak bisa diterbitkan, di server sudah ada versi bernomor $TERBIT." >&2
+    echo "       Ambil master terbaru dulu: kenaikan versinya mungkin sudah di-merge sesi lain." >&2
+    exit 1
+fi
+echo "    Boleh terbit: $NEW_NAME ($NEW_CODE). Yang tertinggi di server: $TERBIT."
+if [ "$CEK_SAJA" = "1" ]; then
+    exit 0
+fi
 
 echo "==> Menaikkan versi: $OLD_NAME ($OLD_CODE) → $NEW_NAME ($NEW_CODE)"
 sed -i "s/^\([[:space:]]*versionCode[[:space:]]\+\)$OLD_CODE\b/\1$NEW_CODE/" "$GRADLE_FILE"
@@ -136,7 +207,15 @@ echo "==> Uploading to server (${REMOTE_NAME})…"
 scp -P "$SSH_PORT" "$APK_LOCAL" "${SSH_HOST}:${REMOTE_PATH}"
 
 echo "==> Publishing AppVersion row (mandatory, all devices)…"
-ssh -p "$SSH_PORT" "$SSH_HOST" "cd ${REMOTE_LARAVEL} && /opt/alt/php82/usr/bin/php artisan tinker --execute='
+# Diperiksa lagi tepat sebelum terbit: salinan lama skrip ini di worktree lain belum mengenal kunci.
+HASIL="$(server "cd ${REMOTE_LARAVEL} && ${REMOTE_PHP} artisan tinker --execute='
+${PHP_TERBIT}
+\$pemegang = (string) @file_get_contents(getenv(\"HOME\").\"/.apk-rilis.lock/token\");
+if (\$terbit >= ${NEW_CODE} || \$pemegang !== \"${LOCK_TOKEN}\") {
+    @unlink(storage_path(\"app/public/apk/${REMOTE_NAME}\"));
+    echo \$terbit >= ${NEW_CODE} ? \"DITOLAK: di server sudah ada versi bernomor \".\$terbit : \"DITOLAK: kunci rilis sudah diambil sesi lain\";
+    return;
+}
 \$path = \"apk/${REMOTE_NAME}\";
 \$sha = hash_file(\"sha256\", storage_path(\"app/public/\".\$path));
 \$apkUrl = url(\\Illuminate\\Support\\Facades\\Storage::disk(\"public\")->url(\$path)).\"?v=\".time();
@@ -155,7 +234,12 @@ ssh -p "$SSH_PORT" "$SSH_HOST" "cd ${REMOTE_LARAVEL} && /opt/alt/php82/usr/bin/p
 ]);
 echo \"PUBLISHED id=\".\$v->id.\" name=\".\$v->version_name.\" sha=\".\$sha.\"\n\";
 echo \"URL=\".\$v->apk_url.\"\n\";
-' 2>&1 | grep -v deprecated"
+' 2>&1 | grep -v deprecated")" || true
+echo "$HASIL"
+if ! grep -q "PUBLISHED id=" <<< "$HASIL"; then
+    echo "ERROR: APK tidak terbit (lihat pesan di atas). Kalau pesannya kosong, cek Kontrol Versi di dashboard sebelum mengulang." >&2
+    exit 1
+fi
 
 PUBLIC_URL="${PUBLIC_BASE}/storage/apk/${REMOTE_NAME}"
 echo "==> Verifying published file (SHA-256 + reachability)…"
