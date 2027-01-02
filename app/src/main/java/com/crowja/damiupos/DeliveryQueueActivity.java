@@ -93,6 +93,7 @@ import com.crowja.damiupos.db.UserDao;
 import com.crowja.damiupos.map.LiveDeviceOverlay;
 import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.util.CompletionNote;
+import com.crowja.damiupos.util.CompletionSheetLogic;
 import com.crowja.damiupos.model.Product;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.model.TransactionItem;
@@ -444,6 +445,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          if (!DeliveryQueueActivity.this.selectionMode) {
             DeliveryQueueActivity.this.loadData();
          }
+         DeliveryQueueActivity.this.offerStoppedGalonZero();
          DeliveryQueueActivity.this.loadTrips();
          if (DeliveryQueueActivity.this.awaitingNextRit) DeliveryQueueActivity.this.offerNextRit();
          // Tersambung lagi → yang tadi baru dicek ke daftar HP sendiri dicek ulang ke server.
@@ -558,6 +560,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          this.pendingProofTrxId = savedInstanceState.getLong("proof_trx_id", -1L);
          this.pendingProofRevoke = savedInstanceState.getBoolean("proof_revoke", false);
          this.pendingProofPath = savedInstanceState.getString("proof_path");
+         this.sheetPhotoTrxId = savedInstanceState.getLong("sheet_photo_trx_id", -1L);
+         this.sheetState = savedInstanceState.getBundle("completion_sheet");
          this.wizardActive = savedInstanceState.getBoolean("wizard_active", false);
          this.wizardCompleteId = savedInstanceState.getLong("wizard_complete_id", -1L);
          this.wizardFailId = savedInstanceState.getLong("wizard_fail_id", -1L);
@@ -3014,6 +3018,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       ClaimRequests.addListener(this.claimRequestRefresh);
       com.crowja.damiupos.util.LowPowerBlink.resumeAll();
       this.loadData();
+      this.restoreCompletionSheet();
+      this.offerStoppedGalonZero();
       this.openPendingFocus();
       this.openPendingComplete();
       this.openPendingFail();
@@ -3046,6 +3052,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       com.crowja.damiupos.util.ForegroundDuties.registerAdminMessageReceiver(this, this.adminMsgReceiver);
 
+   }
+
+   protected void onDestroy() {
+      if (this.completionSheet != null) this.completionSheet.dismiss();
+      super.onDestroy();
    }
 
    protected void onPause() {
@@ -3174,6 +3185,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             this.launchProofCamera(trxId, revoke);
          } else {
             this.pendingProofTrxId = -1L;
+            this.sheetPhotoTrxId = -1L;
             Toast.makeText(this, "Izin kamera diperlukan untuk foto bukti — order belum ditandai Selesai.", 1).show();
          }
       }
@@ -3185,6 +3197,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       out.putLong("proof_trx_id", this.pendingProofTrxId);
       out.putBoolean("proof_revoke", this.pendingProofRevoke);
       out.putString("proof_path", this.pendingProofPath);
+      out.putLong("sheet_photo_trx_id", this.sheetPhotoTrxId);
+      out.putBundle("completion_sheet", this.completionSheet != null ? this.completionSheet.save() : this.sheetState);
       out.putBoolean("wizard_active", this.wizardActive);
       out.putLong("wizard_complete_id", this.wizardCompleteId);
       out.putLong("wizard_fail_id", this.wizardFailId);
@@ -10976,6 +10990,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    private void completeConfirm(Transaction t, boolean revokeCredit) {
+      if (this.usesCompletionSheet(t)) {
+         this.openCompletionSheet(t, revokeCredit, null);
+         return;
+      }
       // 📥 "Ambil" dari peringatan Galon Kembali di sekitar rute: konfirmasi umum "Tandai Selesai (Pickup)"
       // dilewati — langsung dialog hasil pickup (lanjut / berhenti berlangganan + galon aktual).
       if (t != null && t.getId() == this.directPickupTrxId) {
@@ -10985,21 +11003,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             return;
          }
       }
-      long ms = elapsedMillis(t.getDeliveryQueuedAt());
       boolean isPickup = "KEMBALI".equals(t.getType());
-      String msg = (isPickup ? "Galon kembali dari \"" + safe(t.getCustomerName()) + "\" sudah diambil (pickup)?" : "Order \"" + safe(t.getCustomerName()) + "\" sudah selesai diantar?") + "\n\nLama proses: " + formatDuration(ms);
-      if (!isPickup) {
-         String banner = this.collectBanner(t);
-         msg = msg + "\n\n" + (banner.isEmpty() ? "" : banner + "\n\n") + this.orderDetailText(t);
-         String duty = this.pickupDutyConfirmLine(t);
-         if (!duty.isEmpty()) msg = msg + "\n\n" + duty;
-      }
-
       boolean allocatable = "JUAL".equals(t.getType()) && t.getJumlahGalon() >= 1;
-      if (allocatable) {
-         String staffName = (new SettingsDao(DatabaseHelper.getInstance(this))).getCurrentUserName();
-         msg = msg + "\n\nAlokasi Poin: " + (staffName != null && !staffName.isEmpty() ? staffName : "kamu") + " (" + t.getJumlahGalon() + " galon)";
-      }
+      String msg = (isPickup ? "Galon kembali dari \"" + safe(t.getCustomerName()) + "\" sudah diambil (pickup)?" : "Order \"" + safe(t.getCustomerName()) + "\" sudah selesai diantar?") + "\n\n" + this.completeDetail(t);
 
       // Galon Kembali (bukan kunjungan): Selesai → pelanggan lanjut / berhenti berlangganan (askPickupOutcome).
       boolean pickupOutcome = isPickup && !t.isVisitTask();
@@ -11011,23 +11017,261 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (!isPickup) {
          // "Ubah…" = dialog ✏️ Ubah Pesanan yang sama dengan menu kartu (produk, harga, ongkir, galon kembali,
          // alasan). Setelah tersimpan, data dimuat ulang lalu konfirmasi Selesai dibuka lagi dengan isi terbaru.
-         b.setNeutralButton("Ubah…", (d, w) -> DeliveryEditDialog.show(this, t, () -> {
-            this.loadData();
-            Transaction fresh = this.dao.getById(t.getId());
-            Transaction row = null;
-            if (this.adapter != null && this.adapter.data != null) {
-               for (Transaction q : this.adapter.data) if (q != null && q.getId() == t.getId()) row = q;
-            }
-            Transaction use = row != null ? row : fresh;
-            if (use != null && Transaction.DELIVERY_PENDING.equals(use.getDeliveryStatus() != null ? use.getDeliveryStatus() : Transaction.DELIVERY_PENDING)) {
-               this.completeConfirm(use, revokeCredit);
-            }
-         }));
+         b.setNeutralButton("Ubah…", (d, w) -> this.editThenConfirm(t, revokeCredit));
       } else if (allocatable) {
          b.setNeutralButton("Ubah Alokasi", (d, w) -> AllocationDialog.show(this, t, "delivery"));
       }
 
       b.show();
+   }
+
+   /** Rincian order untuk konfirmasi Selesai: lama proses, tagihan, isi pesanan, galon wajib ambil, alokasi poin. */
+   private String completeDetail(Transaction t) {
+      String msg = "Lama proses: " + formatDuration(elapsedMillis(t.getDeliveryQueuedAt()));
+      if (!"KEMBALI".equals(t.getType())) {
+         String banner = this.collectBanner(t);
+         msg = msg + "\n\n" + (banner.isEmpty() ? "" : banner + "\n\n") + this.orderDetailText(t);
+         String duty = this.pickupDutyConfirmLine(t);
+         if (!duty.isEmpty()) msg = msg + "\n\n" + duty;
+      }
+
+      if ("JUAL".equals(t.getType()) && t.getJumlahGalon() >= 1) {
+         String staffName = (new SettingsDao(DatabaseHelper.getInstance(this))).getCurrentUserName();
+         msg = msg + "\n\nAlokasi Poin: " + (staffName != null && !staffName.isEmpty() ? staffName : "kamu") + " (" + t.getJumlahGalon() + " galon)";
+      }
+      return msg;
+   }
+
+   /** ✏️ Ubah Pesanan dari konfirmasi Selesai; tersimpan → konfirmasinya dibuka lagi dengan isi terbaru. */
+   private void editThenConfirm(Transaction t, boolean revokeCredit) {
+      DeliveryEditDialog.show(this, t, () -> {
+         Bundle saved = null;
+         if (this.completionSheet != null && this.completionSheet.trxId == t.getId()) {
+            saved = this.completionSheet.save();   // foto & jawaban ikut ke lembar yang dibuka ulang
+            this.closeCompletionSheet(false);
+         }
+         this.loadData();
+         Transaction fresh = this.dao.getById(t.getId());
+         Transaction row = null;
+         if (this.adapter != null && this.adapter.data != null) {
+            for (Transaction q : this.adapter.data) if (q != null && q.getId() == t.getId()) row = q;
+         }
+         Transaction use = row != null ? row : fresh;
+         if (use != null && Transaction.DELIVERY_PENDING.equals(use.getDeliveryStatus() != null ? use.getDeliveryStatus() : Transaction.DELIVERY_PENDING)) {
+            if (saved != null) this.openCompletionSheet(use, revokeCredit, saved);
+            else this.completeConfirm(use, revokeCredit);
+         }
+      });
+   }
+
+   // ============================ Lembar "Selesaikan pesanan" (tampilan antrean baru) ============================
+
+   private CompletionSheet completionSheet;
+   /** Isi lembar yang menunggu dibuka lagi: layar dibuat ulang saat kamera terbuka. */
+   private Bundle sheetState;
+   /** Order yang fotonya sedang diambil DARI lembar: hasil kamera kembali ke lembar, bukan langsung Selesai. */
+   private long sheetPhotoTrxId = -1L;
+
+   private boolean usesCompletionSheet(Transaction t) {
+      return this.newQueueUi && t != null
+            && CompletionSheetLogic.kindOf(t.getType(), t.isVisitTask()) != CompletionSheetLogic.Kind.NONE;
+   }
+
+   /** @param saved jawaban dari sebelum layar dibuat ulang; null = lembar baru. */
+   private void openCompletionSheet(Transaction t, boolean revokeCredit, @Nullable Bundle saved) {
+      if (t.getId() == this.directPickupTrxId) this.directPickupTrxId = -1L;
+      if (this.completionSheet != null) {
+         if (this.completionSheet.trxId == t.getId()) return;
+         this.closeCompletionSheet(true);
+      }
+      CompletionSheetLogic.Facts f = this.completionFacts(t);
+      CompletionSheetLogic.Draft draft;
+      if (saved != null) {
+         draft = CompletionSheet.restore(saved, f);
+      } else {
+         draft = new CompletionSheetLogic.Draft();
+         draft.qty = f.seededGalon;
+      }
+      String duty = this.pickupDutyConfirmLine(t);
+      String leg = checkoutCollectHint(t);
+      CompletionSheet[] self = new CompletionSheet[1];
+      self[0] = new CompletionSheet(this, t.getId(), revokeCredit, f, draft, safe(t.getCustomerName()),
+            duty + (duty.isEmpty() || leg.isEmpty() ? "" : "\n\n") + leg, this.completeDetail(t), new CompletionSheet.Listener() {
+         @Override
+         public void onPhoto() {
+            if (DeliveryQueueActivity.this.pendingProofTrxId > 0L) return;   // ketukan ganda: kamera sedang dibuka
+            DeliveryQueueActivity.this.sheetPhotoTrxId = t.getId();
+            DeliveryQueueActivity.this.requestProofPhoto(t, revokeCredit);
+         }
+
+         @Override
+         public void onEdit() {
+            DeliveryQueueActivity.this.editThenConfirm(t, revokeCredit);
+         }
+
+         @Override
+         public void onCancel() {
+            DeliveryQueueActivity.this.closeCompletionSheet(true);
+         }
+
+         @Override
+         public void onFinish() {
+            if (DeliveryQueueActivity.this.completionSheet == self[0] && DeliveryQueueActivity.this.pendingProofTrxId <= 0L) {
+               DeliveryQueueActivity.this.finishCompletionSheet(t, self[0]);
+            }
+         }
+      });
+      this.completionSheet = self[0];
+      this.completionSheet.show();
+   }
+
+   private void closeCompletionSheet(boolean dropPhoto) {
+      CompletionSheet sheet = this.completionSheet;
+      this.completionSheet = null;
+      if (sheet == null) return;
+      if (dropPhoto && sheet.draft.photoPath != null) (new File(sheet.draft.photoPath)).delete();
+      sheet.dismiss();
+   }
+
+   private void restoreCompletionSheet() {
+      Bundle saved = this.sheetState;
+      this.sheetState = null;
+      if (saved == null || !this.newQueueUi) return;
+      long id = saved.getLong("trx");
+      Transaction t = this.findQueueTrx(id);
+      if (t == null) t = this.findOwnQueueTrxFromDb(id);
+      if (t != null) this.openCompletionSheet(t, saved.getBoolean("revoke"), saved);
+      else this.sheetOrderGone(id);
+   }
+
+   /** Order lembar sudah tak ada di antrean HP ini: beri tahu, dan navigasi per titik tetap lanjut. */
+   private void sheetOrderGone(long trxId) {
+      Toast.makeText(this, "Order ini sudah diselesaikan / dibatalkan sebelumnya — tidak dicatat ulang.", Toast.LENGTH_LONG).show();
+      if (trxId != this.wizardCompleteId) return;
+      this.wizardCompleteId = -1L;
+      if (this.wizardActive) {
+         this.wizardAdvancePending = true;
+         this.tryWizardAdvance();
+      }
+   }
+
+   private static String completionItems(Transaction t) {
+      if ("KEMBALI".equals(t.getType())) return "Ambil " + t.getJumlahGalon() + " galon kosong";
+      StringBuilder sb = new StringBuilder();
+      if (t.getItems() != null) {
+         for (TransactionItem it : t.getItems()) {
+            if (it == null || it.jumlah <= 0) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(it.jumlah).append(" ").append(it.productName);
+         }
+      }
+      return sb.length() > 0 ? sb.toString() : t.getJumlahGalon() + " galon";
+   }
+
+   /** Keadaan order untuk lembar, dibaca dari DB dengan hitungan yang sama dengan askPaymentThenComplete & proofReason. */
+   private CompletionSheetLogic.Facts completionFacts(Transaction t) {
+      DatabaseHelper dbh = DatabaseHelper.getInstance(this);
+      Transaction row = this.dao.getById(t.getId());
+      if (row == null) row = t;
+      CompletionSheetLogic.Facts f = new CompletionSheetLogic.Facts();
+      f.kind = CompletionSheetLogic.kindOf(t.getType(), t.isVisitTask());
+      f.items = completionItems(row);
+      f.branchProof = (new SettingsDao(dbh)).isDeliveryProofRequired();
+      f.deviceProof = this.syncCfg().isDeviceProofRequired();
+      f.orderProof = t.requiresDeliveryProof() || row.requiresDeliveryProof() || this.isAffiliatedCustomer(t);
+      f.cashBonMark = this.isCashBon(t) || this.isCashBon(row);
+      if (f.kind == CompletionSheetLogic.Kind.PICKUP) {
+         f.seededGalon = Math.max(0, row.getJumlahGalon());
+         return f;
+      }
+      f.seededGalon = this.dao.getReturnedGalonForSale(row.getCustomerId(), row.getTanggal());
+      double cashback = cashbackUsedFor(dbh, row);
+      double saldoKomisi = DoorSettlement.saldoKomisiUsed(row.getCatatan());
+      PriorDebt pd = priorDebtFor(dbh, row);
+      f.total = row.getTotalHarga();
+      f.saleDue = DoorSettlement.saleDue(f.total, cashback, saldoKomisi);
+      f.oldDebt = pd.amount;
+      f.prior = pd.here() ? pd.amount : 0.0;
+      f.bill = CompletionSheetLogic.billOf(row.isMarkedLunas(), f.saleDue, f.prior, this.isCashBon(row),
+            row.getPaymentMethod() != null ? row.getPaymentMethod().trim() : "");
+      f.prepaidLabel = DoorSettlement.prepaidLabel(cashback, saldoKomisi);
+      f.debtDay = debtDayLabel(dbh, row);
+      f.payLabel = row.getPaymentMethodLabel().replace(" · LUNAS", "");
+      String paidAt = Ts.local(row.getPaymentConfirmedAt());
+      f.paidDay = paidAt.isEmpty() ? "" : formatQueued(paidAt);
+      return f;
+   }
+
+   /** Tombol hijau lembar: catat galon & uang lewat jalur yang sama dengan dialog lama, lalu Selesai. */
+   private void finishCompletionSheet(Transaction t, CompletionSheet sheet) {
+      Transaction now = this.findOwnQueueTrxFromDb(t.getId());
+      if (now == null) {
+         this.closeCompletionSheet(true);
+         this.loadData();
+         this.sheetOrderGone(t.getId());
+         return;
+      }
+      CompletionSheetLogic.Facts f = this.completionFacts(now);
+      if (!f.fingerprint().equals(sheet.facts.fingerprint())) {
+         Bundle saved = sheet.save();
+         this.closeCompletionSheet(false);
+         this.openCompletionSheet(now, sheet.revokeCredit, saved);
+         Toast.makeText(this, "Pesanan ini baru saja berubah. Periksa lagi sebelum menyelesaikan.", Toast.LENGTH_LONG).show();
+         return;
+      }
+      CompletionSheetLogic.Draft d = sheet.draft;
+      if (f.kind == CompletionSheetLogic.Kind.PICKUP && d.outcome == CompletionSheetLogic.Outcome.ORDER_NOW) {
+         this.closeCompletionSheet(true);
+         this.orderInsteadOfPickup(t);
+         return;
+      }
+      if (f.kind == CompletionSheetLogic.Kind.PICKUP) {
+         if (d.qty != f.seededGalon) this.dao.setPickupQty(t.getId(), d.qty);
+         if (d.outcome == CompletionSheetLogic.Outcome.STOP) this.stopSubscriptionAsync(t);
+      } else {
+         if (d.qty != f.seededGalon) this.dao.applyReturnedGalon(t.getId(), d.qty);
+         if (f.bill == CompletionSheetLogic.Bill.COLLECT) {
+            Transaction row = this.dao.getById(t.getId());
+            boolean kasbon = d.pay == CompletionSheetLogic.Pay.KASBON;
+            this.recordDoorPayment(row != null ? row : t, d.qty, f.saleDue, f.prior, kasbon, CompletionSheetLogic.paid(f, d),
+                  kasbon ? CompletionSheetLogic.reasonNote(d, TransactionDao.CASH_BON_REASON_AWAY,
+                        TransactionDao.CASH_BON_REASON_UNPAID, TransactionDao.CASH_BON_REASON_OTHER) : null);
+         }
+      }
+      if (d.photoPath != null) this.dao.setDeliveryProofPath(t.getId(), d.photoPath);
+      this.closeCompletionSheet(false);
+      // Tanda berhenti langganan baru ada di HP sesudah server menjawab dan data tertarik lagi.
+      if (d.outcome == CompletionSheetLogic.Outcome.STOP && this.customerDao.stoppedGalonHeld(t.getCustomerId()) <= 0) {
+         this.stoppedPickup = t;
+      }
+      this.finishComplete(t, sheet.revokeCredit, d.photoPath);
+   }
+
+   /** Ambil galon yang selesai dengan "Berhenti berlangganan": koreksi galon ke 0 ditawarkan begitu tandanya tiba. */
+   private Transaction stoppedPickup;
+
+   private void offerStoppedGalonZero() {
+      Transaction t = this.stoppedPickup;
+      if (t == null || this.customerDao.stoppedGalonHeld(t.getCustomerId()) <= 0) return;
+      this.stoppedPickup = null;
+      this.promptStoppedGalonZero(t);
+   }
+
+   /** Hasil kamera untuk lembar: foto baru menggantikan yang lama; batal memotret membiarkan lembar apa adanya. */
+   private void onSheetPhoto(String path, boolean ok) {
+      if (!ok) {
+         if (path != null) (new File(path)).delete();
+         return;
+      }
+      String old = null;
+      if (this.completionSheet != null) {
+         old = this.completionSheet.draft.photoPath;
+         this.completionSheet.setPhoto(path);
+      } else if (this.sheetState != null) {
+         old = this.sheetState.getString("photo");
+         this.sheetState.putString("photo", path);
+      }
+      if (old != null) (new File(old)).delete();
    }
 
    /**
@@ -11146,6 +11390,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * </ul>
     */
    private void askPickupOutcome(Transaction t, boolean revokeCredit) {
+      if (this.usesCompletionSheet(t)) {
+         this.openCompletionSheet(t, revokeCredit, null);
+         return;
+      }
       String[] items = {"🔁 Pelanggan lanjut berlangganan", "🛑 Pelanggan berhenti berlangganan"};
       (new AlertDialog.Builder(this)).setTitle("✅ Selesai — " + safe(t.getCustomerName()))
             .setItems(items, (d, which) -> {
@@ -11160,20 +11408,24 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       (new AlertDialog.Builder(this)).setTitle("🔁 Lanjut berlangganan")
             .setItems(items, (d, which) -> {
                if (which == 0) {
-                  // Transaksi Baru untuk pelanggan ini; tugas Galon Kembali dibatalkan saat penjualannya tersimpan.
-                  Intent i = new Intent(this, TransactionActivity.class);
-                  i.putExtra("type", "JUAL");
-                  i.putExtra("customer_id", t.getCustomerId());
-                  i.putExtra(TransactionActivity.EXTRA_ASSIGN_SELF, true);
-                  i.putExtra(TransactionActivity.EXTRA_CANCEL_PICKUP_ID, t.getId());
-                  this.startActivity(i);
-                  Toast.makeText(this, "Tugas galon kembali dibatalkan otomatis begitu pesanan baru disimpan.",
-                        Toast.LENGTH_LONG).show();
+                  this.orderInsteadOfPickup(t);
                } else {
                   this.askActualPickup(t, revokeCredit, false);
                }
             })
             .setNegativeButton("Kembali", (d, w) -> this.askPickupOutcome(t, revokeCredit)).show();
+   }
+
+   /** Transaksi Baru untuk pelanggan ini; tugas Galon Kembali dibatalkan saat penjualannya tersimpan. */
+   private void orderInsteadOfPickup(Transaction t) {
+      Intent i = new Intent(this, TransactionActivity.class);
+      i.putExtra("type", "JUAL");
+      i.putExtra("customer_id", t.getCustomerId());
+      i.putExtra(TransactionActivity.EXTRA_ASSIGN_SELF, true);
+      i.putExtra(TransactionActivity.EXTRA_CANCEL_PICKUP_ID, t.getId());
+      this.startActivity(i);
+      Toast.makeText(this, "Tugas galon kembali dibatalkan otomatis begitu pesanan baru disimpan.",
+            Toast.LENGTH_LONG).show();
    }
 
    /** Isi galon AKTUAL yang kembali (bawaan = jumlah tugas), dua ketukan, lalu Selesai (+ berhenti langganan). */
@@ -11417,20 +11669,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                return;
             }
          }
-         // Nominal pas sisa penjualan, tanpa hutang lama di pintu & bukan kasbon → tak ada yang dicatat ulang.
-         // Ada hutang lama → selalu dicatat (pelunasan / penanda), sama dengan DeliveryFinalize di web.
-         // Jejak kasbon/bayar sebagian dari percobaan sebelumnya → ditulis juga, supaya piutang basinya terhapus.
-         if (DoorSettlement.quickPayNeedsAdjustment(saleDue, prior, isBon ? 0.0 : paid, isBon)
-               || DoorSettlement.hasUnpaidTrace(latest != null ? latest.getCatatan() : t.getCatatan(), pm)) {
-            String by = (new SettingsDao(DatabaseHelper.getInstance(this))).getCurrentUserName();
-            this.dao.applyDeliveryAdjustment(t.getId(), null, returnQty, pm, isBon, paid, why, by);
-         }
-         // Pesanan + SEMUA hutang lama lunas sekaligus → pelanggan otomatis dikabari "Lunas, terima kasih".
-         double toOld = !isBon && prior > 0.0 ? Math.min(Math.max(0.0, paid - saleDue), prior) : 0.0;
-         if (toOld > 0.0 && t.getCustomerId() > 0L
-               && Math.round(new CustomerDebtDao(DatabaseHelper.getInstance(this)).balanceFor(t.getCustomerId())) <= 0L) {
-            this.lunasNotice.put(t.getId(), new double[]{saleDue, toOld, paid});
-         }
+         this.recordDoorPayment(latest != null ? latest : t, returnQty, saleDue, prior, isBon, paid, why);
          dlg.dismiss();
          Transaction fresh = this.dao.getById(t.getId());
          this.doComplete(fresh != null ? fresh : t, revokeCredit);
@@ -11455,6 +11694,26 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                }
             }
          });
+      }
+   }
+
+   /** Catat uang yang diterima di pintu (dialog Pembayaran & lembar Selesai); {@code t} = baris segar dari DB. */
+   private void recordDoorPayment(Transaction t, int returnQty, double saleDue, double prior, boolean isBon,
+                                  @Nullable Double paid, @Nullable String why) {
+      String pm = t.getPaymentMethod() != null ? t.getPaymentMethod().trim() : "";
+      // Nominal pas sisa penjualan, tanpa hutang lama di pintu & bukan kasbon → tak ada yang dicatat ulang.
+      // Ada hutang lama → selalu dicatat (pelunasan / penanda), sama dengan DeliveryFinalize di web.
+      // Jejak kasbon/bayar sebagian dari percobaan sebelumnya → ditulis juga, supaya piutang basinya terhapus.
+      if (DoorSettlement.quickPayNeedsAdjustment(saleDue, prior, isBon ? 0.0 : paid, isBon)
+            || DoorSettlement.hasUnpaidTrace(t.getCatatan(), pm)) {
+         String by = (new SettingsDao(DatabaseHelper.getInstance(this))).getCurrentUserName();
+         this.dao.applyDeliveryAdjustment(t.getId(), null, returnQty, pm, isBon, paid, why, by);
+      }
+      // Pesanan + SEMUA hutang lama lunas sekaligus → pelanggan otomatis dikabari "Lunas, terima kasih".
+      double toOld = !isBon && prior > 0.0 ? Math.min(Math.max(0.0, paid - saleDue), prior) : 0.0;
+      if (toOld > 0.0 && t.getCustomerId() > 0L
+            && Math.round(new CustomerDebtDao(DatabaseHelper.getInstance(this)).balanceFor(t.getCustomerId())) <= 0L) {
+         this.lunasNotice.put(t.getId(), new double[]{saleDue, toOld, paid});
       }
    }
 
@@ -12435,6 +12694,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void launchProofCamera(long trxId, boolean revokeCredit) {
       Intent intent = CameraIntents.preferBackCamera(new Intent("android.media.action.IMAGE_CAPTURE"));
       if (intent.resolveActivity(this.getPackageManager()) == null) {
+         if (this.sheetPhotoTrxId == trxId) {
+            this.sheetPhotoTrxId = -1L;
+            this.pendingProofTrxId = -1L;
+            Toast.makeText(this, "Tidak ada aplikasi kamera di HP ini.", Toast.LENGTH_LONG).show();
+            return;
+         }
          Transaction t = this.findQueueTrx(trxId);
          if (t == null) t = this.findOwnQueueTrxFromDb(trxId);
          // Foto WAJIB (Cash Bon / pesanan reseller / setelan cabang) → TAK ada jalan pintas. Dulu
@@ -12459,6 +12724,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             File dir = this.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
             photoFile = File.createTempFile("BUKTI_" + ts, ".jpg", dir);
          } catch (IOException e) {
+            if (this.sheetPhotoTrxId == trxId) {
+               this.sheetPhotoTrxId = -1L;
+               this.pendingProofTrxId = -1L;
+            }
             Toast.makeText(this, "Gagal membuat file foto: " + e.getMessage(), 0).show();
             return;
          }
@@ -12552,6 +12821,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          String path = this.pendingProofPath;
          this.pendingProofTrxId = -1L;
          this.pendingProofPath = null;
+         if (trxId > 0L && this.sheetPhotoTrxId == trxId) {
+            this.sheetPhotoTrxId = -1L;
+            this.onSheetPhoto(path, resultCode == -1 && path != null && (new File(path)).length() > 0L);
+            return;
+         }
          if (resultCode == -1 && path != null && (new File(path)).exists() && (new File(path)).length() != 0L) {
             Transaction t = this.findQueueTrx(trxId);
             // Layar dibuat ulang selama kamera terbuka → daftar masih kosong; ambil dari DB.
