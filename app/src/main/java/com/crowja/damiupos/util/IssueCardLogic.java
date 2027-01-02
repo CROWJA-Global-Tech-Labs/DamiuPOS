@@ -1,0 +1,130 @@
+package com.crowja.damiupos.util;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Kartu layar Masalah tampilan baru: satu tombol utama, paling banyak satu tombol selesai, sisanya di "Lainnya".
+ * Kelas murni supaya bisa dibuktikan tak ada aksi kartu lama yang hilang (IssueCardLogicTest).
+ */
+public final class IssueCardLogic {
+
+    private IssueCardLogic() {}
+
+    public enum Action {
+        CHAT("Chat"),
+        DETAIL("Lihat detail"),
+        RESOLVE_ISSUE("Masalah Selesai"),
+        RESOLVE_COMPLAINT("Tandai Ditangani"),
+        RESOLVE_PROMISE("Tandai Selesai"),
+        ADD_TO_RIT("Tambah ke Rit"),
+        SEJALUR("Kirim Sejalur"),
+        OPEN_ORDER("Buka pesanan"),
+        CUSTOMER("Data pelanggan");
+
+        public final String label;
+
+        Action(String label) {
+            this.label = label;
+        }
+    }
+
+    /** Keadaan satu kartu. Kartu janji ke tim hanya memakai promise, open, hasPhone, dan hasOrder. */
+    public static final class Facts {
+        public boolean promise;
+        /** Janji ke tim belum selesai. */
+        public boolean open;
+        public boolean hasPhone;
+        public boolean hasOrder;
+        /** Pesanan pernah dikomplain / komplainnya belum ditangani. */
+        public boolean complaint;
+        public boolean complaintActive;
+        /** Ada masalah terbuka (laporan Agen AI, uang). */
+        public boolean issue;
+        /** Status pesanan PENDING (bukan tertunda): boleh masuk rit. */
+        public boolean pending;
+        /** Milik perangkat lain: rit dan sejalur tak berlaku di HP ini. */
+        public boolean otherDevice;
+
+        public boolean needsAction() {
+            return promise ? open : issue || complaintActive;
+        }
+    }
+
+    public static final class Plan {
+        public final Action main;
+        /** null = tak ada yang perlu diselesaikan di kartu ini. */
+        public final Action finish;
+        public final List<Action> more;
+
+        Plan(Action main, Action finish, List<Action> more) {
+            this.main = main;
+            this.finish = finish;
+            this.more = more;
+        }
+    }
+
+    public static Plan plan(Facts f) {
+        List<Action> more = new ArrayList<>();
+        if (f.promise) {
+            boolean chat = f.hasPhone || f.hasOrder;   // tanpa nomor dan tanpa pesanan tak ada yang bisa di-chat
+            if (chat) more.add(Action.DETAIL);
+            if (f.hasOrder) more.add(Action.OPEN_ORDER);
+            more.add(Action.CUSTOMER);
+            return new Plan(chat ? Action.CHAT : Action.DETAIL, f.open ? Action.RESOLVE_PROMISE : null, more);
+        }
+        Action finish = f.issue ? Action.RESOLVE_ISSUE : f.complaintActive ? Action.RESOLVE_COMPLAINT : null;
+        // Masalah dan komplain sekaligus: yang kedua menunggu di "Lainnya", lalu naik ke kartu setelah yang pertama beres.
+        if (f.issue && f.complaintActive) more.add(Action.RESOLVE_COMPLAINT);
+        more.add(Action.DETAIL);
+        if (f.pending && !f.otherDevice) {
+            more.add(Action.ADD_TO_RIT);
+            more.add(Action.SEJALUR);
+        }
+        more.add(Action.CUSTOMER);
+        return new Plan(Action.CHAT, finish, more);
+    }
+
+    /** Di daftar "Lainnya" tak ada kartu di sebelahnya, jadi sebutkan apa yang ditandai. */
+    public static String menuLabel(Action a) {
+        return a == Action.RESOLVE_COMPLAINT ? "Tandai komplain ditangani" : a.label;
+    }
+
+    /** Jenis dan statusnya dalam satu label. */
+    public static String status(Facts f) {
+        if (f.promise) return f.open ? "Janji ke tim, belum selesai" : "Janji ke tim, selesai";
+        if (f.issue && f.complaintActive) return "Komplain dan masalah, belum selesai";
+        if (f.issue) return "Masalah, belum selesai";
+        if (f.complaintActive) return "Komplain, belum ditangani";
+        return f.complaint ? "Komplain, selesai" : "Masalah, selesai";
+    }
+
+    /** Apa masalahnya: laporan Agen AI bila ada, kalau tidak keadaan komplainnya. "" = tak ada yang perlu dijelaskan. */
+    public static String problem(Facts f, String note, boolean orderUnfinished) {
+        if (f.issue) {
+            String s = plain(note).replaceFirst("^Eskalasi AI:?\\s*", "");
+            return s.isEmpty() ? "Agen AI melaporkan masalah pada pesanan ini." : s;
+        }
+        if (!f.complaintActive) return "";
+        return orderUnfinished ? "Pelanggan komplain dan pesanannya belum selesai. Selesaikan pesanan ini untuk menutup komplain."
+                : "Pelanggan komplain setelah pesanan selesai.";
+    }
+
+    /** Buang ikon emoji di depan kalimat lama ("🤖 Eskalasi AI" menjadi "Eskalasi AI"). */
+    public static String plain(String s) {
+        return s == null ? "" : s.replaceFirst("^[^\\p{L}\\p{N}\"(]+", "").trim();
+    }
+
+    public static String toolsButton(boolean open, boolean active) {
+        return open ? "Tutup saringan" : active ? "Saringan aktif" : "Cari dan saring";
+    }
+
+    /** Saringan yang sedang berlaku; "" = tidak ada. kind/day null = tidak disaring. */
+    public static String filters(String kind, String query, String day) {
+        StringBuilder sb = new StringBuilder();
+        if (kind != null) sb.append(kind);
+        if (query != null && !query.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append("cari \"").append(query).append('"');
+        if (day != null) sb.append(sb.length() > 0 ? " · " : "").append(day);
+        return sb.length() == 0 ? "" : "Hanya tampil: " + sb;
+    }
+}

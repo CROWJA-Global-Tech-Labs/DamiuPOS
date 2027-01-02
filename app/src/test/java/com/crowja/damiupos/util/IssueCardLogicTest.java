@@ -1,0 +1,149 @@
+package com.crowja.damiupos.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import com.crowja.damiupos.util.IssueCardLogic.Action;
+import com.crowja.damiupos.util.IssueCardLogic.Facts;
+import com.crowja.damiupos.util.IssueCardLogic.Plan;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+public class IssueCardLogicTest {
+
+    /** Semua gabungan keadaan, termasuk yang jarang terjadi. */
+    private static List<Facts> all() {
+        List<Facts> out = new ArrayList<>();
+        for (int i = 0; i < 512; i++) {
+            Facts f = new Facts();
+            f.promise = (i & 1) != 0;
+            f.open = (i & 2) != 0;
+            f.hasPhone = (i & 4) != 0;
+            f.hasOrder = (i & 8) != 0;
+            f.complaint = (i & 16) != 0;
+            f.complaintActive = (i & 32) != 0;
+            f.issue = (i & 64) != 0;
+            f.pending = (i & 128) != 0;
+            f.otherDevice = (i & 256) != 0;
+            out.add(f);
+        }
+        return out;
+    }
+
+    /** Aksi yang bisa ditekan di kartu lama: ComplaintListActivity.card / escalationCard. */
+    private static Set<Action> oldCard(Facts f) {
+        Set<Action> s = EnumSet.of(Action.DETAIL, Action.CUSTOMER);
+        if (f.promise) {
+            if (f.hasPhone || f.hasOrder) s.add(Action.CHAT);
+            if (f.hasOrder) s.add(Action.OPEN_ORDER);
+            if (f.open) s.add(Action.RESOLVE_PROMISE);
+            return s;
+        }
+        s.add(Action.CHAT);
+        if (!f.otherDevice && f.pending) s.addAll(Arrays.asList(Action.ADD_TO_RIT, Action.SEJALUR));
+        if (f.issue) s.add(Action.RESOLVE_ISSUE);
+        if (f.complaintActive) s.add(Action.RESOLVE_COMPLAINT);
+        return s;
+    }
+
+    private static List<Action> flat(Plan p) {
+        List<Action> l = new ArrayList<>(p.more);
+        l.add(p.main);
+        if (p.finish != null) l.add(p.finish);
+        return l;
+    }
+
+    @Test
+    public void semuaAksiKartuLamaMasihAda_tanpaDobel() {
+        for (Facts f : all()) {
+            List<Action> now = flat(IssueCardLogic.plan(f));
+            assertEquals(oldCard(f), new HashSet<>(now));
+            assertEquals("aksi dobel", new HashSet<>(now).size(), now.size());
+        }
+    }
+
+    @Test
+    public void chatSelaluTombolUtamaSelamaBisaDiChat() {
+        for (Facts f : all()) {
+            Plan p = IssueCardLogic.plan(f);
+            boolean can = !f.promise || f.hasPhone || f.hasOrder;
+            assertEquals(can ? Action.CHAT : Action.DETAIL, p.main);
+        }
+    }
+
+    @Test
+    public void tombolSelesaiHanyaBilaAdaYangPerluDitangani() {
+        for (Facts f : all()) assertEquals(f.needsAction(), IssueCardLogic.plan(f).finish != null);
+    }
+
+    @Test
+    public void komplainOrderHpIni() {
+        Facts f = new Facts();
+        f.complaint = f.complaintActive = f.pending = true;
+        Plan p = IssueCardLogic.plan(f);
+        assertEquals(Action.RESOLVE_COMPLAINT, p.finish);
+        assertEquals(Arrays.asList(Action.DETAIL, Action.ADD_TO_RIT, Action.SEJALUR, Action.CUSTOMER), p.more);
+        assertEquals("Komplain, belum ditangani", IssueCardLogic.status(f));
+    }
+
+    @Test
+    public void masalahDanKomplainSekaligus_keduanyaBisaDiselesaikan() {
+        Facts f = new Facts();
+        f.complaint = f.complaintActive = f.issue = true;
+        Plan p = IssueCardLogic.plan(f);
+        assertEquals(Action.RESOLVE_ISSUE, p.finish);
+        assertEquals(Action.RESOLVE_COMPLAINT, p.more.get(0));
+        f.issue = false;
+        assertEquals(Action.RESOLVE_COMPLAINT, IssueCardLogic.plan(f).finish);
+    }
+
+    @Test
+    public void perangkatLain_tanpaRitDanSejalur() {
+        Facts f = new Facts();
+        f.issue = f.pending = f.otherDevice = true;
+        Plan p = IssueCardLogic.plan(f);
+        assertEquals(Action.RESOLVE_ISSUE, p.finish);
+        assertFalse(p.more.contains(Action.ADD_TO_RIT));
+        assertFalse(p.more.contains(Action.SEJALUR));
+    }
+
+    @Test
+    public void sudahSelesai_tinggalChatDanLainnya() {
+        Facts f = new Facts();
+        f.complaint = true;
+        assertNull(IssueCardLogic.plan(f).finish);
+        assertEquals("Komplain, selesai", IssueCardLogic.status(f));
+        assertEquals("", IssueCardLogic.problem(f, null, false));
+    }
+
+    @Test
+    public void masalahnyaTerbacaTanpaIkon() {
+        Facts f = new Facts();
+        f.issue = true;
+        assertEquals("Galon bocor", IssueCardLogic.problem(f, "\uD83E\uDD16 Eskalasi AI: Galon bocor", true));
+        assertEquals("Agen AI melaporkan masalah pada pesanan ini.", IssueCardLogic.problem(f, "\uD83E\uDD16 Eskalasi AI", true));
+        f.issue = false;
+        f.complaintActive = true;
+        assertTrue(IssueCardLogic.problem(f, null, true).contains("Selesaikan pesanan ini"));
+        assertEquals("Pelanggan komplain setelah pesanan selesai.", IssueCardLogic.problem(f, null, false));
+    }
+
+    @Test
+    public void saringanAktifSelaluDisebut() {
+        assertEquals("", IssueCardLogic.filters(null, "", null));
+        assertEquals("Hanya tampil: Komplain · cari \"budi\" · Jumat, 1 Jan 2027",
+                IssueCardLogic.filters("Komplain", "budi", "Jumat, 1 Jan 2027"));
+        assertEquals("Cari dan saring", IssueCardLogic.toolsButton(false, false));
+        assertEquals("Saringan aktif", IssueCardLogic.toolsButton(false, true));
+        assertEquals("Tutup saringan", IssueCardLogic.toolsButton(true, true));
+    }
+}
