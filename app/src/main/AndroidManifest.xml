@@ -258,6 +258,13 @@
         <activity
             android:name=".DeliveryKpiActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
+        <!-- Perubahan Sistem (Admin): daftar dan rinciannya dibangun di kode. -->
+        <activity
+            android:name=".SystemChangesActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
+        <activity
+            android:name=".SystemChangeDetailActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
         <!-- Monitor Setoran: tampilan dibangun di kode — configChanges supaya rotasi tak membuang filter,
              halaman yang sudah dimuat, dan dialog tanggal/perangkat yang sedang terbuka. -->
         <activity

@@ -892,6 +892,8 @@ public class AdminHomeActivity extends AppCompatActivity {
                 m -> m.admin && m.enrolled, () -> open(DeviceAdminActivity.class));
         add("staffpopup", "Popup Login Staf", "Popup Login", "📢", R.color.gj_grey_tint, G_SET,
                 m -> m.admin && m.enrolled, () -> open(StaffPopupAdminActivity.class));
+        add("perubahan", "Perubahan Sistem", "Perubahan", "🆕", R.color.gj_blue_tint, G_SET,
+                m -> m.admin && m.enrolled, () -> open(SystemChangesActivity.class));
         add("dashweb", "Dashboard Web", null, "🖥️", R.color.gj_blue_tint, G_SET,
                 m -> m.admin && m.enrolled, () -> open(AdminWebActivity.class));
         add("sinkron", "Sinkronisasi Online", "Sinkronisasi", "🔄", R.color.gj_blue_tint, G_SET,
@@ -2550,6 +2552,7 @@ public class AdminHomeActivity extends AppCompatActivity {
         if (ms.admin) addGroupRow(g, "🛠️", "Pengaturan", null, v -> open(SettingsActivity.class));
         if (ms.admin && enrolled) {
             addGroupRow(g, "🖥️", "Dashboard Web", "Semua fitur web di HP", v -> open(AdminWebActivity.class));
+            addGroupRow(g, "🆕", "Perubahan Sistem", "Fitur baru & perbaikan", v -> open(SystemChangesActivity.class));
             addGroupRow(g, "📥", "Galon Kembali Wajib", "Yang ditolak & tidak diambil",
                     v -> startSafely(new Intent(this, AdminWebActivity.class)
                             .putExtra(AdminWebActivity.EXTRA_TO, "/reports/galon-kembali-wajib")));

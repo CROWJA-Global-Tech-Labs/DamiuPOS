@@ -775,6 +775,40 @@ public class SyncApi {
     }
 
     /**
+     * Perubahan Sistem (khusus Admin): fitur, perubahan, dan perbaikan satu periode cut-off. Kontrak di DAMIU
+     * docs/CATATAN_PERUBAHAN.md. {@code q} mencari di semua periode.
+     */
+    public JSONObject systemChanges(@Nullable String month, @Nullable String kind, @Nullable String app, @Nullable String q,
+                                    @Nullable String staffUuid) throws Exception {
+        okhttp3.HttpUrl.Builder b = okhttp3.HttpUrl.parse(cfg.getBaseUrl() + "/api/admin/system-changes").newBuilder();
+        if (month != null) b.addQueryParameter("bulan", month);
+        if (kind != null) b.addQueryParameter("jenis", kind);
+        if (app != null) b.addQueryParameter("bagian", app);
+        if (q != null && !q.isEmpty()) b.addQueryParameter("q", q);
+        return get(b.build().toString(), cfg.getToken(), staffUuid);
+    }
+
+    public JSONObject systemChange(long id, @Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/admin/system-changes/" + id, cfg.getToken(), staffUuid);
+    }
+
+    /** Unduh gambar atau lampiran catatan ke {@code out}. */
+    public void systemChangeFile(long id, boolean small, @Nullable String staffUuid, java.io.File out) throws Exception {
+        Request.Builder b = new Request.Builder()
+                .url(cfg.getBaseUrl() + "/api/admin/system-changes/files/" + id + (small ? "?kecil=1" : ""))
+                .header("Authorization", "Bearer " + cfg.getToken()).get();
+        if (staffUuid != null && !staffUuid.isEmpty()) b.header("X-Staff-Uuid", staffUuid);
+        try (Response r = client.newCall(b.build()).execute()) {
+            if (!r.isSuccessful() || r.body() == null) throw new SyncException(r.code(), r.body() != null ? r.body().string() : "");
+            try (java.io.InputStream in = r.body().byteStream(); java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            }
+        }
+    }
+
+    /**
      * Tren Penjualan se-cabang (Laporan → Tren; Admin/SPV/Marketing, 403 untuk peran lain):
      * {@code days} hari LENGKAP terakhir (s/d kemarin) vs {@code days} hari sebelumnya, dari perakit
      * dashboard. Balas {@code {ok,days,current:{start,end,totals{revenue,galon,galon_promo,trx,customers},
