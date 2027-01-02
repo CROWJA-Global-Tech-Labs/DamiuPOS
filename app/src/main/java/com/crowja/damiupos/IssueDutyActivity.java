@@ -688,7 +688,7 @@ public class IssueDutyActivity extends AppCompatActivity {
                 if (fErr != null) {
                     step.setText(IssueDutyLogic.progress(answered, total));
                     setChatReady(chatReady);
-                    Toast.makeText(this, masuk && fStuck ? fErr + " Kalau tetap gagal, tekan Kembali untuk kerja dulu." : fErr, Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, masuk && fStuck ? fErr + " Kalau tetap gagal, tekan Kembali." : fErr, Toast.LENGTH_LONG).show();
                     return;
                 }
                 drafts.remove(str(o, "key"));
