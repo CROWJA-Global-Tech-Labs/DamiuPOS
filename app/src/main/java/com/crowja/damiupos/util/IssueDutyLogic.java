@@ -2,6 +2,8 @@ package com.crowja.damiupos.util;
 
 import androidx.annotation.Nullable;
 
+import java.util.Collection;
+
 /** Aturan & kalimat wizard "Bereskan Masalah" yang tak butuh Android (diuji di JVM). */
 public final class IssueDutyLogic {
 
@@ -40,10 +42,21 @@ public final class IssueDutyLogic {
         return "masuk".equals(when) && required ? items : 0;
     }
 
+    /** Ada pesanan di rit berjalan yang bukan sisa dari sebelum absen Masuk. */
+    public static boolean hasNewRun(Collection<Long> running, Collection<Long> before) {
+        return !before.containsAll(running);
+    }
+
+    /** Jawaban saat Masuk gagal tersimpan: boleh kerja dulu, kecuali yang salah isi jawabannya sendiri. Kode 0 = tanpa sinyal. */
+    public static boolean mayWorkFirst(int httpCode, String action) {
+        if (httpCode == 404) return false;   // masalahnya sudah tak ada, langsung lanjut ke berikutnya
+        return TODAY.equals(action) || httpCode != 422 && httpCode != 403;
+    }
+
     /** @param day hari kerja terakhir, "31 Des"; boleh kosong */
     public static String missedIntro(@Nullable String day) {
         String d = day == null || day.trim().isEmpty() ? "Di hari kerja terakhirmu" : "Di hari kerja terakhirmu (" + day.trim() + ")";
-        return d + " tombol Pulang tidak ditekan di HP, jadi masalah ini belum kamu jawab. Jawab dulu sebelum mulai kerja. "
+        return d + " Pulangmu tidak tercatat dari HP, jadi masalah ini belum terjawab. Jawab dulu sebelum mulai kerja. "
                 + "Sudah beres? Pilih Sudah selesai. Belum? Pilih Kerjakan hari ini.";
     }
 

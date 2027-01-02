@@ -8,6 +8,9 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 public class IssueDutyLogicTest {
 
     private static final String NOTE = "Galon bocor sudah ditukar";
@@ -60,8 +63,27 @@ public class IssueDutyLogicTest {
         assertEquals(0, IssueDutyLogic.missedCount("masuk", false, 3));   // kewajibannya dimatikan di web
         assertEquals(0, IssueDutyLogic.missedCount("", true, 3));         // server lama mengirim daftar Pulang
         assertEquals(0, IssueDutyLogic.missedCount(null, true, 3));
-        assertTrue(IssueDutyLogic.missedIntro("31 Des").startsWith("Di hari kerja terakhirmu (31 Des) tombol Pulang"));
-        assertTrue(IssueDutyLogic.missedIntro(" ").startsWith("Di hari kerja terakhirmu tombol Pulang"));
+        assertTrue(IssueDutyLogic.missedIntro("31 Des").startsWith("Di hari kerja terakhirmu (31 Des) Pulangmu tidak tercatat"));
+        assertTrue(IssueDutyLogic.missedIntro(" ").startsWith("Di hari kerja terakhirmu Pulangmu tidak tercatat"));
+    }
+
+    @Test
+    public void nobodyIsLockedOutWhenTheServerCannotSave() {
+        for (int code : new int[]{0, 401, 408, 429, 500, 503}) {
+            assertTrue(IssueDutyLogic.mayWorkFirst(code, IssueDutyLogic.DONE));
+            assertTrue(IssueDutyLogic.mayWorkFirst(code, IssueDutyLogic.TODAY));
+        }
+        assertFalse(IssueDutyLogic.mayWorkFirst(422, IssueDutyLogic.DONE));   // isiannya yang salah: perbaiki, bukan dilewati
+        assertTrue(IssueDutyLogic.mayWorkFirst(422, IssueDutyLogic.TODAY));   // tanpa isian wajib, jadi bukan salah staf
+        assertFalse(IssueDutyLogic.mayWorkFirst(404, IssueDutyLogic.TODAY));
+    }
+
+    @Test
+    public void yesterdaysUnfinishedRunDoesNotHideTheQuestion() {
+        assertFalse(IssueDutyLogic.hasNewRun(Collections.<Long>emptySet(), Collections.<Long>emptySet()));
+        assertFalse(IssueDutyLogic.hasNewRun(Arrays.asList(7L), Arrays.asList(7L, 8L)));
+        assertTrue(IssueDutyLogic.hasNewRun(Arrays.asList(7L, 9L), Arrays.asList(7L)));
+        assertTrue(IssueDutyLogic.hasNewRun(Arrays.asList(9L), Collections.<Long>emptySet()));
     }
 
     @Test

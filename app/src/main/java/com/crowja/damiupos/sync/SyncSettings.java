@@ -199,7 +199,22 @@ public class SyncSettings {
             return 0;
         }
     }
-    public void setMissedDutyUser(long uid) { settings.set("missed_duty_user", String.valueOf(uid)); }
+    /** Dipanggil saat absen Masuk. Rit yang masih tercatat berjalan saat itu sisa dari sebelumnya. */
+    public void startMissedDuty(long uid) {
+        settings.set("missed_duty_old_run", android.text.TextUtils.join(",", settings.getDeliveryRunningTrxIds()));
+        settings.set("missed_duty_user", String.valueOf(uid));
+    }
+    public void clearMissedDuty() { settings.set("missed_duty_user", "0"); }
+    public java.util.Set<Long> getMissedDutyOldRun() {
+        java.util.Set<Long> out = new java.util.HashSet<>();
+        for (String id : settings.get("missed_duty_old_run", "").split(",")) {
+            try {
+                out.add(Long.parseLong(id.trim()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
 
     /** Batas umur antrean khusus perangkat ini (menit) dari /api/me; 0 = tak ada pengecualian. */
     public int getDeviceMaxAgeMinutes() {

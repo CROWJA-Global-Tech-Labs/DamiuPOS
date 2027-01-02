@@ -1,6 +1,5 @@
 package com.crowja.damiupos;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -30,6 +29,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.lifecycle.Lifecycle;
 
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
@@ -71,6 +71,8 @@ public class IssueDutyActivity extends AppCompatActivity {
     public static final String EXTRA_MASUK = "issue_duty_masuk";
     /** Jeda sebelum mencoba lagi bila server tak terjangkau, supaya tak diulang di tiap buka layar. */
     private static final long MISSED_RETRY_MS = 60_000L;
+    /** Jeda sesudah staf memilih "kerja dulu" karena jawabannya tak bisa dimuat atau disimpan. */
+    private static final long WORK_FIRST_MS = 10 * 60_000L;
 
     private static final int C_TEXT = 0xFF212121;
     private static final int C_MUTED = 0xFF616161;
@@ -83,14 +85,16 @@ public class IssueDutyActivity extends AppCompatActivity {
     private SyncSettings cfg;
     private String staffUuid;
     private static boolean missedChecking;
-    private static long missedFailedAt;
+    private static long missedNotBefore;
+    /** Layar utama yang terakhir tampil; layar yang memulai pemeriksaan bisa sudah diganti saat jawabannya datang. */
+    private static WeakReference<AppCompatActivity> missedHost = new WeakReference<>(null);
 
     private boolean required;
     /** Mode Masuk; {@link #required} juga benar. */
     private boolean masuk;
     private String lastDay = "";
-    /** Jawaban terakhir gagal terkirim karena internet: di mode Masuk ini satu-satunya jalan untuk kerja dulu. */
-    private boolean offline;
+    /** Jawaban terakhir gagal tersimpan dan bukan karena isinya: di mode Masuk ini satu-satunya jalan untuk kerja dulu. */
+    private boolean cannotSave;
     private int noteMin = IssueDutyLogic.NOTE_MIN;
 
     private final List<JSONObject> items = new ArrayList<>();
@@ -128,15 +132,14 @@ public class IssueDutyActivity extends AppCompatActivity {
      * Dari onResume layar utama: sesudah absen Masuk, tanyakan masalah yang terlewat. Diperiksa di latar belakang dulu,
      * jadi yang tak punya masalah terlewat tak melihat apa-apa. Tanpa sinyal: dicoba lagi begitu tersambung.
      */
-    public static void askMissed(Activity a) {
+    public static void askMissed(AppCompatActivity a) {
+        missedHost = new WeakReference<>(a);
         final SettingsDao dao = new SettingsDao(DatabaseHelper.getInstance(a));
         final SyncSettings cfg = new SyncSettings(dao);
         final long uid = dao.getCurrentUserId();
         if (uid <= 0 || cfg.getMissedDutyUser() != uid || missedChecking || !needed(a)) return;
-        if (!dao.getDeliveryRunningTrxIds().isEmpty()) return;   // sudah di jalan: jangan menutup layar antar
-        if (System.currentTimeMillis() - missedFailedAt < MISSED_RETRY_MS) return;
+        if (onTheRoad(dao, cfg) || System.currentTimeMillis() < missedNotBefore) return;
         final String staff = LocationReporter.currentStaffUuid(a);
-        final WeakReference<Activity> ref = new WeakReference<>(a);
         missedChecking = true;
         new Thread(() -> {
             int found = IssueDutyLogic.UNKNOWN;
@@ -149,14 +152,21 @@ public class IssueDutyActivity extends AppCompatActivity {
             final int n = found;
             new Handler(Looper.getMainLooper()).post(() -> {
                 missedChecking = false;
-                if (n == IssueDutyLogic.UNKNOWN) missedFailedAt = System.currentTimeMillis();
-                if (n == 0 && cfg.getMissedDutyUser() == uid) cfg.setMissedDutyUser(0);
-                Activity now = ref.get();
-                if (n <= 0 || now == null || now.isFinishing() || now.isDestroyed() || dao.getCurrentUserId() != uid) return;
+                if (n == IssueDutyLogic.UNKNOWN) missedNotBefore = System.currentTimeMillis() + MISSED_RETRY_MS;
+                if (n == 0 && cfg.getMissedDutyUser() == uid) cfg.clearMissedDuty();
+                AppCompatActivity now = missedHost.get();
+                // Layarnya tak lagi di depan, atau rit baru saja mulai: tanyakan saat layar utama dibuka lagi.
+                if (n <= 0 || now == null || !now.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+                        || dao.getCurrentUserId() != uid || onTheRoad(dao, cfg)) return;
                 now.startActivity(new Intent(now, IssueDutyActivity.class).putExtra(EXTRA_REQUIRED, true).putExtra(EXTRA_MASUK, true)
                         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
             });
         }, "masalah-masuk").start();
+    }
+
+    /** Rit dimulai sesudah Masuk: jangan menutup layar antar. Sisa rit kemarin yang belum ditutup tak dihitung. */
+    private static boolean onTheRoad(SettingsDao dao, SyncSettings cfg) {
+        return IssueDutyLogic.hasNewRun(dao.getDeliveryRunningTrxIds(), cfg.getMissedDutyOldRun());
     }
 
     private static int missedCount(JSONObject res) {
@@ -214,7 +224,7 @@ public class IssueDutyActivity extends AppCompatActivity {
                     .setTitle("Jawab dulu, ya")
                     .setMessage(IssueDutyLogic.missedLeaveText(items.size()))
                     .setPositiveButton("Lanjut jawab", null);
-            if (offline) b.setNegativeButton("Tidak ada sinyal, kerja dulu", (d, w) -> workFirst());
+            if (cannotSave) b.setNegativeButton("Belum bisa tersimpan, kerja dulu", (d, w) -> workFirst());
             b.show();
             return;
         }
@@ -229,9 +239,9 @@ public class IssueDutyActivity extends AppCompatActivity {
                 .show();
     }
 
-    /** Mode Masuk tanpa sinyal: mulai kerja, lalu ditanyakan lagi begitu tersambung. */
+    /** Mode Masuk saat server tak bisa dihubungi: mulai kerja dulu, lalu ditanyakan lagi nanti. */
     private void workFirst() {
-        missedFailedAt = System.currentTimeMillis();
+        missedNotBefore = System.currentTimeMillis() + WORK_FIRST_MS;
         setResult(RESULT_CANCELED);
         finish();
     }
@@ -288,7 +298,7 @@ public class IssueDutyActivity extends AppCompatActivity {
     }
 
     private void pass() {
-        if (masuk) cfg.setMissedDutyUser(0);
+        if (masuk) cfg.clearMissedDuty();
         setResult(RESULT_OK);
         finish();
     }
@@ -650,27 +660,28 @@ public class IssueDutyActivity extends AppCompatActivity {
         new Thread(() -> {
             String err = null;
             boolean gone = false;
-            boolean noSignal = false;
+            boolean stuck = false;
             try {
                 b.put("key", str(o, "key")).put("action", action).put("note", note.trim()).put("via", masuk ? "masuk" : required ? "pulang" : "hp");
                 new SyncApi(cfg).issueDutyAnswer(b, staffUuid);
             } catch (SyncApi.SyncException e) {
                 gone = e.code == 404;   // masalahnya sudah dihapus dari server
+                stuck = IssueDutyLogic.mayWorkFirst(e.code, action);
                 err = e.serverMessage() != null ? e.serverMessage() : "Gagal menyimpan (kode " + e.code + ").";
             } catch (Exception e) {
                 err = "Gagal menyimpan. Periksa internet, lalu coba lagi.";
-                noSignal = true;
+                stuck = true;
             }
-            final boolean fNoSignal = noSignal;
+            final boolean fStuck = stuck;
             final String fErr = gone ? null : err;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 sending = false;
-                offline = fNoSignal;
+                cannotSave = fStuck;
                 if (fErr != null) {
                     step.setText(IssueDutyLogic.progress(answered, total));
                     setChatReady(chatReady);
-                    Toast.makeText(this, fErr, Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, masuk && fStuck ? fErr + " Kalau tetap gagal, tekan Kembali untuk kerja dulu." : fErr, Toast.LENGTH_LONG).show();
                     return;
                 }
                 drafts.remove(str(o, "key"));
