@@ -19,7 +19,7 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 - **Riwayat Chat WA** di Detail Pelanggan: pesan WA pelanggan per hari, tiap sesi diberi judul (Follow Up, Pesanan, Komplain, dst.).
 - Butuh endpoint `/api/wa-inbox/*` di DAMIUPOS-Online (lihat `docs/WA_INBOX_API.md` di repo server). Reaksi & voice note tergantung dukungan FREZ WA Bridge.
 
-## Versi 1.4.451: Tidak Ada Masalah yang Terlewat
+## Versi 1.4.452: Tidak Ada Masalah yang Terlewat
 
 - **Pulang**: masalah yang belum ada penanggung jawabnya, atau yang penanggung jawabnya tidak masuk atau sudah pulang, sekarang ikut ditanyakan ke siapa pun yang pulang sampai ada yang menjawab.
 - Tiap masalah diawali **Ini soal apa?**: penjelasan jenisnya (janji tim, komplain, pembayaran, koreksi galon, dan lainnya) dan kapan boleh dibilang selesai.
