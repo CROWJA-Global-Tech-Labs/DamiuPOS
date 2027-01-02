@@ -84,6 +84,9 @@ public class IssueDutyLogicTest {
         assertFalse(IssueDutyLogic.hasNewRun(Arrays.asList(7L), Arrays.asList(7L, 8L)));
         assertTrue(IssueDutyLogic.hasNewRun(Arrays.asList(7L, 9L), Arrays.asList(7L)));
         assertTrue(IssueDutyLogic.hasNewRun(Arrays.asList(9L), Collections.<Long>emptySet()));
+        // Dihentikan lalu dimulai lagi: bukan sisa kemarin lagi.
+        assertEquals("8", IssueDutyLogic.stillRunning("7,8", Arrays.asList(8L, 78L)));
+        assertEquals("", IssueDutyLogic.stillRunning("7,8", null));
     }
 
     @Test

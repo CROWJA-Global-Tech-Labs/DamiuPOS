@@ -47,6 +47,17 @@ public final class IssueDutyLogic {
         return !before.containsAll(running);
     }
 
+    /** Daftar id "7,8" disaring jadi yang masih ada di rit berjalan. */
+    public static String stillRunning(String ids, @Nullable Collection<Long> running) {
+        StringBuilder out = new StringBuilder();
+        if (running != null) {
+            for (Long id : running) {
+                if (id != null && ("," + ids + ",").contains("," + id + ",")) out.append(out.length() > 0 ? "," : "").append(id);
+            }
+        }
+        return out.toString();
+    }
+
     /** Jawaban saat Masuk gagal tersimpan: boleh kerja dulu, kecuali yang salah isi jawabannya sendiri. Kode 0 = tanpa sinyal. */
     public static boolean mayWorkFirst(int httpCode, String action) {
         if (httpCode == 404) return false;   // masalahnya sudah tak ada, langsung lanjut ke berikutnya

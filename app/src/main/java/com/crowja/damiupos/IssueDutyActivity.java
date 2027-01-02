@@ -86,6 +86,8 @@ public class IssueDutyActivity extends AppCompatActivity {
     private String staffUuid;
     private static boolean missedChecking;
     private static long missedNotBefore;
+    /** Jeda di atas hanya untuk staf ini; rekan yang Masuk sesudahnya di HP yang sama tetap ditanya. */
+    private static long missedPausedUser;
     /** Layar utama yang terakhir tampil; layar yang memulai pemeriksaan bisa sudah diganti saat jawabannya datang. */
     private static WeakReference<AppCompatActivity> missedHost = new WeakReference<>(null);
 
@@ -138,7 +140,7 @@ public class IssueDutyActivity extends AppCompatActivity {
         final SyncSettings cfg = new SyncSettings(dao);
         final long uid = dao.getCurrentUserId();
         if (uid <= 0 || cfg.getMissedDutyUser() != uid || missedChecking || !needed(a)) return;
-        if (onTheRoad(dao, cfg) || System.currentTimeMillis() < missedNotBefore) return;
+        if (onTheRoad(dao, cfg) || missedPausedUser == uid && System.currentTimeMillis() < missedNotBefore) return;
         final String staff = LocationReporter.currentStaffUuid(a);
         missedChecking = true;
         new Thread(() -> {
@@ -152,7 +154,7 @@ public class IssueDutyActivity extends AppCompatActivity {
             final int n = found;
             new Handler(Looper.getMainLooper()).post(() -> {
                 missedChecking = false;
-                if (n == IssueDutyLogic.UNKNOWN) missedNotBefore = System.currentTimeMillis() + MISSED_RETRY_MS;
+                if (n == IssueDutyLogic.UNKNOWN) pauseMissed(uid, MISSED_RETRY_MS);
                 if (n == 0 && cfg.getMissedDutyUser() == uid) cfg.clearMissedDuty();
                 AppCompatActivity now = missedHost.get();
                 // Layarnya tak lagi di depan, atau rit baru saja mulai: tanyakan saat layar utama dibuka lagi.
@@ -162,6 +164,11 @@ public class IssueDutyActivity extends AppCompatActivity {
                         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
             });
         }, "masalah-masuk").start();
+    }
+
+    private static void pauseMissed(long uid, long ms) {
+        missedPausedUser = uid;
+        missedNotBefore = System.currentTimeMillis() + ms;
     }
 
     /** Rit dimulai sesudah Masuk: jangan menutup layar antar. Sisa rit kemarin yang belum ditutup tak dihitung. */
@@ -241,7 +248,7 @@ public class IssueDutyActivity extends AppCompatActivity {
 
     /** Mode Masuk saat server tak bisa dihubungi: mulai kerja dulu, lalu ditanyakan lagi nanti. */
     private void workFirst() {
-        missedNotBefore = System.currentTimeMillis() + WORK_FIRST_MS;
+        pauseMissed(new SettingsDao(DatabaseHelper.getInstance(this)).getCurrentUserId(), WORK_FIRST_MS);
         setResult(RESULT_CANCELED);
         finish();
     }

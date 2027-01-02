@@ -201,13 +201,17 @@ public class SyncSettings {
     }
     /** Dipanggil saat absen Masuk. Rit yang masih tercatat berjalan saat itu sisa dari sebelumnya. */
     public void startMissedDuty(long uid) {
-        settings.set("missed_duty_old_run", android.text.TextUtils.join(",", settings.getDeliveryRunningTrxIds()));
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+        // Login ulang di hari yang sama dan belum sempat ditanya: rit yang berjalan sekarang bukan sisa kemarin.
+        if (getMissedDutyUser() == uid && today.equals(settings.get("missed_duty_day", ""))) return;
+        settings.set(SettingsDao.K_MISSED_DUTY_OLD_RUN, android.text.TextUtils.join(",", settings.getDeliveryRunningTrxIds()));
+        settings.set("missed_duty_day", today);
         settings.set("missed_duty_user", String.valueOf(uid));
     }
     public void clearMissedDuty() { settings.set("missed_duty_user", "0"); }
     public java.util.Set<Long> getMissedDutyOldRun() {
         java.util.Set<Long> out = new java.util.HashSet<>();
-        for (String id : settings.get("missed_duty_old_run", "").split(",")) {
+        for (String id : settings.get(SettingsDao.K_MISSED_DUTY_OLD_RUN, "").split(",")) {
             try {
                 out.add(Long.parseLong(id.trim()));
             } catch (NumberFormatException ignored) {
