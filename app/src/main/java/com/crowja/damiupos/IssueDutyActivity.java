@@ -7,10 +7,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,20 +26,27 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.lifecycle.Lifecycle;
 
+import com.crowja.damiupos.db.CustomerDao;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.db.TransactionDao;
 import com.crowja.damiupos.db.UserDao;
+import com.crowja.damiupos.model.Customer;
+import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.sync.LocationReporter;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncScheduler;
 import com.crowja.damiupos.sync.SyncSettings;
 import com.crowja.damiupos.util.IssueDutyLogic;
+import com.crowja.damiupos.util.PhoneUtils;
 import com.crowja.damiupos.util.ThemeColors;
+import com.crowja.damiupos.util.Ts;
+import com.crowja.damiupos.wa.ParsedOrder;
 import com.crowja.damiupos.wa.WaShare;
 import com.google.android.material.button.MaterialButton;
 
@@ -47,7 +54,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -61,18 +67,19 @@ import java.util.Map;
  * <p>{@link #EXTRA_REQUIRED} = dibuka oleh tombol Pulang: RESULT_OK berarti semua sudah dijawab (atau memang tak ada),
  * selain itu Pulang batal. Tanpa itu dibuka dari menu Masalah dan boleh ditutup kapan saja.</p>
  *
- * <p>{@link #EXTRA_MASUK} = sesudah absen Masuk ({@link #askMissed}), bagi yang terakhir kerja tidak menekan Pulang:
- * jawabannya "sudah selesai" atau "kerjakan hari ini", dan layarnya tak bisa dilewati selama ada sinyal.</p>
+ * <p>{@link #EXTRA_MASUK} = sesudah absen Masuk ({@link IssueArrival}): yang dijanjikan selesai hari ini, dan yang terlewat
+ * karena terakhir kerja tidak menekan Pulang. Jawabannya "sudah selesai" atau "kerjakan hari ini", dan layarnya tak bisa
+ * dilewati selama ada sinyal.</p>
  */
 public class IssueDutyActivity extends AppCompatActivity {
 
     public static final String EXTRA_REQUIRED = "issue_duty_required";
-    /** Dibuka sesudah absen Masuk: masalah yang terlewat karena terakhir kerja tidak menekan Pulang. */
+    /** Dibuka sesudah absen Masuk. */
     public static final String EXTRA_MASUK = "issue_duty_masuk";
-    /** Jeda sebelum mencoba lagi bila server tak terjangkau, supaya tak diulang di tiap buka layar. */
-    private static final long MISSED_RETRY_MS = 60_000L;
-    /** Jeda sesudah staf memilih "kerja dulu" karena jawabannya tak bisa dimuat atau disimpan. */
-    private static final long WORK_FIRST_MS = 10 * 60_000L;
+
+    private static final int REQ_CUSTOMER = 1;
+    private static final String STATE_KEY = "issue_pending_key";
+    private static final String STATE_DRAFT = "issue_pending_draft";
 
     private static final int C_TEXT = 0xFF212121;
     private static final int C_MUTED = 0xFF616161;
@@ -84,17 +91,11 @@ public class IssueDutyActivity extends AppCompatActivity {
 
     private SyncSettings cfg;
     private String staffUuid;
-    private static boolean missedChecking;
-    private static long missedNotBefore;
-    /** Jeda di atas hanya untuk staf ini; rekan yang Masuk sesudahnya di HP yang sama tetap ditanya. */
-    private static long missedPausedUser;
-    /** Layar utama yang terakhir tampil; layar yang memulai pemeriksaan bisa sudah diganti saat jawabannya datang. */
-    private static WeakReference<AppCompatActivity> missedHost = new WeakReference<>(null);
-
     private boolean required;
     /** Mode Masuk; {@link #required} juga benar. */
     private boolean masuk;
-    private String lastDay = "";
+    /** Mode Masuk: kapan server minta ditanya lagi (epoch ms), 0 = tidak perlu. */
+    private long againAt;
     /** Jawaban terakhir gagal tersimpan dan bukan karena isinya: di mode Masuk ini satu-satunya jalan untuk kerja dulu. */
     private boolean cannotSave;
     private int noteMin = IssueDutyLogic.NOTE_MIN;
@@ -105,10 +106,15 @@ public class IssueDutyActivity extends AppCompatActivity {
     private final Map<String, String> drafts = new HashMap<>();
     private int answered;
     private int total;
-    private int chatSeq;
+    private volatile int chatSeq;
     private boolean chatReady;
     private boolean sending;
     private boolean leftScreen;
+    /** Masalah yang sedang dibuatkan konsumen / pesanan, beserta isiannya dari server. */
+    private String pendingKey;
+    private String pendingDraft;
+    /** Pesanan yang dibuat dari wizard ini: masalah → {id konsumen lokal, kapan mulai dibuat (epoch ms)}. */
+    private final Map<String, long[]> ordering = new HashMap<>();
 
     private TextView step;
     private ProgressBar bar;
@@ -130,57 +136,6 @@ public class IssueDutyActivity extends AppCompatActivity {
         return new Intent(ctx, IssueDutyActivity.class).putExtra(EXTRA_REQUIRED, true);
     }
 
-    /**
-     * Dari onResume layar utama: sesudah absen Masuk, tanyakan masalah yang terlewat. Diperiksa di latar belakang dulu,
-     * jadi yang tak punya masalah terlewat tak melihat apa-apa. Tanpa sinyal: dicoba lagi begitu tersambung.
-     */
-    public static void askMissed(AppCompatActivity a) {
-        missedHost = new WeakReference<>(a);
-        final SettingsDao dao = new SettingsDao(DatabaseHelper.getInstance(a));
-        final SyncSettings cfg = new SyncSettings(dao);
-        final long uid = dao.getCurrentUserId();
-        if (uid <= 0 || cfg.getMissedDutyUser() != uid || missedChecking || !needed(a)) return;
-        if (onTheRoad(dao, cfg) || missedPausedUser == uid && System.currentTimeMillis() < missedNotBefore) return;
-        final String staff = LocationReporter.currentStaffUuid(a);
-        missedChecking = true;
-        new Thread(() -> {
-            int found = IssueDutyLogic.UNKNOWN;
-            try {
-                found = missedCount(new SyncApi(cfg).issueDutyMissed(staff));
-            } catch (SyncApi.SyncException e) {
-                if (IssueDutyLogic.passOnError(e.code)) found = 0;
-            } catch (Exception ignored) {   // tanpa sinyal
-            }
-            final int n = found;
-            new Handler(Looper.getMainLooper()).post(() -> {
-                missedChecking = false;
-                if (n == IssueDutyLogic.UNKNOWN) pauseMissed(uid, MISSED_RETRY_MS);
-                if (n == 0 && cfg.getMissedDutyUser() == uid) cfg.clearMissedDuty();
-                AppCompatActivity now = missedHost.get();
-                // Layarnya tak lagi di depan, atau rit baru saja mulai: tanyakan saat layar utama dibuka lagi.
-                if (n <= 0 || now == null || !now.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
-                        || dao.getCurrentUserId() != uid || onTheRoad(dao, cfg)) return;
-                now.startActivity(new Intent(now, IssueDutyActivity.class).putExtra(EXTRA_REQUIRED, true).putExtra(EXTRA_MASUK, true)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
-            });
-        }, "masalah-masuk").start();
-    }
-
-    private static void pauseMissed(long uid, long ms) {
-        missedPausedUser = uid;
-        missedNotBefore = System.currentTimeMillis() + ms;
-    }
-
-    /** Rit dimulai sesudah Masuk: jangan menutup layar antar. Sisa rit kemarin yang belum ditutup tak dihitung. */
-    private static boolean onTheRoad(SettingsDao dao, SyncSettings cfg) {
-        return IssueDutyLogic.hasNewRun(dao.getDeliveryRunningTrxIds(), cfg.getMissedDutyOldRun());
-    }
-
-    private static int missedCount(JSONObject res) {
-        JSONArray a = res.optJSONArray("items");
-        return IssueDutyLogic.missedCount(res.optString("saat"), res.optBoolean("required", false), a == null ? 0 : a.length());
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -188,7 +143,11 @@ public class IssueDutyActivity extends AppCompatActivity {
         staffUuid = LocationReporter.currentStaffUuid(this);
         required = getIntent().getBooleanExtra(EXTRA_REQUIRED, false);
         masuk = getIntent().getBooleanExtra(EXTRA_MASUK, false);
-        setTitle("📋 Bereskan Masalah");
+        if (savedInstanceState != null) {
+            pendingKey = savedInstanceState.getString(STATE_KEY);
+            pendingDraft = savedInstanceState.getString(STATE_DRAFT);
+        }
+        setTitle(masuk ? "📅 Bereskan Hari Ini" : "📋 Bereskan Masalah");
         if (getSupportActionBar() != null) getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         setContentView(buildRoot());
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -207,6 +166,13 @@ public class IssueDutyActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString(STATE_KEY, pendingKey);
+        out.putString(STATE_DRAFT, pendingDraft);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         leftScreen = true;
@@ -216,7 +182,10 @@ public class IssueDutyActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         // Kembali dari chat / WhatsApp: jawaban konsumen yang baru masuk ikut tampil.
-        if (leftScreen && !items.isEmpty() && !sending) loadChat(items.get(0));
+        if (leftScreen && !items.isEmpty() && !sending) {
+            if (refreshKnown(items.get(0))) show();   // konsumen / pesanannya baru saja dibuat
+            else loadChat(items.get(0));
+        }
         leftScreen = false;
     }
 
@@ -248,7 +217,7 @@ public class IssueDutyActivity extends AppCompatActivity {
 
     /** Mode Masuk saat server tak bisa dihubungi: mulai kerja dulu, lalu ditanyakan lagi nanti. */
     private void workFirst() {
-        pauseMissed(new SettingsDao(DatabaseHelper.getInstance(this)).getCurrentUserId(), WORK_FIRST_MS);
+        IssueArrival.later(this);
         setResult(RESULT_CANCELED);
         finish();
     }
@@ -257,7 +226,7 @@ public class IssueDutyActivity extends AppCompatActivity {
 
     private void load() {
         footer.setVisibility(View.GONE);
-        step.setText(masuk ? "Memeriksa masalah yang terlewat…" : required ? "Memeriksa masalah sebelum pulang…" : "Memuat masalahmu…");
+        step.setText(masuk ? "Memeriksa masalah hari ini…" : required ? "Memeriksa masalah sebelum pulang…" : "Memuat masalahmu…");
         bar.setIndeterminate(true);
         body.removeAllViews();
         new Thread(() -> {
@@ -265,8 +234,7 @@ public class IssueDutyActivity extends AppCompatActivity {
             int code = 0;
             String msg = null;
             try {
-                SyncApi api = new SyncApi(cfg);
-                res = masuk ? api.issueDutyMissed(staffUuid) : api.issueDuty(staffUuid, !required);
+                res = new SyncApi(cfg).issueDuty(staffUuid, masuk ? SyncApi.DUTY_ARRIVAL : required ? SyncApi.DUTY_LEAVING : SyncApi.DUTY_MENU);
             } catch (SyncApi.SyncException e) {
                 code = e.code;
                 msg = e.serverMessage();
@@ -291,11 +259,13 @@ public class IssueDutyActivity extends AppCompatActivity {
         JSONArray a = res.optJSONArray("items");
         for (int i = 0; a != null && i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);
-            if (o != null && !str(o, "key").isEmpty()) items.add(o);
+            if (o == null || str(o, "key").isEmpty()) continue;
+            refreshKnown(o);
+            items.add(o);
         }
         staffNames.addAll(strings(res.optJSONArray("staff")));
-        lastDay = str(res, "last_day");
-        if (masuk ? missedCount(res) == 0 : required && (!res.optBoolean("required", false) || items.isEmpty())) {
+        againAt = IssueArrival.againAt(res);
+        if (masuk ? IssueArrival.count(res) == 0 : required && (!res.optBoolean("required", false) || items.isEmpty())) {
             pass();
             return;
         }
@@ -304,8 +274,12 @@ public class IssueDutyActivity extends AppCompatActivity {
         show();
     }
 
+    private String progress() {
+        return (masuk ? "📅 Hari ini · " : "") + IssueDutyLogic.progress(answered, total);
+    }
+
     private void pass() {
-        if (masuk) cfg.clearMissedDuty();
+        if (masuk) IssueArrival.done(this, againAt);
         setResult(RESULT_OK);
         finish();
     }
@@ -349,13 +323,13 @@ public class IssueDutyActivity extends AppCompatActivity {
             return;
         }
         final JSONObject o = items.get(0);
-        step.setText(IssueDutyLogic.progress(answered, total));
+        step.setText(progress());
         footer.setVisibility(View.VISIBLE);
         btnSkip.setVisibility(items.size() > 1 ? View.VISIBLE : View.GONE);
         scroll.scrollTo(0, 0);
 
         if (masuk && answered == 0) {
-            body.addView(text(IssueDutyLogic.missedIntro(lastDay), 13f, C_MUTED));
+            body.addView(text(IssueDutyLogic.ARRIVAL_INTRO, 13f, C_MUTED));
         } else if (required && answered == 0) {
             body.addView(text("Sebelum pulang, jawab dulu masalahmu, juga masalah yang hari ini belum ada yang menangani. Baca ringkasan dan chat-nya. Kalau belum jelas, tanya konsumen atau staf lain.", 13f, C_MUTED));
         }
@@ -372,9 +346,12 @@ public class IssueDutyActivity extends AppCompatActivity {
         }
         int delays = o.optInt("delays", 0);
         if (delays > 0) head.addView(bold("⏰ Sudah ditunda " + delays + " kali", 13f, C_RED));
-        String shared = IssueDutyLogic.sharedText(str(o, "shared"));
+        String due = str(o, "due");
+        if (!due.isEmpty()) head.addView(bold("📅 " + due, 13f, C_RED));
+        String shared = IssueDutyLogic.sharedText(str(o, "shared"), required && !masuk);
         if (!shared.isEmpty()) head.addView(text("🙋 " + shared, 13f, C_TEXT));
         body.addView(head);
+        contact(o, phone);
 
         String about = str(o, "about");
         if (!about.isEmpty()) {
@@ -396,24 +373,313 @@ public class IssueDutyActivity extends AppCompatActivity {
             sum.addView(text(brief, 14f, C_TEXT));
         }
 
+        customerActions(o);
+
         LinearLayout chat = section("💬 Chat terakhir");
         chatBox = new LinearLayout(this);
         chatBox.setOrientation(LinearLayout.VERTICAL);
         chat.addView(chatBox);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        if (canOpenChat(o)) row.addView(small("💬 Chat lengkap", v -> openChat(o)), weight());
-        if (!phone.isEmpty()) {
-            row.addView(small("WhatsApp", v -> DeliveryQueueActivity.openWhatsApp(this, phone, "")), weight());
-            row.addView(small("📞 Telepon", v -> dial(phone)), weight());
-        }
-        if (row.getChildCount() > 0) chat.addView(row);
 
         people(o, order);
         listSection("💡 Saran", o.optJSONArray("advice"));
         listSection("🕘 Riwayat penanganan", o.optJSONArray("history"));
 
         loadChat(o);
+    }
+
+    /** Hubungi konsumennya: WhatsApp resmi, riwayat chat lengkap, atau telepon. */
+    private void contact(final JSONObject o, final String phone) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        if (!phone.isEmpty()) {
+            MaterialButton wa = solid("💬 Buka WhatsApp", 0xFF128C7E, v -> DeliveryQueueActivity.openWhatsApp(this, phone, ""));
+            wa.setTextSize(13f);
+            row.addView(wa, new LinearLayout.LayoutParams(0, -2, 1.5f));
+        }
+        if (canOpenChat(o)) row.addView(small("Chat lengkap", v -> openChat(o)), weight());
+        if (!phone.isEmpty()) row.addView(small("📞 Telepon", v -> dial(phone)), weight());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        if (row.getChildCount() > 0) body.addView(row);
+    }
+
+    // ------------------------------------------------------------------ konsumen & pesanan
+
+    /** Janji tim tanpa pesanan: daftarkan nomornya, sambungkan ke pelanggan lama, atau buatkan pesanannya. */
+    private void customerActions(final JSONObject o) {
+        JSONObject c = o.optJSONObject("konsumen");
+        if (c == null) return;
+        String made = str(c, "order_made");
+        if (!made.isEmpty()) {
+            section("🛒 Pesanannya sudah dibuat").addView(text(made, 14f, C_TEXT));
+            return;
+        }
+        if (c.optBoolean("known", false)) {
+            LinearLayout box = section("🛒 Belum ada pesanan");
+            box.addView(text("Kalau orangnya memang minta diantar, pesanannya bisa dibuat dari sini. Jumlahnya diisi dari chat." + tomorrow(), 13f, C_MUTED));
+            box.addView(solid("🛒 Buat pesanan", ThemeColors.primary(this), v -> prepare(o, d -> orderForKnown(o, d))), new LinearLayout.LayoutParams(-1, -2));
+            return;
+        }
+        LinearLayout box = section("👤 Nomor ini belum terdaftar");
+        box.addView(text("Nama, nomor WA, lokasi, dan pesanannya diisi dari chat. Periksa dulu sebelum menyimpan. Foto dan koordinat dilengkapi saat diantar." + tomorrow(), 13f, C_MUTED));
+        box.addView(solid("➕ Tambah konsumen & buat pesanan", ThemeColors.primary(this), v -> prepare(o, d -> {
+            JSONArray similar = d.optJSONArray("similar");
+            if (similar != null && similar.length() > 0) chooseExisting(o, d, true);
+            else openCustomerForm(o, d);
+        })), new LinearLayout.LayoutParams(-1, -2));
+        if (!str(o, "phone").isEmpty()) {
+            box.addView(small("🔗 Ini pelanggan lama, tambahkan nomornya", v -> prepare(o, d -> chooseExisting(o, d, false))), new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private String tomorrow() {
+        return required && !masuk ? " Kalau baru bisa diantar besok, simpan pesanannya dengan tombol ⏸ Pesanan Tertunda." : "";
+    }
+
+    private interface OnDraft {
+        void ready(JSONObject draft);
+    }
+
+    /** Ambil isiannya dari server (membaca chat, bisa beberapa detik). Gagal → isian seadanya dari kartu ini. */
+    private void prepare(final JSONObject o, final OnDraft next) {
+        final String key = str(o, "key");
+        if (key.equals(pendingKey) && pendingDraft != null) {
+            next.ready(json(pendingDraft));
+            return;
+        }
+        final AlertDialog wait = new AlertDialog.Builder(this).setMessage("Membaca chat untuk mengisi datanya…").setCancelable(false).show();
+        new Thread(() -> {
+            JSONObject res = null;
+            try {
+                res = new SyncApi(cfg).issueDutyCustomer(key, staffUuid);
+            } catch (Exception ignored) {
+            }
+            final JSONObject fRes = res;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                wait.dismiss();
+                JSONObject d = fRes;
+                if (d == null) {
+                    toast("Isiannya belum bisa dibaca dari chat. Lengkapi sendiri, ya.");
+                    try {
+                        d = new JSONObject().put("name", str(o, "customer")).put("phone", str(o, "phone"));
+                    } catch (JSONException e) {
+                        d = new JSONObject();
+                    }
+                }
+                pendingKey = key;
+                pendingDraft = fRes == null ? null : d.toString();
+                next.ready(d);
+            });
+        }, "masalah-konsumen").start();
+    }
+
+    private void openCustomerForm(JSONObject o, JSONObject d) {
+        pendingKey = str(o, "key");
+        pendingDraft = d.toString();
+        startActivityForResult(new Intent(this, CustomerFormActivity.class)
+                .putExtra(CustomerFormActivity.EXTRA_DATA_LATER, true)
+                .putExtra(CustomerFormActivity.EXTRA_PREFILL_NAME, str(d, "name"))
+                .putExtra(CustomerFormActivity.EXTRA_PREFILL_PHONE, str(d, "phone"))
+                .putExtra(CustomerFormActivity.EXTRA_PREFILL_ADDRESS, str(d, "address"))
+                .putExtra(CustomerFormActivity.EXTRA_PREFILL_LAT, d.optDouble("lat", 0))
+                .putExtra(CustomerFormActivity.EXTRA_PREFILL_LNG, d.optDouble("lng", 0)), REQ_CUSTOMER);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        long id = data == null ? -1 : data.getLongExtra(CustomerFormActivity.EXTRA_NEW_CUSTOMER_ID, -1);
+        if (requestCode == REQ_CUSTOMER && resultCode == RESULT_OK && id > 0 && pendingKey != null) openOrder(pendingKey, id, json(pendingDraft));
+    }
+
+    private void openOrder(String key, long customerId, JSONObject d) {
+        ordering.put(key, new long[]{customerId, System.currentTimeMillis()});
+        Intent i = new Intent(this, TransactionActivity.class).putExtra("customer_id", customerId).putExtra(TransactionActivity.EXTRA_DATA_LATER, true);
+        JSONArray items = d.optJSONArray("items");
+        if (items != null && items.length() > 0) i.putExtra(TransactionActivity.EXTRA_INBOX_PARSED_JSON, orderJson(items));
+        String quote = str(d, "quote");
+        if (!quote.isEmpty()) Toast.makeText(this, "Dari chat: " + quote, Toast.LENGTH_LONG).show();
+        startActivity(i);
+    }
+
+    private static String orderJson(JSONArray items) {
+        ParsedOrder p = new ParsedOrder();
+        p.isOrder = true;
+        p.type = ParsedOrder.TYPE_JUAL;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it != null) p.items.add(new ParsedOrder.Item(str(it, "product"), it.optInt("qty", 0)));
+        }
+        return p.toJson();
+    }
+
+    private void orderForKnown(JSONObject o, JSONObject d) {
+        long id = localCustomer(o);
+        if (id > 0) {
+            openOrder(str(o, "key"), id, d);
+            return;
+        }
+        SyncScheduler.syncNow(getApplicationContext());
+        Toast.makeText(this, "Datanya sedang disinkronkan ke HP ini. Coba lagi sebentar lagi.", Toast.LENGTH_LONG).show();
+    }
+
+    /** id lokal konsumen di balik masalah ini; 0 = belum ada di HP ini. */
+    private long localCustomer(JSONObject o) {
+        CustomerDao dao = new CustomerDao(DatabaseHelper.getInstance(this));
+        JSONObject c = o.optJSONObject("konsumen");
+        String uuid = c == null ? "" : str(c, "uuid");
+        Customer hit = uuid.isEmpty() ? null : dao.getBySyncUuid(uuid);
+        if (hit == null && PhoneUtils.isMatchable(str(o, "phone"))) hit = dao.findByPhoneCanonical(str(o, "phone"));
+        return hit == null ? 0 : hit.getId();
+    }
+
+    /** Cocokkan dengan data di HP ini, yang lebih dulu tahu daripada server. true = ada yang berubah. */
+    private boolean refreshKnown(JSONObject o) {
+        JSONObject c = o.optJSONObject("konsumen");
+        if (c == null || !str(c, "order_made").isEmpty()) return false;
+        boolean changed = false;
+        try {
+            if (!c.optBoolean("known", false)) {
+                long id = localCustomer(o);
+                Customer hit = id > 0 ? new CustomerDao(DatabaseHelper.getInstance(this)).getById(id) : null;
+                if (hit != null) {
+                    c.put("known", true);
+                    o.put("customer", hit.getName());
+                    changed = true;
+                }
+            }
+            long[] mine = ordering.get(str(o, "key"));
+            if (mine != null) {
+                for (Transaction t : new TransactionDao(DatabaseHelper.getInstance(this)).getJualByCustomerSince(mine[0], null)) {
+                    if (Ts.millis(t.getTanggal()) < mine[1] - 60_000L) continue;
+                    c.put("order_made", IssueDutyLogic.orderMade(t.getReceiptNo(), t.getJumlahGalon()));
+                    if (draft(o).isEmpty()) drafts.put(str(o, "key"), IssueDutyLogic.orderNote(t.getJumlahGalon()));
+                    return true;
+                }
+            }
+        } catch (JSONException ignored) {
+        }
+        return changed;
+    }
+
+    // ------------------------------------------------------------------ pelanggan lama
+
+    /**
+     * Pilih pelanggan lama pemilik nomor ini: yang mirip menurut server, atau dicari sendiri.
+     *
+     * @param adding dibuka dari "Tambah konsumen" karena ada yang mirip, jadi boleh tetap membuat baru
+     */
+    private void chooseExisting(final JSONObject o, final JSONObject d, boolean adding) {
+        LinearLayout box = dialogBox();
+        box.addView(text(adding ? "Ada pelanggan yang mirip. Kalau salah satunya orang yang sama, pilih dia supaya datanya tidak dobel."
+                : "Nomor " + str(o, "phone") + " akan ditambahkan ke pelanggan yang kamu pilih.", 14f, C_MUTED));
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final EditText find = input("Cari nama, nomor, atau alamat", 1);
+        find.setSingleLine(true);
+        box.addView(find);
+        box.addView(list);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(adding ? "Pelanggan lama?" : "🔗 Pelanggan lama").setView(wrap(box)).setNegativeButton("Kembali", null);
+        if (adding) b.setPositiveButton("Bukan, ini orang baru", (x, w) -> openCustomerForm(o, d));
+        final AlertDialog dialog = b.create();
+        final Runnable fill = () -> {
+            list.removeAllViews();
+            String q = find.getText().toString().trim();
+            if (q.length() < 2) {
+                JSONArray similar = d.optJSONArray("similar");
+                for (int i = 0; similar != null && i < similar.length(); i++) {
+                    JSONObject s = similar.optJSONObject(i);
+                    if (s != null) list.addView(candidate(dialog, o, d, str(s, "uuid"), str(s, "name"), str(s, "phone"), str(s, "address"), str(s, "why")));
+                }
+                if (list.getChildCount() == 0) list.addView(text("Ketik minimal 2 huruf untuk mencari.", 13f, C_MUTED));
+                return;
+            }
+            CustomerDao dao = new CustomerDao(DatabaseHelper.getInstance(this));
+            for (Customer c : dao.search(q)) {
+                if (list.getChildCount() >= 15) {
+                    list.addView(text("Masih ada yang lain. Ketik lebih lengkap.", 13f, C_MUTED));
+                    break;
+                }
+                String uuid = dao.getSyncUuidById(c.getId());
+                if (uuid != null && !uuid.isEmpty()) list.addView(candidate(dialog, o, d, uuid, c.getName(), c.getPhone(), c.getAddress(), ""));
+            }
+            if (list.getChildCount() == 0) list.addView(text("Tidak ditemukan.", 13f, C_MUTED));
+        };
+        find.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int c, int e) {}
+            @Override public void onTextChanged(CharSequence s, int a, int c, int e) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                list.removeCallbacks(fill);
+                list.postDelayed(fill, 250);
+            }
+        });
+        fill.run();
+        dialog.show();
+    }
+
+    private View candidate(final AlertDialog dialog, final JSONObject o, final JSONObject d, final String uuid, final String name,
+                           @Nullable String phone, @Nullable String address, String why) {
+        LinearLayout c = card(0xFFFFFFFF, 0xFFE0E0E0);
+        c.addView(bold(name == null ? "(tanpa nama)" : name, 15f, C_TEXT));
+        String line = IssueDutyLogic.join(" · ", phone, address);
+        if (!line.isEmpty()) c.addView(text(line, 13f, C_MUTED));
+        if (!why.isEmpty()) c.addView(text(why, 12f, C_ORANGE));
+        c.setClickable(true);
+        c.setFocusable(true);
+        c.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Gabungkan ke " + name + "?")
+                .setMessage("Nomor " + str(o, "phone") + " ditambahkan ke data " + name + ". Nomor lamanya tetap nomor utama, dan riwayat pesanannya tidak berubah.")
+                .setPositiveButton("Ya, orang yang sama", (x, w) -> {
+                    dialog.dismiss();
+                    link(o, d, uuid, name);
+                })
+                .setNegativeButton("Bukan", null)
+                .show());
+        return c;
+    }
+
+    private void link(final JSONObject o, final JSONObject d, final String uuid, final String name) {
+        final AlertDialog wait = new AlertDialog.Builder(this).setMessage("Menyambungkan nomornya…").setCancelable(false).show();
+        new Thread(() -> {
+            String err = null;
+            try {
+                new SyncApi(cfg).issueDutyLink(str(o, "key"), uuid, staffUuid);
+            } catch (SyncApi.SyncException e) {
+                err = e.serverMessage() != null ? e.serverMessage() : "Gagal menyambungkan (kode " + e.code + ").";
+            } catch (Exception e) {
+                err = "Gagal menyambungkan. Periksa internet, lalu coba lagi.";
+            }
+            final String fErr = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                wait.dismiss();
+                if (fErr != null) {
+                    new AlertDialog.Builder(this).setTitle("Belum tersambung").setMessage(fErr).setPositiveButton("OK", null).show();
+                    return;
+                }
+                try {
+                    o.put("customer", name).put("konsumen", new JSONObject().put("known", true).put("uuid", uuid).put("order_made", ""));
+                } catch (JSONException ignored) {
+                }
+                SyncScheduler.syncNow(getApplicationContext());
+                show();
+                new AlertDialog.Builder(this)
+                        .setTitle("✅ Nomornya sudah disambungkan")
+                        .setMessage("Nomor " + str(o, "phone") + " sekarang milik " + name + ". Mau langsung buat pesanannya?")
+                        .setPositiveButton("🛒 Buat pesanan", (x, w) -> orderForKnown(o, d))
+                        .setNegativeButton("Nanti", null)
+                        .show();
+            });
+        }, "masalah-sambung").start();
+    }
+
+    private static JSONObject json(@Nullable String s) {
+        try {
+            return s == null ? new JSONObject() : new JSONObject(s);
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
     }
 
     /** Siapa yang bisa ditanya, lengkap dengan perannya di pesanan ini. */
@@ -454,25 +720,39 @@ public class IssueDutyActivity extends AppCompatActivity {
         if (chatBox.getChildCount() == 0) chatBox.addView(text("Memuat chat…", 14f, C_MUTED));
         new Thread(() -> {
             JSONObject res = null;
-            try {
-                res = new SyncApi(cfg).issueDutyChat(str(o, "key"), staffUuid);
-            } catch (Exception ignored) {
+            String why = "";
+            for (int attempt = 0; res == null && attempt < 2 && seq == chatSeq; attempt++) {
+                try {
+                    res = new SyncApi(cfg).issueDutyChat(str(o, "key"), staffUuid);
+                } catch (SyncApi.SyncException e) {
+                    why = e.serverMessage() != null ? e.serverMessage() : "Server sedang bermasalah (kode " + e.code + ").";
+                    if (e.code < 500) break;   // ditolak: diulang pun jawabannya sama
+                } catch (Exception e) {
+                    why = "Koneksi HP ini putus atau terlalu lambat.";
+                }
             }
             final JSONObject fRes = res;
+            final String fWhy = why;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || seq != chatSeq) return;
-                renderChat(fRes, false);
+                if (fRes != null) renderChat(fRes, false);
+                else chatFailed(o, fWhy);
                 setChatReady(true);
             });
         }, "masalah-chat").start();
     }
 
-    private void renderChat(@Nullable final JSONObject res, boolean all) {
+    private void chatFailed(final JSONObject o, String why) {
         chatBox.removeAllViews();
-        if (res == null) {
-            chatBox.addView(text("Chat belum bisa dimuat. Buka chat lengkap atau WhatsApp-nya dulu sebelum menjawab.", 14f, C_RED));
-            return;
-        }
+        chatBox.addView(text("Chat belum bisa dimuat. " + why, 14f, C_RED));
+        chatBox.addView(small("🔄 Coba lagi", v -> {
+            chatBox.removeAllViews();
+            loadChat(o);
+        }));
+    }
+
+    private void renderChat(final JSONObject res, boolean all) {
+        chatBox.removeAllViews();
         JSONArray a = res.optJSONArray("lines");
         int n = a == null ? 0 : a.length();
         int from = all ? 0 : Math.max(0, n - CHAT_SHOWN);
@@ -620,7 +900,7 @@ public class IssueDutyActivity extends AppCompatActivity {
         if (items.isEmpty()) return;
         final JSONObject o = items.get(0);
         LinearLayout box = dialogBox();
-        box.addView(text(IssueDutyLogic.laterText(!str(o, "shared").isEmpty()), 14f, C_MUTED));
+        box.addView(text(IssueDutyLogic.LATER_TEXT, 14f, C_MUTED));
         box.addView(bold("Kenapa baru bisa besok?", 14f, C_TEXT));
         final EditText note = input("Misalnya: konsumen baru di rumah besok pagi", 3);
         note.setText(draft(o));
@@ -686,7 +966,7 @@ public class IssueDutyActivity extends AppCompatActivity {
                 sending = false;
                 cannotSave = fStuck;
                 if (fErr != null) {
-                    step.setText(IssueDutyLogic.progress(answered, total));
+                    step.setText(progress());
                     setChatReady(chatReady);
                     Toast.makeText(this, masuk && fStuck ? fErr + " Kalau tetap gagal, tekan Kembali." : fErr, Toast.LENGTH_LONG).show();
                     return;
@@ -705,12 +985,32 @@ public class IssueDutyActivity extends AppCompatActivity {
         show();
     }
 
+    /** Pesanan yang dibuat di sini tak boleh tertinggal di HP orang yang pulang, sama dengan aturan "antrean harus 0". */
+    private boolean leavesOrders() {
+        int n = ordering.isEmpty() ? 0 : new TransactionDao(DatabaseHelper.getInstance(this)).countDeliveryQueue();
+        if (n <= 0) return false;
+        step.setText("✅ Semua masalah sudah dijawab");
+        setResult(RESULT_CANCELED);
+        new AlertDialog.Builder(this)
+                .setTitle("Pesanannya belum diatur")
+                .setMessage("Masih ada " + n + " pesanan di antrean HP ini. Jadwalkan ke besok (⏸ Tertunda) atau oper ke HP lain, lalu tekan Pulang lagi. Jawabanmu sudah tersimpan.")
+                .setCancelable(false)
+                .setPositiveButton("Buka antrean", (d, w) -> {
+                    startActivity(new Intent(this, DeliveryQueueActivity.class));
+                    finish();
+                })
+                .setNegativeButton("Nanti", (d, w) -> finish())
+                .show();
+        return true;
+    }
+
     private void finished() {
         footer.setVisibility(View.GONE);
         if (total > 0) {
             SyncScheduler.syncNow(getApplicationContext());
             IssueReminder.refreshAsync(this, true, null);   // badge & daftar Masalah ikut berkurang
         }
+        if (required && !masuk && leavesOrders()) return;
         if (required) {
             toast(masuk ? "✅ Semua sudah dijawab. Selamat bekerja, nanti jangan lupa tekan Pulang." : "✅ Semua masalah sudah dijawab. Lanjut foto pulang.");
             pass();

@@ -50,21 +50,26 @@ public class IssueDutyLogicTest {
 
     @Test
     public void someoneElsesProblemSaysWhyItIsAsked() {
-        assertEquals("", IssueDutyLogic.sharedText(null));
-        assertEquals("", IssueDutyLogic.sharedText(" "));
-        assertTrue(IssueDutyLogic.sharedText("Ini sebenarnya tanggung jawab Rafi, tapi Rafi sudah pulang.").startsWith("Ini sebenarnya tanggung jawab Rafi"));
-        assertTrue(IssueDutyLogic.laterText(false).contains("atas namamu"));
-        assertFalse(IssueDutyLogic.laterText(true).contains("atas namamu"));
+        assertEquals("", IssueDutyLogic.sharedText(null, true));
+        assertEquals("", IssueDutyLogic.sharedText(" ", false));
+        String why = "Ini sebenarnya tanggung jawab Rafi, tapi Rafi sudah pulang.";
+        assertTrue(IssueDutyLogic.sharedText(why, true).startsWith(why + " Kamu yang pulang"));
+        assertEquals(why + " Hari ini bagianmu.", IssueDutyLogic.sharedText(why, false));
     }
 
     @Test
-    public void masukAsksOnlyWhatTheServerMarkedAsMissed() {
-        assertEquals(3, IssueDutyLogic.missedCount("masuk", true, 3));
-        assertEquals(0, IssueDutyLogic.missedCount("masuk", false, 3));   // kewajibannya dimatikan di web
-        assertEquals(0, IssueDutyLogic.missedCount("", true, 3));         // server lama mengirim daftar Pulang
-        assertEquals(0, IssueDutyLogic.missedCount(null, true, 3));
-        assertTrue(IssueDutyLogic.missedIntro("31 Des").startsWith("Di hari kerja terakhirmu (31 Des) Pulangmu tidak tercatat"));
-        assertTrue(IssueDutyLogic.missedIntro(" ").startsWith("Di hari kerja terakhirmu Pulangmu tidak tercatat"));
+    public void theOrderMadeHereIsWrittenOut() {
+        assertEquals("RF-1 · 2 galon", IssueDutyLogic.orderMade("RF-1", 2));
+        assertEquals("2 galon sudah dicatat", IssueDutyLogic.orderMade(null, 2));
+        assertNull(IssueDutyLogic.laterError(IssueDutyLogic.orderNote(0), 10));
+    }
+
+    @Test
+    public void masukAsksOnlyWhenTheServerKnowsIt() {
+        assertEquals(3, IssueDutyLogic.arrivalCount("masuk", true, 3));
+        assertEquals(0, IssueDutyLogic.arrivalCount("masuk", false, 3));   // kewajibannya dimatikan di web
+        assertEquals(0, IssueDutyLogic.arrivalCount("", true, 3));         // server lama mengirim daftar Pulang
+        assertEquals(0, IssueDutyLogic.arrivalCount(null, true, 3));
     }
 
     @Test

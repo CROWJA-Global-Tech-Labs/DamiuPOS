@@ -8,6 +8,14 @@ Brand: by FREZ Tech & Innovation Labs.
 - **Analisa & Prediksi pindah ke web dashboard**: metrik penjualan 30 hari, prediksi order air baku/segel/tutup, serta biaya & laba per galon kini dihitung & ditampilkan di dashboard online (menu **Analisa & Prediksi**), bukan lagi di HP. Liter/galon diatur dari **Konfigurasi** dashboard.
 - **Provisioning saat setup awal**: HP baru bisa langsung terhubung ke cabang dengan **Scan QR** dari dashboard di layar setup awal.
 
+## Versi 1.4.456: Janji Kemarin Langsung Muncul Saat Masuk
+
+- **Masuk**: masalah yang kemarin dijawab **Selesaikan besok** langsung ditampilkan satu per satu, bersama yang terlewat karena Pulang tidak ditekan. Kalau penanggung jawabnya libur atau tidak datang sampai jam 10, masalahnya dibagi rata ke staf yang masuk.
+- **Buka WhatsApp**, chat lengkap, dan telepon sekarang ada di bagian atas tiap masalah. Kalau chat gagal dimuat, sebabnya ditulis dan ada tombol **Coba lagi**.
+- Nomor yang belum terdaftar bisa langsung **ditambahkan sebagai konsumen dan dibuatkan pesanan**. Nama, nomor WA, lokasi, dan jumlah galonnya diisi dari chat. Foto dan koordinat dilengkapi saat diantar.
+- Ternyata pelanggan lama? Pilih orangnya, dan nomor barunya ditambahkan ke data dia.
+- Pesanan yang dibuat saat mau Pulang harus dijadwalkan atau dioper dulu, supaya tidak tertinggal di HP yang sudah pulang.
+
 ## Versi 1.4.455: Ditanya Saat Masuk
 
 - **Masuk**: kalau di hari kerja terakhir tombol Pulang tidak ditekan, masalah yang terlewat ditanyakan dulu sebelum mulai kerja, lengkap dengan ringkasan dan chat-nya.

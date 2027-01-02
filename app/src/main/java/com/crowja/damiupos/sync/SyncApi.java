@@ -1459,18 +1459,26 @@ public class SyncApi {
 
     /**
      * Masalah yang wajib dijawab staf ini sebelum Pulang, termasuk yang hari ini tak ada penanggung jawabnya:
-     * {@code {required, note_min, staff[], items[]}}. fromMenu = dibuka sendiri, hanya masalah miliknya.
+     * {@code {required, note_min, staff[], items[]}}. {@code from} = {@link #DUTY_LEAVING}, {@link #DUTY_ARRIVAL} (yang dijanjikan
+     * selesai hari ini dan yang terlewat; jawabannya memuat {@code saat: "masuk"} dan {@code again_at}), atau {@link #DUTY_MENU} (dibuka sendiri).
      */
-    public JSONObject issueDuty(@Nullable String staffUuid, boolean fromMenu) throws Exception {
-        return get(cfg.getBaseUrl() + "/api/masalah/wajib" + (fromMenu ? "?dari=menu" : ""), cfg.getToken(), staffUuid, 20);
+    public JSONObject issueDuty(@Nullable String staffUuid, String from) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/masalah/wajib?dari=" + from, cfg.getToken(), staffUuid, 20);
     }
 
-    /**
-     * Masalah miliknya yang terlewat karena terakhir kerja staf ini tidak menekan Pulang, ditanyakan saat Masuk. Jawaban
-     * server yang mengenalnya memuat {@code saat: "masuk"} dan {@code last_day}.
-     */
-    public JSONObject issueDutyMissed(@Nullable String staffUuid) throws Exception {
-        return get(cfg.getBaseUrl() + "/api/masalah/wajib?dari=masuk", cfg.getToken(), staffUuid, 20);
+    public static final String DUTY_LEAVING = "pulang";
+    public static final String DUTY_ARRIVAL = "masuk&janji=1";
+    public static final String DUTY_MENU = "menu";
+
+    /** Isian konsumen baru dari laporan & chat: {@code {name, phone, address, lat, lng, items[], quote, similar[]}}. */
+    public JSONObject issueDutyCustomer(String key, @Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/masalah/wajib/konsumen?key=" + android.net.Uri.encode(key), cfg.getToken(), staffUuid, 25);
+    }
+
+    /** Nomor yang chat ditambahkan ke konsumen lama. Aman diulang. */
+    public JSONObject issueDutyLink(String key, String customerUuid, @Nullable String staffUuid) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/masalah/wajib/sambungkan", new JSONObject().put("key", key).put("customer_uuid", customerUuid),
+                cfg.getToken(), staffUuid, 30);
     }
 
     /** Chat terakhir satu masalah; server membacanya langsung dari WhatsApp, jadi bisa beberapa detik. */
