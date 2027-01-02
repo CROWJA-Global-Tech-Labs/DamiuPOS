@@ -91,13 +91,20 @@ public final class IssueCardLogic {
         return a == Action.RESOLVE_COMPLAINT ? "Tandai komplain ditangani" : a.label;
     }
 
-    /** Jenis dan statusnya dalam satu label. */
+    /** Jenis dan statusnya dalam satu label pendek. */
     public static String status(Facts f) {
-        if (f.promise) return f.open ? "Janji ke tim, belum selesai" : "Janji ke tim, selesai";
-        if (f.issue && f.complaintActive) return "Komplain dan masalah, belum selesai";
-        if (f.issue) return "Masalah, belum selesai";
-        if (f.complaintActive) return "Komplain, belum ditangani";
-        return f.complaint ? "Komplain, selesai" : "Masalah, selesai";
+        if (!f.needsAction()) return "Selesai";
+        if (f.promise) return "Janji belum selesai";
+        if (f.issue && f.complaintActive) return "Komplain + masalah aktif";
+        return f.issue ? "Masalah aktif" : "Komplain aktif";
+    }
+
+    /** "30 mnt lalu", "5 jam lalu", "2 hari lalu". */
+    public static String ago(long ms) {
+        long min = ms / 60000L;
+        if (min < 1) return "baru saja";
+        if (min < 60) return min + " mnt lalu";
+        return min < 1440 ? min / 60 + " jam lalu" : min / 1440 + " hari lalu";
     }
 
     /** Apa masalahnya: laporan Agen AI bila ada, kalau tidak keadaan komplainnya. "" = tak ada yang perlu dijelaskan. */
@@ -107,8 +114,8 @@ public final class IssueCardLogic {
             return s.isEmpty() ? "Agen AI melaporkan masalah pada pesanan ini." : s;
         }
         if (!f.complaintActive) return "";
-        return orderUnfinished ? "Pelanggan komplain dan pesanannya belum selesai. Selesaikan pesanan ini untuk menutup komplain."
-                : "Pelanggan komplain setelah pesanan selesai.";
+        return orderUnfinished ? "Baca keluhannya di Chat. Selesaikan pesanan ini untuk menutup komplain."
+                : "Pelanggan komplain setelah pesanan selesai. Baca keluhannya di Chat.";
     }
 
     /** Buang ikon emoji di depan kalimat lama ("🤖 Eskalasi AI" menjadi "Eskalasi AI"). */
@@ -128,7 +135,7 @@ public final class IssueCardLogic {
     }
 
     public static String toolsButton(boolean open, boolean active) {
-        return open ? "Tutup saringan" : active ? "Saringan aktif" : "Cari dan saring";
+        return open ? "Tutup" : active ? "Ubah" : "Cari";
     }
 
     /** Saringan yang sedang berlaku; "" = tidak ada. kind/day null = tidak disaring. */

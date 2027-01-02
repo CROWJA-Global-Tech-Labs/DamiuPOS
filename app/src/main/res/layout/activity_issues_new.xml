@@ -10,10 +10,37 @@
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
+        android:layout_height="wrap_content"
         android:background="?attr/colorPrimary"
+        android:minHeight="?attr/actionBarSize"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
         android:titleTextColor="@color/white"
-        app:navigationIcon="@drawable/ic_arrow_back" />
+        app:contentInsetStartWithNavigation="64dp"
+        app:navigationIcon="@drawable/ic_arrow_back"
+        app:subtitleTextAppearance="@style/TextAppearance.MaterialComponents.Body2"
+        app:subtitleTextColor="@color/white">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnIssueTools"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_gravity="end"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:letterSpacing="0"
+            android:minWidth="0dp"
+            android:text="Cari"
+            android:textAllCaps="false"
+            android:textColor="@color/white"
+            android:textSize="15sp"
+            app:icon="@drawable/gj_ic_search"
+            app:iconPadding="4dp"
+            app:iconSize="20dp"
+            app:iconTint="@color/white"
+            app:rippleColor="@color/white" />
+    </androidx.appcompat.widget.Toolbar>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -21,38 +48,94 @@
         android:background="@color/gj_surface"
         android:orientation="vertical"
         android:paddingStart="12dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="8dp">
+        android:paddingEnd="12dp">
 
-        <LinearLayout
+        <!-- Hanya tampil bila daftar semua perangkat gagal dimuat. -->
+        <TextView
+            android:id="@+id/tvIssueSummary"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp"
+            android:textColor="@color/gj_danger_text"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/boxIssueTools"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etIssueSearch"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/gjh_bg_search_field"
+                android:hint="Cari nama, struk, produk, telepon"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:textColor="@color/gj_text_primary"
+                android:textColorHint="@color/gj_placeholder"
+                android:textSize="15sp" />
 
             <TextView
-                android:id="@+id/tvIssueSummary"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:layout_marginTop="8dp"
+                android:text="Jenis"
+                android:textColor="@color/gj_text_secondary"
+                android:textSize="14sp" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnIssueTools"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:letterSpacing="0"
-                android:maxLines="1"
-                android:text="Cari dan saring"
-                android:textAllCaps="false"
-                android:textSize="15sp"
-                app:cornerRadius="12dp" />
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/rowIssueKinds"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:chipSpacingHorizontal="8dp"
+                app:chipSpacingVertical="0dp" />
+
+            <LinearLayout
+                android:id="@+id/boxIssueScope"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Milik"
+                    android:textColor="@color/gj_text_secondary"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/rowIssueScope"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="8dp"
+                    app:chipSpacingVertical="0dp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Hari"
+                android:textColor="@color/gj_text_secondary"
+                android:textSize="14sp" />
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/rowIssueDays"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:chipSpacingHorizontal="8dp"
+                app:chipSpacingVertical="0dp" />
         </LinearLayout>
 
         <!-- Saringan yang berlaku, tetap terlihat saat lipatan tertutup. -->
@@ -60,12 +143,8 @@
             android:id="@+id/rowIssueFilter"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_queue_label"
-            android:backgroundTint="@color/gj_info_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="12dp"
             android:visibility="gone">
 
             <TextView
@@ -73,9 +152,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:textColor="@color/gj_info_text"
+                android:textColor="@color/gj_on_primary_container"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -83,100 +160,45 @@
                 android:id="@+id/btnIssueFilterClear"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
-                android:background="?attr/selectableItemBackground"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:gravity="center"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="4dp"
                 android:text="Hapus"
                 android:textColor="@color/gj_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/boxIssueTools"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <EditText
-                android:id="@+id/etIssueSearch"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/gjh_bg_search_field"
-                android:hint="Cari nama, struk, produk, telepon"
-                android:imeOptions="actionSearch"
-                android:inputType="text"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:textColor="@color/gj_text_primary"
-                android:textColorHint="@color/gj_text_tertiary"
-                android:textSize="15sp" />
-
-            <LinearLayout
-                android:id="@+id/rowIssueKinds"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal" />
-
-            <LinearLayout
-                android:id="@+id/rowIssueKinds2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal" />
-
-            <LinearLayout
-                android:id="@+id/rowIssueScope"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal"
-                android:visibility="gone" />
-
-            <LinearLayout
-                android:id="@+id/rowIssueDays"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal" />
-        </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnIssueMine"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:letterSpacing="0"
-            android:maxLines="1"
-            android:text="Bereskan masalahku satu per satu"
-            android:textAllCaps="false"
-            android:textSize="15sp"
-            android:visibility="gone"
-            app:cornerRadius="12dp" />
-
         <!-- Masalah aktif di hari lain: sengaja di luar lipatan. -->
         <TextView
             android:id="@+id/tvIssueOtherDays"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_queue_label"
-            android:backgroundTint="@color/gj_danger_bg"
+            android:background="?attr/selectableItemBackground"
             android:gravity="center_vertical"
             android:minHeight="48dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
             android:textColor="@color/gj_danger_text"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:drawableEndCompat="@drawable/gj_ic_chevron_right"
+            app:drawableTint="@color/gj_danger_text" />
+
+        <TextView
+            android:id="@+id/btnIssueMine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:text="Bereskan masalahku satu per satu"
+            android:textColor="@color/gj_primary"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:drawableEndCompat="@drawable/gj_ic_chevron_right"
+            app:drawableTint="@color/gj_primary" />
     </LinearLayout>
 
     <ScrollView
@@ -189,7 +211,7 @@
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:paddingStart="12dp"
-            android:paddingTop="10dp"
+            android:paddingTop="4dp"
             android:paddingEnd="12dp"
             android:paddingBottom="16dp">
 
@@ -198,9 +220,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingStart="4dp"
+                android:paddingTop="8dp"
                 android:paddingEnd="4dp"
                 android:textColor="@color/gj_text_secondary"
-                android:textSize="15sp" />
+                android:textSize="14sp" />
 
             <LinearLayout
                 android:id="@+id/boxIssues"

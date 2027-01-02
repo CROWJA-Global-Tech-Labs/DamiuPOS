@@ -24,7 +24,9 @@ import com.crowja.damiupos.model.TransactionItem;
 import com.crowja.damiupos.util.IssueCardLogic;
 import com.crowja.damiupos.util.SejalurPlanLogic;
 import com.crowja.damiupos.util.Ts;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
 
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
@@ -64,8 +66,8 @@ public class ComplaintListActivity extends AppCompatActivity {
     private TextView summary;
     private TextView dayLabel;
     private TextView otherDays;
-    private MaterialButton btnOlder;
-    private MaterialButton btnNewer;
+    private View btnOlder;
+    private View btnNewer;
     private final NumberFormat nf = NumberFormat.getInstance(new Locale("id", "ID"));
 
     /** Pencarian (nama / struk / produk / telepon / perangkat). Terisi = daftar datar semua hari, tanpa pager. */
@@ -277,9 +279,13 @@ public class ComplaintListActivity extends AppCompatActivity {
     private static final int MENU_NEW_UI = 1;
     private static final int MENU_CLEAR = 2;
     private static final String[] KIND_LABELS = {"Semua", "Komplain", "Masalah", "Janji tim"};
-    private final MaterialButton[] kindButtons = new MaterialButton[KIND_LABELS.length];
+    private final Chip[] kindChips = new Chip[KIND_LABELS.length];
+    private Chip chipLocal;
+    private Chip chipRemote;
     private EditText search;
     private boolean toolsOpen;
+    /** Jumlah belum selesai di daftar yang sedang tampil (untuk subjudul). */
+    private int openCount;
 
     @Override
     public boolean onCreateOptionsMenu(android.view.Menu menu) {
@@ -343,22 +349,25 @@ public class ComplaintListActivity extends AppCompatActivity {
 
         for (int i = 0; i < KIND_LABELS.length; i++) {
             final int k = i;
-            LinearLayout kinds = findViewById(i < 2 ? R.id.rowIssueKinds : R.id.rowIssueKinds2);
-            kindButtons[i] = choiceButton(kinds, KIND_LABELS[i], v -> {
+            kindChips[i] = chip(R.id.rowIssueKinds, KIND_LABELS[i], true, v -> {
                 kindFilter = k;
                 currentDay = null;
                 load();
                 render();
             });
         }
-        LinearLayout daysRow = findViewById(R.id.rowIssueDays);
-        btnOlder = choiceButton(daysRow, "Hari sebelumnya", v -> step(+1));
-        btnNewer = choiceButton(daysRow, "Hari berikutnya", v -> step(-1));
+        btnOlder = chip(R.id.rowIssueDays, "Hari sebelumnya", false, v -> step(+1));
+        btnNewer = chip(R.id.rowIssueDays, "Hari berikutnya", false, v -> step(-1));
         if (me != null) {
-            LinearLayout scope = findViewById(R.id.rowIssueScope);
-            scope.setVisibility(View.VISIBLE);
-            btnLocal = choiceButton(scope, "HP ini", v -> setRemote(false));
-            btnRemote = choiceButton(scope, "Semua perangkat", v -> setRemote(true));
+            findViewById(R.id.boxIssueScope).setVisibility(View.VISIBLE);
+            chipLocal = chip(R.id.rowIssueScope, "HP ini", true, v -> {
+                setRemote(false);
+                styleScope();
+            });
+            chipRemote = chip(R.id.rowIssueScope, "Semua perangkat", true, v -> {
+                setRemote(true);
+                styleScope();
+            });
             styleScope();
             if (IssueReminder.hasBranchRole(me)) box.post(() -> setRemote(true));   // bawaan sama dengan tampilan lama
         }
@@ -396,27 +405,25 @@ public class ComplaintListActivity extends AppCompatActivity {
         mine.setOnClickListener(v -> startActivity(new Intent(this, IssueDutyActivity.class)));
     }
 
-    private MaterialButton choiceButton(LinearLayout row, String text, View.OnClickListener l) {
-        MaterialButton b = smallButton(text);
-        b.setTextSize(14f);
-        b.setLetterSpacing(0f);
-        b.setPadding(dp(4), 0, dp(4), 0);
-        b.setMaxLines(1);
-        b.setCornerRadius(dp(12));
-        b.setTextColor(new android.content.res.ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
-                new int[]{color(R.color.gj_placeholder), color(R.color.gj_primary)}));
-        b.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
-        if (row.getChildCount() > 0) lp.setMarginStart(dp(6));
-        row.addView(b, lp);
-        return b;
-    }
-
-    private void styleChoice(MaterialButton b, boolean on) {
-        b.setSelected(on);
-        b.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
-        b.setTextColor(color(on ? R.color.white : R.color.gj_primary));
-        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color(on ? R.color.gj_primary : R.color.gj_surface)));
+    /** Pilihan saringan; {@code choice} false = tombol langkah (pindah hari). */
+    private Chip chip(int group, String text, boolean choice, View.OnClickListener l) {
+        Chip c = new Chip(this);
+        c.setText(text);
+        c.setTextSize(14f);
+        c.setCheckable(choice);
+        c.setCheckedIconVisible(false);
+        c.setEnsureMinTouchTargetSize(true);
+        int[][] st = {{-android.R.attr.state_enabled}, {android.R.attr.state_checked}, {}};
+        c.setTextColor(new android.content.res.ColorStateList(st,
+                new int[]{color(R.color.gj_placeholder), color(R.color.white), color(R.color.gj_text_primary)}));
+        c.setChipBackgroundColor(new android.content.res.ColorStateList(st,
+                new int[]{color(R.color.gj_fill_subtle), color(R.color.gj_primary), color(R.color.gj_surface)}));
+        c.setChipStrokeColor(new android.content.res.ColorStateList(st,
+                new int[]{color(R.color.gj_divider), color(R.color.gj_primary), color(R.color.gj_border_strong)}));
+        c.setChipStrokeWidth(dp(1));
+        c.setOnClickListener(l);
+        ((android.view.ViewGroup) findViewById(group)).addView(c);
+        return c;
     }
 
     private int color(int res) {
@@ -429,10 +436,20 @@ public class ComplaintListActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.tvIssueFilter)).setText(filters);
         findViewById(R.id.rowIssueFilter).setVisibility(filters.isEmpty() ? View.GONE : View.VISIBLE);
         ((TextView) findViewById(R.id.btnIssueTools)).setText(IssueCardLogic.toolsButton(toolsOpen, !filters.isEmpty()));
+        ((MaterialButton) findViewById(R.id.btnIssueTools)).setIconResource(toolsOpen ? 0 : R.drawable.gj_ic_search);
         findViewById(R.id.boxIssueTools).setVisibility(toolsOpen ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < kindButtons.length; i++) styleChoice(kindButtons[i], i == kindFilter);
-        for (TextView v : new TextView[]{dayLabel, otherDays}) v.setText(IssueCardLogic.plain(v.getText().toString()));
-        dayLabel.setVisibility(dayLabel.length() == 0 ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < kindChips.length; i++) kindChips[i].setChecked(i == kindFilter);
+        otherDays.setText(IssueCardLogic.plain(otherDays.getText().toString()));
+        // Hari ini dan hari yang sudah disebut di baris saringan tak perlu diulang di atas daftar.
+        String day = IssueCardLogic.plain(dayLabel.getText().toString().split("\n")[0]);
+        dayLabel.setText(day);
+        dayLabel.setVisibility(day.isEmpty() || day.startsWith("Hari ini") || otherDay || currentDay == null && query.isEmpty() ? View.GONE : View.VISIBLE);
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setSubtitle(openCount + " aktif · " + (remoteMode ? "Semua perangkat" : "HP ini"));
+        }
+        boolean failed = remoteMode && remoteError != null && !remoteLoading;
+        summary.setText(failed ? "Gagal memuat semua perangkat: " + remoteError : "");
+        summary.setVisibility(failed ? View.VISIBLE : View.GONE);
     }
 
     private static void show(View card, int id, String text) {
@@ -443,40 +460,56 @@ public class ComplaintListActivity extends AppCompatActivity {
 
     private interface OnAction { void run(IssueCardLogic.Action a); }
 
-    /** Kartu selesai yang masih diringkas. */
-    private View newDoneRow(String name, IssueCardLogic.Facts f, View products, View.OnClickListener open) {
-        View c = getLayoutInflater().inflate(R.layout.item_issue_done, box, false);
+    /** Warna dan ikon hanya menandai jenis serta statusnya, sama di kartu penuh dan kartu ringkas. */
+    private void bindHead(View c, String name, IssueCardLogic.Facts f, String tail) {
+        boolean act = f.needsAction();
+        android.widget.ImageView iv = c.findViewById(R.id.ivIssueKind);
+        int fg = color(!act ? R.color.gj_success_text : f.promise ? R.color.gj_purple_glyph : f.complaintActive ? R.color.gj_danger_text : R.color.gj_warning_text);
+        int bg = color(!act ? R.color.gj_success_bg : f.promise ? R.color.gj_purple_tint : f.complaintActive ? R.color.gj_danger_bg : R.color.gj_warning_bg);
+        iv.setImageResource(!act ? R.drawable.ic_check : f.promise ? R.drawable.gj_ic_group : f.complaintActive ? R.drawable.gj_ic_complaint : R.drawable.gj_ic_warning);
+        iv.setImageTintList(android.content.res.ColorStateList.valueOf(fg));
+        iv.setBackgroundTintList(android.content.res.ColorStateList.valueOf(bg));
         ((TextView) c.findViewById(R.id.tvIssueName)).setText(name);
-        ((TextView) c.findViewById(R.id.tvIssueStatus)).setText(IssueCardLogic.status(f));
-        if (products != null) ((android.widget.FrameLayout) c.findViewById(R.id.boxIssueProducts)).addView(products);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(IssueCardLogic.status(f));
+        sb.setSpan(new android.text.style.ForegroundColorSpan(fg), 0, sb.length(), 0);
+        sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, sb.length(), 0);
+        if (!tail.isEmpty()) sb.append(" · ").append(tail);
+        ((TextView) c.findViewById(R.id.tvIssueStatus)).setText(sb);
+    }
+
+    /** Kartu selesai yang masih diringkas. */
+    private View newDoneRow(String name, IssueCardLogic.Facts f, String tail, View.OnClickListener open) {
+        View c = getLayoutInflater().inflate(R.layout.item_issue_done, box, false);
+        bindHead(c, name, f, tail);
         c.setOnClickListener(open);
         return c;
     }
-
-    /** Menu "Lainnya" yang sedang terbuka: ditutup saat daftar dibuat ulang supaya tak menunjuk data lama. */
-    private android.widget.PopupMenu moreMenu;
 
     /**
      * Bagian yang sama untuk semua jenis kartu; {@code close} null = kartu aktif, selalu terbuka; {@code duty} null = tak
      * ada yang perlu diselesaikan, "" = belum diketahui siapa.
      */
-    private View newCardBase(String name, IssueCardLogic.Facts f, boolean unseen, String duty, View.OnClickListener close, OnAction run) {
+    private View newCardBase(String name, IssueCardLogic.Facts f, boolean unseen, String when, String duty, View.OnClickListener close, OnAction run) {
         View c = getLayoutInflater().inflate(R.layout.item_issue_card, box, false);
-        boolean act = f.needsAction();
-        TextView st = c.findViewById(R.id.tvIssueStatus);
-        st.setText(IssueCardLogic.status(f));
-        st.setTextColor(color(!act ? R.color.gj_success_text : f.promise ? R.color.gj_warning_text : R.color.gj_danger_text));
-        st.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color(!act ? R.color.gj_success_bg
-                : f.promise ? R.color.gj_warning_bg : R.color.gj_danger_bg)));
-        c.findViewById(R.id.tvIssueNew).setVisibility(unseen && act ? View.VISIBLE : View.GONE);
+        bindHead(c, name, f, when);
+        c.findViewById(R.id.tvIssueNew).setVisibility(unseen && f.needsAction() ? View.VISIBLE : View.GONE);
         if (close != null) {
             c.findViewById(R.id.tvIssueClose).setVisibility(View.VISIBLE);
             c.findViewById(R.id.tvIssueClose).setOnClickListener(close);
         }
-        ((TextView) c.findViewById(R.id.tvIssueName)).setText(name);
         if (duty != null) {
-            c.findViewById(R.id.rowIssueDuty).setVisibility(View.VISIBLE);
-            ((TextView) c.findViewById(R.id.tvIssueDuty)).setText(duty.isEmpty() ? "Belum diketahui" : duty);
+            TextView dv = c.findViewById(R.id.tvIssueDuty);
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder("Wajib menyelesaikan: ");
+            int at = sb.length();
+            sb.append(duty.isEmpty() ? "belum diketahui" : duty);
+            sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), at, sb.length(), 0);
+            dv.setText(sb);
+            dv.setVisibility(View.VISIBLE);
+            android.graphics.drawable.Drawable[] ic = dv.getCompoundDrawablesRelative();
+            if (ic[0] != null) {
+                ic[0].setBounds(0, 0, dp(18), dp(18));
+                dv.setCompoundDrawablesRelative(ic[0], null, null, null);
+            }
         }
 
         final IssueCardLogic.Plan plan = IssueCardLogic.plan(f);
@@ -489,19 +522,112 @@ public class ComplaintListActivity extends AppCompatActivity {
             fin.setText(plan.finish.label);
             fin.setVisibility(View.VISIBLE);
             fin.setOnClickListener(v -> run.run(plan.finish));
+            android.content.res.Configuration cf = getResources().getConfiguration();
+            if (cf.screenWidthDp / cf.fontScale < 345) {   // layar sempit atau huruf besar: Chat di baris sendiri
+                LinearLayout row = c.findViewById(R.id.rowIssueActions);
+                LinearLayout all = c.findViewById(R.id.boxIssueCard);
+                row.removeView(main);
+                LinearLayout.LayoutParams full = new LinearLayout.LayoutParams(-1, dp(48));
+                full.topMargin = dp(8);
+                all.addView(main, all.indexOfChild(row), full);
+                ((LinearLayout.LayoutParams) row.getLayoutParams()).topMargin = 0;
+                fin.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1f));
+            }
         }
         c.findViewById(R.id.btnIssueMore).setOnClickListener(v -> {
-            android.widget.PopupMenu m = new android.widget.PopupMenu(this, v);
-            for (int i = 0; i < plan.more.size(); i++) m.getMenu().add(0, i, i, IssueCardLogic.menuLabel(plan.more.get(i)));
-            m.setOnMenuItemClickListener(it -> {
-                run.run(plan.more.get(it.getItemId()));
-                return true;
-            });
-            moreMenu = m;
-            m.show();
+            List<SheetRow> rows = new ArrayList<>();
+            for (IssueCardLogic.Action a : plan.more) rows.add(new SheetRow(actionIcon(a), true, IssueCardLogic.menuLabel(a), "", () -> run.run(a)));
+            showSheet(name, rows);
         });
         c.setOnClickListener(v -> run.run(IssueCardLogic.Action.DETAIL));
         return c;
+    }
+
+    private static int actionIcon(IssueCardLogic.Action a) {
+        switch (a) {
+            case ADD_TO_RIT: return R.drawable.gj_ic_truck;
+            case SEJALUR: return R.drawable.gj_ic_route;
+            case OPEN_ORDER: return R.drawable.gj_ic_receipt;
+            case CUSTOMER: return R.drawable.gj_ic_person;
+            case DETAIL: return R.drawable.ic_info;
+            default: return R.drawable.ic_check;
+        }
+    }
+
+    private static final class SheetRow {
+        final int icon;
+        final boolean tint;
+        final String title;
+        final String sub;
+        final Runnable run;
+
+        SheetRow(int icon, boolean tint, String title, String sub, Runnable run) {
+            this.icon = icon;
+            this.tint = tint;
+            this.title = title;
+            this.sub = sub;
+            this.run = run;
+        }
+    }
+
+    /** Lembar pilihan dari bawah layar, dipakai "Chat" dan "Lainnya". */
+    private void showSheet(String title, List<SheetRow> rows) {
+        final BottomSheetDialog d = new BottomSheetDialog(this, R.style.GjHome_BottomSheetDialog);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(16), 0, dp(12));
+        TextView h = new TextView(this);
+        h.setText(title);
+        h.setTextSize(18f);
+        h.setTypeface(null, Typeface.BOLD);
+        h.setTextColor(color(R.color.gj_text_primary));
+        h.setPadding(dp(20), 0, dp(20), dp(8));
+        col.addView(h);
+        for (SheetRow r : rows) {
+            View v = getLayoutInflater().inflate(R.layout.item_issue_sheet_row, col, false);
+            android.widget.ImageView iv = v.findViewById(R.id.ivRow);
+            iv.setImageResource(r.icon);
+            if (r.tint) iv.setImageTintList(android.content.res.ColorStateList.valueOf(color(R.color.gj_primary)));
+            ((TextView) v.findViewById(R.id.tvRowTitle)).setText(r.title);
+            show(v, R.id.tvRowSub, r.sub);
+            v.setOnClickListener(x -> {
+                d.dismiss();
+                r.run.run();
+            });
+            col.addView(v);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
+        d.setContentView(sv);
+        d.getBehavior().setSkipCollapsed(true);
+        d.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+        d.show();
+    }
+
+    /** "30 mnt lalu (22:14)"; hari lain: "1 hari lalu (1 Jan 21:04)". */
+    private static String ago(String stamp) {
+        long ms = Ts.millisOrMin(stamp);
+        if (ms == Long.MIN_VALUE) return "";
+        String at = Ts.local(stamp);
+        boolean today = at.startsWith(new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()));
+        return (IssueCardLogic.ago(System.currentTimeMillis() - ms) + " (" + (today ? "" : com.crowja.damiupos.util.DeliveryNavLogic.dayMonth(at) + " ")
+                + Ts.hm(stamp) + ")").replace(' ', '\u00a0');   // pindah baris utuh, tidak terpotong di tengah
+    }
+
+    /** "MIN ×2, BIO ×1": slug bila ada, kalau tidak nama produknya. */
+    private String itemsShort(Transaction t) {
+        StringBuilder sb = new StringBuilder();
+        if (t.getItems() != null) {
+            for (TransactionItem it : t.getItems()) {
+                if (it == null) continue;
+                com.crowja.damiupos.model.Product p = productsById.get(it.productId);
+                if (p == null && it.productName != null) p = productsByName.get(it.productName.trim().toLowerCase(Locale.ROOT));
+                String n = p != null && p.getSlug() != null && !p.getSlug().trim().isEmpty() ? p.getSlug().trim()
+                        : it.productName != null && !it.productName.isEmpty() ? it.productName : "Galon";
+                sb.append(sb.length() > 0 ? ", " : "").append(n).append(" ×").append(it.jumlah);
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : t.getJumlahGalon() + " galon";
     }
 
     private View newCard(final Transaction t, boolean active) {
@@ -514,33 +640,41 @@ public class ComplaintListActivity extends AppCompatActivity {
         f.pending = Transaction.DELIVERY_PENDING.equals(t.getDeliveryStatus());
         f.otherDevice = rm != null;
         String name = t.getCustomerName() != null && !t.getCustomerName().isEmpty() ? t.getCustomerName() : "Pelanggan";
-        if (!active && !expanded.contains(key)) return newDoneRow(name, f, slugBadges(t), v -> toggleExpand(key));
+        if (!active && !expanded.contains(key)) return newDoneRow(name, f, itemsShort(t), v -> toggleExpand(key));
 
         boolean done = t.getDeliveryDoneAt() != null && !t.getDeliveryDoneAt().trim().isEmpty();
         String duty = !done ? holderOf(t) : active ? dutyOf(t) : null;
-        if (!done && duty.isEmpty()) duty = "Kurir pemegang pesanan ini";
-        View c = newCardBase(name, f, !remoteMode && IssueReminder.isUnseen(this, t), duty,
-                active ? null : v -> toggleExpand(key), a -> runAction(a, t));
+        if (!done && duty.isEmpty()) duty = "kurir pemegang pesanan ini";
+        View c = newCardBase(name, f, !remoteMode && IssueReminder.isUnseen(this, t), ago(activityAt(t)), duty,
+                active ? null : v -> toggleExpand(key), a -> {
+                    Transaction now = current(t, key);
+                    if (now != null) runAction(a, now);
+                });
         boolean unfinished = f.pending || Transaction.DELIVERY_TERTUNDA.equals(t.getDeliveryStatus());
         show(c, R.id.tvIssueProblem, IssueCardLogic.problem(f, t.getProblemNote(), unfinished));
 
-        StringBuilder order = new StringBuilder();
+        StringBuilder meta = new StringBuilder();
         for (String line : handlerLine(t).split("\n")) {   // penanggung jawab sudah punya baris sendiri
             if (line.contains("Wajib menyelesaikan")) continue;
-            String p = IssueCardLogic.plain(line);
+            String p = IssueCardLogic.plain(line).replace(" (belum masuk rit berjalan)", ", belum masuk rit");
+            if (p.startsWith("Antrean") && meta.toString().equals("Pesanan belum selesai")) meta.setLength(0);   // masih antre = belum selesai
             if (p.startsWith("PESANAN") || p.startsWith("SEDANG")) p = IssueCardLogic.sentence(p);
-            order.append(order.length() > 0 ? "\n" : "").append(p);
+            meta.append(meta.length() > 0 ? " · " : "").append(p);
         }
-        show(c, R.id.tvIssueOrder, order.toString());
-        ((android.widget.FrameLayout) c.findViewById(R.id.boxIssueProducts)).addView(slugBadges(t));
-
-        String time = Ts.hm(activityAt(t));
-        show(c, R.id.tvIssueMeta, "Rp " + nf.format(Math.round(t.getTotalHarga()))
-                + (t.getReceiptNo() != null && !t.getReceiptNo().isEmpty() ? " · " + t.getReceiptNo() : "")
-                + (time.isEmpty() ? "" : "\n" + (f.complaint ? "Komplain terakhir" : "Sejak") + " jam " + time + carriedText(t))
-                + (rm != null && rm[2] != null && !rm[2].isEmpty() ? "\nPerangkat: " + rm[2] : "")
-                + (orderedKnown ? "\n" + (orderedToday.contains(uuidOf(t)) ? "Sudah order hari ini" : "Belum order hari ini") : ""));
+        meta.append("\n").append(itemsShort(t)).append(" · Rp ").append(nf.format(Math.round(t.getTotalHarga())));
+        if (t.getReceiptNo() != null && !t.getReceiptNo().isEmpty()) meta.append(" · ").append(t.getReceiptNo());
+        if (rm != null && rm[2] != null && !rm[2].isEmpty()) meta.append("\nPerangkat: ").append(rm[2]);
+        if (orderedKnown) meta.append(orderedToday.contains(uuidOf(t)) ? "\nSudah order hari ini" : "\nBelum order hari ini");
+        show(c, R.id.tvIssueMeta, meta.toString());
         return c;
+    }
+
+    /** Data semua perangkat bisa dimuat ulang selagi lembar "Lainnya" terbuka: pakai baris terbarunya. */
+    private Transaction current(Transaction t, String uuid) {
+        if (t.getId() > 0 || remoteMeta.get(t) != null) return t;
+        for (Transaction r : remoteAll) if (uuid.equals(uuidOf(r))) return r;
+        Toast.makeText(this, "Masalah ini sudah tidak ada di daftar.", Toast.LENGTH_SHORT).show();
+        return null;
     }
 
     private View newPromiseCard(final org.json.JSONObject o) {
@@ -551,22 +685,28 @@ public class ComplaintListActivity extends AppCompatActivity {
         String phone = js(o, "customer_phone");
         f.hasPhone = !phone.isEmpty();
         f.hasOrder = !js(o, "transaction_uuid").isEmpty();
-        if (!f.open && !escExpanded.contains(uuid)) return newDoneRow(escCustomer(o), f, null, v -> toggleEscExpand(uuid));
+        String by = js(o, "resolved_by_name");
+        if (!f.open && !escExpanded.contains(uuid)) return newDoneRow(escCustomer(o), f, by, v -> toggleEscExpand(uuid));
 
-        View c = newCardBase(escCustomer(o), f, IssueReminder.isEscalationUnseen(this, uuid), f.open ? js(o, "duty") : null,
+        View c = newCardBase(escCustomer(o), f, IssueReminder.isEscalationUnseen(this, uuid), ago(js(o, "created_at")), f.open ? js(o, "duty") : null,
                 f.open ? null : v -> toggleEscExpand(uuid), a -> runPromiseAction(a, o));
         String reason = js(o, "reason");
-        show(c, R.id.tvIssueProblem, IssueCardLogic.sentence(IssueCardLogic.plain(escHeadline(o))) + (reason.isEmpty() ? "" : "\n" + reason));
-        String by = js(o, "resolved_by_name");
-        String at = Ts.local(js(o, "resolved_at"));
-        String note = js(o, "resolve_note");
-        show(c, R.id.tvIssueOrder, f.open ? "" : "Selesai" + (by.isEmpty() ? "" : " oleh " + by)
-                + (at.length() >= 16 ? " jam " + at.substring(11, 16) : "") + (note.isEmpty() ? "" : "\nCatatan: " + note));
-        String when = Ts.local(js(o, "created_at"));
+        String head = IssueCardLogic.sentence(IssueCardLogic.plain(escHeadline(o)));
+        show(c, R.id.tvIssueProblem, reason.isEmpty() ? head : reason);
+
+        StringBuilder meta = new StringBuilder(reason.isEmpty() ? "" : head);
+        if (!js(o, "brief").isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append("ada ringkasan");
+        if (meta.length() > 0) meta.append('\n');
+        if (!f.open) {
+            String at = Ts.local(js(o, "resolved_at"));
+            String note = js(o, "resolve_note");
+            meta.append("Selesai").append(by.isEmpty() ? "" : " oleh " + by).append(at.length() >= 16 ? " jam " + at.substring(11, 16) : "")
+                    .append(note.isEmpty() ? "" : "\nCatatan: " + note).append('\n');
+        }
         String rc = js(o, "receipt_no");
-        show(c, R.id.tvIssueMeta, (phone.isEmpty() ? "No HP belum tercatat" : phone) + (f.hasOrder ? " · Pesanan " + (rc.isEmpty() ? "terkait" : rc) : "")
-                + (when.length() >= 16 ? "\nDilaporkan " + com.crowja.damiupos.util.DeliveryNavLogic.dayMonth(when) + " jam " + when.substring(11, 16) : "")
-                + (js(o, "brief").isEmpty() ? "" : "\nRingkasan otomatis ada di detail"));
+        meta.append(phone.isEmpty() ? "No HP belum tercatat" : phone);
+        if (f.hasOrder) meta.append(" · Pesanan ").append(rc.isEmpty() ? "terkait" : rc);
+        show(c, R.id.tvIssueMeta, meta.toString());
         return c;
     }
 
@@ -890,15 +1030,10 @@ public class ComplaintListActivity extends AppCompatActivity {
 
     private void render() {
         renderList();
-        if (!newUi) return;
-        String sum = IssueCardLogic.plain(summary.getText().toString());
-        summary.setText(remoteMode ? sum : "HP ini · " + sum);
-        updateNewHeader();
+        if (newUi) updateNewHeader();
     }
 
     private void renderList() {
-        if (moreMenu != null) moreMenu.dismiss();
-        moreMenu = null;
         box.removeAllViews();
         int totalActive = 0;
         int totalAll = 0;
@@ -912,6 +1047,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         for (org.json.JSONObject o : escShown) if (IssueReminder.isEscalationOpen(o)) escOpen++;
         totalAll += escShown.size();
         totalActive += escOpen;
+        openCount = totalActive;
         summary.setText((remoteMode ? "🌐 Semua perangkat · " : "") + totalActive + " aktif · " + (totalAll - totalActive)
                 + " selesai" + (kindFilter == KIND_JANJI ? " (7 hari)" : " (semua hari)") + (query.isEmpty() ? "" : " · hasil pencarian"));
         summary.setTextColor(totalActive > 0 ? C_RED : C_GREEN);
@@ -1004,7 +1140,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         for (Transaction t : list) {
             boolean act = isActive(t);
             if (act && !headedActive) {
-                box.addView(header("⏳ Aktif — perlu ditangani"));
+                box.addView(header(newUi ? "Perlu ditangani" : "⏳ Aktif — perlu ditangani"));
                 headedActive = true;
             }
             if (!act && !headedResolved) {
@@ -1025,7 +1161,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         for (org.json.JSONObject o : escShown) {
             boolean isOpen = IssueReminder.isEscalationOpen(o);
             if (isOpen && !headedOpen) {
-                box.addView(header("🤝 Dijanjikan ke tim — perlu ditangani (" + open + ")"));
+                box.addView(header(newUi ? "Janji ke tim (" + open + ")" : "🤝 Dijanjikan ke tim — perlu ditangani (" + open + ")"));
                 headedOpen = true;
             }
             if (!isOpen && !headedDone) {
@@ -1328,12 +1464,11 @@ public class ComplaintListActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ semua perangkat + pencarian
 
     private void styleScope() {
-        if (btnLocal == null) return;
-        if (newUi) {
-            styleChoice(btnLocal, !remoteMode);
-            styleChoice(btnRemote, remoteMode);
-            return;
+        if (chipLocal != null) {
+            chipLocal.setChecked(!remoteMode);
+            chipRemote.setChecked(remoteMode);
         }
+        if (btnLocal == null) return;
         btnLocal.setAlpha(remoteMode ? 0.55f : 1f);
         btnRemote.setAlpha(remoteMode ? 1f : 0.55f);
         btnLocal.setTypeface(null, remoteMode ? Typeface.NORMAL : Typeface.BOLD);
@@ -1509,9 +1644,9 @@ public class ComplaintListActivity extends AppCompatActivity {
 
     private TextView header(String s) {
         TextView h = new TextView(this);
-        h.setText(newUi ? IssueCardLogic.plain(s) : s);
+        h.setText(newUi ? IssueCardLogic.plain(s).replace(" — ", ", ") : s);
         h.setTextColor(C_TEXT);
-        h.setTextSize(newUi ? 15f : 13f);
+        h.setTextSize(newUi ? 14f : 13f);
         h.setTypeface(null, Typeface.BOLD);
         h.setPadding(dp(4), dp(12), dp(4), dp(4));
         return h;
@@ -1561,7 +1696,7 @@ public class ComplaintListActivity extends AppCompatActivity {
                     + 0.114 * android.graphics.Color.blue(bg)) / 255.0;
             TextView chip = new TextView(this);
             chip.setText(label + " ×" + it.jumlah);
-            chip.setTextSize(newUi ? 14f : 12f);
+            chip.setTextSize(12f);
             chip.setTypeface(null, Typeface.BOLD);
             chip.setTextColor(lum > 0.65 ? 0xFF1A1A1A : 0xFFFFFFFF);
             chip.setPadding(dp(8), dp(3), dp(8), dp(3));
@@ -2015,6 +2150,17 @@ public class ComplaintListActivity extends AppCompatActivity {
     private void showChatChooser(String name, boolean complaint, final String orderUuid, final String phone,
                                  @androidx.annotation.Nullable final String waAccount) {
         final String custName = name != null ? name : "";
+        if (newUi) {
+            List<SheetRow> rows = new ArrayList<>();
+            if (complaint) rows.add(new SheetRow(R.drawable.gj_ic_complaint, true, "Chat komplain", "Pesan yang berisi keluhan pelanggan",
+                    () -> openChat(0, custName, orderUuid, phone, waAccount)));
+            rows.add(new SheetRow(R.drawable.gj_ic_chat, true, "Chat pesanan", "Percakapan langsung, bisa dibalas",
+                    () -> openChat(1, custName, orderUuid, phone, waAccount)));
+            rows.add(new SheetRow(R.drawable.ic_whatsapp, false, "Chat WA", phone == null || phone.isEmpty() ? "Nomor belum tercatat" : "Buka di aplikasi WhatsApp",
+                    () -> openChat(2, custName, orderUuid, phone, waAccount)));
+            showSheet("Chat " + (custName.isEmpty() ? "pelanggan" : custName), rows);
+            return;
+        }
         // Kode pilihan: 0 = komplain, 1 = real-time, 2 = WhatsApp.
         final int[] codes = complaint ? new int[]{0, 1, 2} : new int[]{1, 2};
         final String[] labels = new String[codes.length];
@@ -2043,38 +2189,40 @@ public class ComplaintListActivity extends AppCompatActivity {
         };
         new AlertDialog.Builder(this)
                 .setTitle("💬 Chat — " + (custName.isEmpty() ? "Pelanggan" : custName))
-                .setAdapter(ad, (d, pos) -> {
-                    int which = codes[pos];
-                    if (which == 0 || which == 1) {
-                        if (orderUuid == null || orderUuid.isEmpty()) {
-                            // Eskalasi tanpa pesanan (mis. lead batal): buka riwayat chat WA akun agen + nomor
-                            // pelanggan langsung dari Bridge, bukan Chat Pesanan yang butuh transaksi.
-                            String jid = com.crowja.damiupos.wa.WaShare.waJid(phone);
-                            if (waAccount != null && !waAccount.isEmpty() && jid != null) {
-                                startActivity(new Intent(this, WaChatActivity.class)
-                                        .putExtra(WaChatActivity.EXTRA_ACCOUNT, waAccount)
-                                        .putExtra(WaChatActivity.EXTRA_JID, jid)
-                                        .putExtra(WaChatActivity.EXTRA_TITLE, custName.isEmpty() ? phone : custName)
-                                        .putExtra(WaChatActivity.EXTRA_PHONE, phone));
-                                return;
-                            }
-                            Toast.makeText(this, "Belum ada pesanan tersinkron untuk chat ini — pakai Chat WA.", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        startActivity(new Intent(this, ChatLogActivity.class)
-                                .putExtra(ChatLogActivity.EXTRA_MODE, which == 0 ? ChatLogActivity.MODE_COMPLAINT : ChatLogActivity.MODE_ORDER)
-                                .putExtra(ChatLogActivity.EXTRA_TRANSACTION_UUID, orderUuid)
-                                .putExtra(ChatLogActivity.EXTRA_CUSTOMER_NAME, custName));
-                    } else {
-                        if (phone == null || phone.isEmpty()) {
-                            Toast.makeText(this, "Nomor WA pelanggan tidak ada.", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        DeliveryQueueActivity.openWhatsApp(this, phone, "");
-                    }
-                })
+                .setAdapter(ad, (d, pos) -> openChat(codes[pos], custName, orderUuid, phone, waAccount))
                 .setNegativeButton("Batal", null)
                 .show();
+    }
+
+    /** Pilihan: 0 = komplain, 1 = pesanan (real-time), 2 = aplikasi WhatsApp. */
+    private void openChat(int which, String custName, String orderUuid, String phone, @androidx.annotation.Nullable String waAccount) {
+        if (which == 0 || which == 1) {
+            if (orderUuid == null || orderUuid.isEmpty()) {
+                // Eskalasi tanpa pesanan (mis. lead batal): buka riwayat chat WA akun agen + nomor
+                // pelanggan langsung dari Bridge, bukan Chat Pesanan yang butuh transaksi.
+                String jid = com.crowja.damiupos.wa.WaShare.waJid(phone);
+                if (waAccount != null && !waAccount.isEmpty() && jid != null) {
+                    startActivity(new Intent(this, WaChatActivity.class)
+                            .putExtra(WaChatActivity.EXTRA_ACCOUNT, waAccount)
+                            .putExtra(WaChatActivity.EXTRA_JID, jid)
+                            .putExtra(WaChatActivity.EXTRA_TITLE, custName.isEmpty() ? phone : custName)
+                            .putExtra(WaChatActivity.EXTRA_PHONE, phone));
+                    return;
+                }
+                Toast.makeText(this, "Belum ada pesanan tersinkron untuk chat ini — pakai Chat WA.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            startActivity(new Intent(this, ChatLogActivity.class)
+                    .putExtra(ChatLogActivity.EXTRA_MODE, which == 0 ? ChatLogActivity.MODE_COMPLAINT : ChatLogActivity.MODE_ORDER)
+                    .putExtra(ChatLogActivity.EXTRA_TRANSACTION_UUID, orderUuid)
+                    .putExtra(ChatLogActivity.EXTRA_CUSTOMER_NAME, custName));
+        } else {
+            if (phone == null || phone.isEmpty()) {
+                Toast.makeText(this, "Nomor WA pelanggan tidak ada.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            DeliveryQueueActivity.openWhatsApp(this, phone, "");
+        }
     }
 
     /**

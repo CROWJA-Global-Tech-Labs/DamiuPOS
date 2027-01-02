@@ -92,7 +92,7 @@ public class IssueCardLogicTest {
         Plan p = IssueCardLogic.plan(f);
         assertEquals(Action.RESOLVE_COMPLAINT, p.finish);
         assertEquals(Arrays.asList(Action.DETAIL, Action.ADD_TO_RIT, Action.SEJALUR, Action.CUSTOMER), p.more);
-        assertEquals("Komplain, belum ditangani", IssueCardLogic.status(f));
+        assertEquals("Komplain aktif", IssueCardLogic.status(f));
     }
 
     @Test
@@ -121,7 +121,7 @@ public class IssueCardLogicTest {
         Facts f = new Facts();
         f.complaint = true;
         assertNull(IssueCardLogic.plan(f).finish);
-        assertEquals("Komplain, selesai", IssueCardLogic.status(f));
+        assertEquals("Selesai", IssueCardLogic.status(f));
         assertEquals("", IssueCardLogic.problem(f, null, false));
     }
 
@@ -134,7 +134,15 @@ public class IssueCardLogicTest {
         f.issue = false;
         f.complaintActive = true;
         assertTrue(IssueCardLogic.problem(f, null, true).contains("Selesaikan pesanan ini"));
-        assertEquals("Pelanggan komplain setelah pesanan selesai.", IssueCardLogic.problem(f, null, false));
+        assertEquals("Pelanggan komplain setelah pesanan selesai. Baca keluhannya di Chat.", IssueCardLogic.problem(f, null, false));
+    }
+
+    @Test
+    public void umurMasalah() {
+        assertEquals("baru saja", IssueCardLogic.ago(-5));
+        assertEquals("59 mnt lalu", IssueCardLogic.ago(59 * 60000L));
+        assertEquals("1 jam lalu", IssueCardLogic.ago(60 * 60000L));
+        assertEquals("2 hari lalu", IssueCardLogic.ago(49 * 3600000L));
     }
 
     @Test
@@ -151,8 +159,8 @@ public class IssueCardLogicTest {
         assertEquals("", IssueCardLogic.filters(null, "", null));
         assertEquals("Hanya tampil: Komplain · cari \"budi\" · Jumat, 1 Jan 2027",
                 IssueCardLogic.filters("Komplain", "budi", "Jumat, 1 Jan 2027"));
-        assertEquals("Cari dan saring", IssueCardLogic.toolsButton(false, false));
-        assertEquals("Saringan aktif", IssueCardLogic.toolsButton(false, true));
-        assertEquals("Tutup saringan", IssueCardLogic.toolsButton(true, true));
+        assertEquals("Cari", IssueCardLogic.toolsButton(false, false));
+        assertEquals("Ubah", IssueCardLogic.toolsButton(false, true));
+        assertEquals("Tutup", IssueCardLogic.toolsButton(true, true));
     }
 }
