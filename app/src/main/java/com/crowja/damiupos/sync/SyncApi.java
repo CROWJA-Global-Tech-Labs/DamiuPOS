@@ -764,6 +764,17 @@ public class SyncApi {
     }
 
     /**
+     * Konsumen aktif se-cabang per jenjang (Admin, 403 untuk peran lain), sama dengan tab Konsumen Aktif di web; lihat DAMIU
+     * docs/API_HP_KONSUMEN_AKTIF.md. {@code period} = kunci periode yang dirinci namanya; null = periode terakhir yang sudah selesai.
+     */
+    public JSONObject activeCustomers(String gran, @Nullable String period, @Nullable String staffUuid) throws Exception {
+        okhttp3.HttpUrl.Builder b = okhttp3.HttpUrl.parse(cfg.getBaseUrl() + "/api/admin/active-customers").newBuilder()
+                .addQueryParameter("jenjang", gran);
+        if (period != null) b.addQueryParameter("periode", period);
+        return get(b.build().toString(), cfg.getToken(), staffUuid);
+    }
+
+    /**
      * Tren Penjualan se-cabang (Laporan → Tren; Admin/SPV/Marketing, 403 untuk peran lain):
      * {@code days} hari LENGKAP terakhir (s/d kemarin) vs {@code days} hari sebelumnya, dari perakit
      * dashboard. Balas {@code {ok,days,current:{start,end,totals{revenue,galon,galon_promo,trx,customers},

@@ -55,4 +55,8 @@
     <color name="gj_purple_tint">#F3E4F5</color>
     <color name="gj_grey_glyph">#4A4A4A</color>
     <color name="gj_grey_tint">#F1F2F4</color>
+    <!-- Grafik Konsumen aktif: bertahan/lama, baru, kembali. Urutannya sudah diuji untuk buta warna; jangan ditukar. -->
+    <color name="active_kept">#257DE0</color>
+    <color name="active_new">#F47230</color>
+    <color name="active_back">#00B894</color>
 </resources>
