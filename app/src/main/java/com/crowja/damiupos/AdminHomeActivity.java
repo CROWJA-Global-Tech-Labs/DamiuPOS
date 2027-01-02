@@ -291,8 +291,8 @@ public class AdminHomeActivity extends AppCompatActivity {
         registerReceivers();
         refreshAll();
         safe("adminMsg", this::showPendingAdminMessage);
-        safe("missedDuty", () -> IssueDutyActivity.askMissed(this));
         safe("armada", () -> ArmadaPicker.askIfNeeded(this));
+        safe("issueArrival", () -> IssueArrival.askIfNeeded(this));
         safe("incomplete", this::showPendingIncompleteWarnings);
         safe("pickupDuty", () -> PickupDutyGate.maybeShow(this));
         warnIfUnsyncedTransactions();
@@ -306,6 +306,7 @@ public class AdminHomeActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        IssueArrival.pause();
         unregisterReceivers();
         handler.removeCallbacks(ticker);
     }

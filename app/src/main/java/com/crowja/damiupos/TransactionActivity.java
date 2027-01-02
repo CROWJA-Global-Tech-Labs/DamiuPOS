@@ -67,6 +67,8 @@ public class TransactionActivity extends AppCompatActivity {
      *  inbox ditandai SELESAI (APPROVED) TEPAT saat transaksi JUAL benar-benar tersimpan — jadi
      *  flag selesai mencerminkan "sudah dibuatkan transaksi", bukan sekadar tombol ditekan. */
     public static final String EXTRA_INBOX_ID = "inbox_id";
+    /** Pesanan dari wizard Bereskan Masalah: staf tidak di rumah pelanggan, jadi foto & koordinatnya menyusul saat diantar. */
+    public static final String EXTRA_DATA_LATER = "customer_data_later";
 
     /** Intent extra: nama pengirim WA dari OrderInbox. Kalau customer_id
      *  tidak di-set tapi sender_name ada → auto-open customer picker.
@@ -3309,7 +3311,7 @@ public class TransactionActivity extends AppCompatActivity {
      * pelanggan hasil sinkron perangkat lain tidak salah diperingatkan.
      */
     private void maybeWarnIncompleteCustomer(Customer c) {
-        if (c == null || isUmumCustomer()) return;
+        if (c == null || isUmumCustomer() || getIntent().getBooleanExtra(EXTRA_DATA_LATER, false)) return;
         boolean noPhoto = !c.hasPhoto();
         boolean noCoord = !c.hasCoordinates();
         if (!noPhoto && !noCoord) { lastIncompleteWarnCustomerId = -1; return; }

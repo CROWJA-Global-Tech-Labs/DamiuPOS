@@ -191,7 +191,7 @@ public class SyncSettings {
     public boolean isArmadaPromptPending() { return "1".equals(settings.get("sync_armada_prompt_pending", "0")); }
     public void setArmadaPromptPending(boolean v) { settings.set("sync_armada_prompt_pending", v ? "1" : "0"); }
 
-    /** Staf (id lokal) yang baru absen Masuk dan belum diperiksa masalah terlewatnya; 0 = tak ada. */
+    /** Staf (id lokal) yang baru absen Masuk dan belum selesai ditanya ({@code IssueArrival}); 0 = tak ada. */
     public long getMissedDutyUser() {
         try {
             return Long.parseLong(settings.get("missed_duty_user", "0"));
@@ -207,7 +207,17 @@ public class SyncSettings {
         settings.set(SettingsDao.K_MISSED_DUTY_OLD_RUN, android.text.TextUtils.join(",", settings.getDeliveryRunningTrxIds()));
         settings.set("missed_duty_day", today);
         settings.set("missed_duty_user", String.valueOf(uid));
+        setMissedDutyAt(0);
     }
+    /** Baru ditanyakan sesudah waktu ini (epoch ms); 0 = sekarang juga. */
+    public long getMissedDutyAt() {
+        try {
+            return Long.parseLong(settings.get("missed_duty_at", "0"));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+    public void setMissedDutyAt(long at) { settings.set("missed_duty_at", String.valueOf(at)); }
     public void clearMissedDuty() { settings.set("missed_duty_user", "0"); }
     public java.util.Set<Long> getMissedDutyOldRun() {
         java.util.Set<Long> out = new java.util.HashSet<>();
