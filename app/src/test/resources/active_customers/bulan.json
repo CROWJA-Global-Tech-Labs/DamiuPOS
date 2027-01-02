@@ -1,0 +1,198 @@
+{
+    "ok": true,
+    "branch": "Depot Pusat",
+    "gran": "bulan",
+    "segments": {
+        "bertahan": "Bertahan",
+        "baru": "Baru",
+        "kembali": "Kembali",
+        "hilang": "Hilang"
+    },
+    "first": "2026-10-05",
+    "generated_at": "2026-12-10T10:00:00+07:00",
+    "summary": {
+        "avg3": 2.5,
+        "peak": {
+            "label": "Oktober 2026",
+            "active": 3
+        }
+    },
+    "rows": [
+        {
+            "key": "2026-10",
+            "label": "Oktober 2026",
+            "short": "Okt 26",
+            "start": "2026-09-29",
+            "end": "2026-10-28",
+            "running": false,
+            "active": 3,
+            "baru": 3,
+            "bertahan": 0,
+            "kembali": 0,
+            "hilang": 0,
+            "orders": 3,
+            "galon": 7,
+            "revenue": 42000,
+            "lama": 0,
+            "prev_active": null,
+            "delta": null,
+            "delta_pct": null,
+            "retention": null,
+            "orders_per": 1,
+            "galon_per": 2.3,
+            "revenue_per": 14000,
+            "umum_orders": 0,
+            "umum_galon": 0,
+            "umum_revenue": 0,
+            "same_active": null,
+            "first_record": true,
+            "prev": {
+                "start": "2026-08-29",
+                "end": "2026-09-28"
+            }
+        },
+        {
+            "key": "2026-11",
+            "label": "November 2026",
+            "short": "Nov 26",
+            "start": "2026-10-29",
+            "end": "2026-11-28",
+            "running": false,
+            "active": 2,
+            "baru": 1,
+            "bertahan": 1,
+            "kembali": 0,
+            "hilang": 2,
+            "orders": 3,
+            "galon": 5,
+            "revenue": 30000,
+            "lama": 1,
+            "prev_active": 3,
+            "delta": -1,
+            "delta_pct": -33.3,
+            "retention": 33.3,
+            "orders_per": 1.5,
+            "galon_per": 2.5,
+            "revenue_per": 15000,
+            "umum_orders": 1,
+            "umum_galon": 5,
+            "umum_revenue": 30000,
+            "same_active": null,
+            "first_record": false,
+            "prev": {
+                "start": "2026-09-29",
+                "end": "2026-10-28"
+            }
+        },
+        {
+            "key": "2026-12",
+            "label": "Desember 2026",
+            "short": "Des 26",
+            "start": "2026-11-29",
+            "end": "2026-12-28",
+            "running": true,
+            "active": 2,
+            "baru": 0,
+            "bertahan": 1,
+            "kembali": 1,
+            "hilang": 1,
+            "orders": 2,
+            "galon": 3,
+            "revenue": 18000,
+            "lama": 2,
+            "prev_active": 2,
+            "delta": 0,
+            "delta_pct": 0,
+            "retention": 50,
+            "orders_per": 1,
+            "galon_per": 1.5,
+            "revenue_per": 9000,
+            "umum_orders": 0,
+            "umum_galon": 0,
+            "umum_revenue": 0,
+            "same_active": 1,
+            "first_record": false,
+            "prev": {
+                "start": "2026-10-29",
+                "end": "2026-11-28"
+            }
+        }
+    ],
+    "detail": {
+        "key": "2026-12",
+        "segments": {
+            "bertahan": {
+                "count": 1,
+                "rows": [
+                    {
+                        "name": "Setia",
+                        "uuid": "00000000-0000-4000-8000-000000000001",
+                        "reseller": false,
+                        "orders": 1,
+                        "galon": 1,
+                        "revenue": 6000,
+                        "last": "2026-12-01"
+                    }
+                ]
+            },
+            "baru": {
+                "count": 0,
+                "rows": []
+            },
+            "kembali": {
+                "count": 1,
+                "rows": [
+                    {
+                        "name": "Balik",
+                        "uuid": "00000000-0000-4000-8000-000000000002",
+                        "reseller": false,
+                        "orders": 1,
+                        "galon": 2,
+                        "revenue": 12000,
+                        "last": "2026-12-02"
+                    }
+                ]
+            },
+            "hilang": {
+                "count": 1,
+                "rows": [
+                    {
+                        "name": "Baru",
+                        "uuid": "00000000-0000-4000-8000-000000000003",
+                        "reseller": false,
+                        "orders": 1,
+                        "galon": 1,
+                        "revenue": 6000,
+                        "last": "2026-11-10"
+                    }
+                ]
+            }
+        },
+        "freq": [
+            {
+                "label": "1 kali",
+                "people": 2,
+                "orders": 2,
+                "galon": 3
+            },
+            {
+                "label": "2–3 kali",
+                "people": 0,
+                "orders": 0,
+                "galon": 0
+            },
+            {
+                "label": "4–7 kali",
+                "people": 0,
+                "orders": 0,
+                "galon": 0
+            },
+            {
+                "label": "8 kali atau lebih",
+                "people": 0,
+                "orders": 0,
+                "galon": 0
+            }
+        ]
+    }
+}

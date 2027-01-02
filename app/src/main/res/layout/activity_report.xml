@@ -21,7 +21,7 @@
             app:title="Laporan" />
     </com.google.android.material.appbar.AppBarLayout>
 
-    <!-- Laporan: tab "Tren Penjualan" (se-cabang, server; Admin/SPV/Marketing) + "Perangkat ini" (DB lokal). -->
+    <!-- Laporan: tab "Tren Penjualan" (se-cabang, server; Admin/SPV/Marketing) + "Konsumen aktif" (Admin) + "Perangkat ini" (DB lokal). -->
     <LinearLayout
         android:id="@+id/reportTabBar"
         android:layout_width="match_parent"
@@ -48,8 +48,24 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:minHeight="48dp"
-                android:text="📈 Tren Penjualan"
-                android:textAllCaps="false" />
+                android:paddingLeft="4dp"
+                android:paddingRight="4dp"
+                android:text="Tren penjualan"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTabCustomers"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:minHeight="48dp"
+                android:paddingLeft="4dp"
+                android:paddingRight="4dp"
+                android:text="Konsumen aktif"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnTabLocal"
@@ -58,8 +74,11 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:minHeight="48dp"
-                android:text="📊 Perangkat ini"
-                android:textAllCaps="false" />
+                android:paddingLeft="4dp"
+                android:paddingRight="4dp"
+                android:text="Perangkat ini"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
     </LinearLayout>
 
@@ -81,6 +100,27 @@
 
             <LinearLayout
                 android:id="@+id/trendContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp" />
+        </androidx.core.widget.NestedScrollView>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+    <!-- Konsumen aktif per hari/pekan/bulan/tahun (server, Admin). -->
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeCustomers"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <androidx.core.widget.NestedScrollView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/gj_canvas">
+
+            <LinearLayout
+                android:id="@+id/customersContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"

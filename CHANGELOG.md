@@ -19,6 +19,12 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 - **Riwayat Chat WA** di Detail Pelanggan: pesan WA pelanggan per hari, tiap sesi diberi judul (Follow Up, Pesanan, Komplain, dst.).
 - Butuh endpoint `/api/wa-inbox/*` di DAMIUPOS-Online (lihat `docs/WA_INBOX_API.md` di repo server). Reaksi & voice note tergantung dukungan FREZ WA Bridge.
 
+## Versi 1.4.453: Konsumen Aktif
+
+- **Tren** punya tab **Konsumen aktif** (khusus Admin): berapa orang yang membeli per hari, pekan, bulan, atau tahun, dengan grafik dan pembanding periode sebelumnya.
+- Terlihat juga siapa yang baru, yang bertahan, yang kembali, dan yang berhenti membeli. Ketuk namanya untuk membuka Detail Pelanggan.
+- Angkanya se-cabang, sama dengan Laporan di web. Kalau sedang offline, angka terakhir tetap bisa dibuka.
+
 ## Versi 1.4.452: Tidak Ada Masalah yang Terlewat
 
 - **Pulang**: masalah yang belum ada penanggung jawabnya, atau yang penanggung jawabnya tidak masuk atau sudah pulang, sekarang ikut ditanyakan ke siapa pun yang pulang sampai ada yang menjawab.

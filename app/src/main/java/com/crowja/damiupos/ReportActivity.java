@@ -19,6 +19,7 @@ import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.db.UserDao;
 import com.crowja.damiupos.model.Customer;
 import com.crowja.damiupos.model.User;
+import com.crowja.damiupos.report.ActiveCustomersPanel;
 import com.crowja.damiupos.report.SalesTrendPanel;
 import com.crowja.damiupos.view.SimpleBarChart;
 
@@ -27,8 +28,9 @@ import java.util.List;
 
 /**
  * Laporan. Tab "📈 Tren Penjualan" (se-cabang dari server, Admin/SPV/Marketing — {@link SalesTrendPanel})
+ * + tab "Konsumen aktif" (se-cabang dari server, Admin saja — {@link ActiveCustomersPanel})
  * + tab "📊 Perangkat ini" (grafik & pelanggan dari DB lokal, isi Laporan lama). Ubin Beranda
- * "Tren Penjualan" membuka tab Tren langsung lewat {@link #EXTRA_TAB} = {@link #TAB_TREN}.
+ * "Tren Penjualan" membuka tab Tren langsung lewat {@link #EXTRA_TAB} = {@link #TAB_TREN}, tanpa tab perangkat.
  */
 public class ReportActivity extends AppCompatActivity {
 
@@ -37,6 +39,7 @@ public class ReportActivity extends AppCompatActivity {
     public static final String TAB_LOCAL = "local";
 
     private SalesTrendPanel trendPanel;
+    private ActiveCustomersPanel customersPanel;
     private boolean localLoaded;
 
     private SimpleBarChart chartBulanan, chartHarian;
@@ -80,21 +83,19 @@ public class ReportActivity extends AppCompatActivity {
             showLocal();
             return;
         }
-        // Dibuka dari menu "Tren" (Tema v2): hanya Tren, tanpa tab Laporan.
-        if (TAB_TREN.equals(want)) {
-            findViewById(R.id.reportTabBar).setVisibility(View.GONE);
-            showTrend();
-            return;
-        }
-        // Isi Laporan lama (DB perangkat) khusus Admin, seperti sebelumnya; SPV/Marketing hanya tab Tren.
-        boolean local = isAdminOrLegacy(dbHelper);
-        View bar = findViewById(R.id.reportTabBar);
-        bar.setVisibility(local ? View.VISIBLE : View.GONE);
-        if (local) {
+        // Konsumen aktif khusus Admin yang login. Isi Laporan lama (DB perangkat) juga khusus Admin, dan tidak ikut saat dibuka
+        // dari menu "Tren" (Tema v2). SPV/Marketing hanya tab Tren.
+        boolean customers = UserDao.isCurrentUserAdmin(this);
+        boolean local = isAdminOrLegacy(dbHelper) && !TAB_TREN.equals(want);
+        findViewById(R.id.reportTabBar).setVisibility(local || customers ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btnTabLocal).setVisibility(local ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btnTabCustomers).setVisibility(customers ? View.VISIBLE : View.GONE);
+        if (local || customers) {
             com.google.android.material.button.MaterialButtonToggleGroup tabs = findViewById(R.id.reportTabs);
             tabs.addOnButtonCheckedListener((g, id, checked) -> {
                 if (!checked) return;
                 if (id == R.id.btnTabTren) showTrend();
+                else if (id == R.id.btnTabCustomers) showCustomers();
                 else showLocal();
             });
             tabs.check(TAB_LOCAL.equals(want) ? R.id.btnTabLocal : R.id.btnTabTren);
@@ -105,18 +106,31 @@ public class ReportActivity extends AppCompatActivity {
 
     private void showTrend() {
         if (toolbarTitle() != null) toolbarTitle().setTitle("Tren");
-        findViewById(R.id.scrollLocal).setVisibility(View.GONE);
-        findViewById(R.id.swipeTren).setVisibility(View.VISIBLE);
+        show(R.id.swipeTren);
         if (trendPanel == null) {
             trendPanel = new SalesTrendPanel(this, findViewById(R.id.swipeTren), findViewById(R.id.trendContainer));
             trendPanel.start();
         }
     }
 
+    private void showCustomers() {
+        if (toolbarTitle() != null) toolbarTitle().setTitle("Konsumen Aktif");
+        show(R.id.swipeCustomers);
+        if (customersPanel == null) {
+            customersPanel = new ActiveCustomersPanel(this, findViewById(R.id.swipeCustomers), findViewById(R.id.customersContainer));
+            customersPanel.start();
+        }
+    }
+
+    private void show(int id) {
+        for (int v : new int[]{R.id.swipeTren, R.id.swipeCustomers, R.id.scrollLocal}) {
+            findViewById(v).setVisibility(v == id ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private void showLocal() {
         if (toolbarTitle() != null) toolbarTitle().setTitle("Laporan");
-        findViewById(R.id.swipeTren).setVisibility(View.GONE);
-        findViewById(R.id.scrollLocal).setVisibility(View.VISIBLE);
+        show(R.id.scrollLocal);
         if (!localLoaded) {
             localLoaded = true;
             loadCharts();
