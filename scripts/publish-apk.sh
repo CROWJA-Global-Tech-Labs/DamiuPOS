@@ -175,6 +175,10 @@ fi
 # Sukses penuh: tahan kenaikan versi (trap EXIT tidak akan mengembalikannya).
 PUBLISH_OK=1
 
+# Catat rilisnya untuk menu Perubahan Sistem. APK-nya sudah terbit, jadi kegagalan di sini hanya peringatan.
+bash scripts/catat-perubahan.sh rilis mobile "$NEW_NAME" \
+    || echo "WARNING: rilis belum tercatat. Ulangi: bash scripts/catat-perubahan.sh rilis mobile $NEW_NAME" >&2
+
 echo ""
 echo "✅ Published and verified — SHA-256 match, HTTP 200."
 echo "   Versi   : ${NEW_NAME} (${NEW_CODE})   [sebelumnya ${OLD_NAME} (${OLD_CODE})]"
@@ -183,3 +187,4 @@ echo "   Every live device gets the mandatory-update popup on its next poll."
 echo ""
 echo "ℹ️  ${GRADLE_FILE} sudah diubah ke versi baru — commit perubahan itu supaya"
 echo "    riwayat versi di repo cocok dengan yang beredar di perangkat."
+echo "ℹ️  Jangan lupa catat perubahannya: scripts/catat-perubahan.sh (lihat CLAUDE.md)."

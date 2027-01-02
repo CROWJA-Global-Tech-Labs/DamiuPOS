@@ -8,11 +8,14 @@ Brand: by FREZ Tech & Innovation Labs.
 - **Analisa & Prediksi pindah ke web dashboard**: metrik penjualan 30 hari, prediksi order air baku/segel/tutup, serta biaya & laba per galon kini dihitung & ditampilkan di dashboard online (menu **Analisa & Prediksi**), bukan lagi di HP. Liter/galon diatur dari **Konfigurasi** dashboard.
 - **Provisioning saat setup awal**: HP baru bisa langsung terhubung ke cabang dengan **Scan QR** dari dashboard di layar setup awal.
 
-## Versi 1.4.453: Konsumen Aktif
+## Versi 1.4.453: Konsumen Aktif dan Perubahan Sistem
 
 - **Tren** punya tab **Konsumen aktif** (khusus Admin): berapa orang yang membeli per hari, pekan, bulan, atau tahun, dengan grafik dan pembanding periode sebelumnya.
 - Terlihat juga siapa yang baru, yang bertahan, yang kembali, dan yang berhenti membeli. Ketuk namanya untuk membuka Detail Pelanggan.
 - Angkanya se-cabang, sama dengan Laporan di web. Kalau sedang offline, angka terakhir tetap bisa dibuka.
+- **📋 Perubahan Sistem** di HP Admin (ubin Ringkasan dan menu Depot): semua fitur baru, perubahan, dan perbaikan di web maupun HP, lengkap dengan gambar dan log teknisnya.
+- Bisa dicari, disaring per jenis dan per bagian, serta dipilih per periode (tanggal 29 sampai 28).
+- Daftarnya langsung dari server, jadi butuh internet.
 
 ## Versi 1.4.452: Tidak Ada Masalah yang Terlewat
 
