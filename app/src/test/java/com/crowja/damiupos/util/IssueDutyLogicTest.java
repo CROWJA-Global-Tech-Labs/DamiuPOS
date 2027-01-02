@@ -46,6 +46,15 @@ public class IssueDutyLogicTest {
     }
 
     @Test
+    public void someoneElsesProblemSaysWhyItIsAsked() {
+        assertEquals("", IssueDutyLogic.sharedText(null));
+        assertEquals("", IssueDutyLogic.sharedText(" "));
+        assertTrue(IssueDutyLogic.sharedText("Ini sebenarnya tanggung jawab Rafi, tapi Rafi sudah pulang.").startsWith("Ini sebenarnya tanggung jawab Rafi"));
+        assertTrue(IssueDutyLogic.laterText(false).contains("atas namamu"));
+        assertFalse(IssueDutyLogic.laterText(true).contains("atas namamu"));
+    }
+
+    @Test
     public void textsStayReadable() {
         assertEquals("Masalah 1 dari 3", IssueDutyLogic.progress(0, 3));
         assertEquals("Masalah 3 dari 3", IssueDutyLogic.progress(3, 3));

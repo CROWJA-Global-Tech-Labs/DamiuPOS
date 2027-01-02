@@ -34,6 +34,17 @@ public final class IssueDutyLogic {
         return "Masalah " + Math.min(answered + 1, total) + " dari " + total;
     }
 
+    /** Kenapa masalah orang lain ditanyakan ke staf yang sedang pulang; kosong = memang miliknya. */
+    public static String sharedText(@Nullable String why) {
+        return why == null || why.trim().isEmpty() ? "" : why.trim() + " Kamu yang pulang sekarang, jadi tolong pastikan tidak terlewat hari ini.";
+    }
+
+    /** Penjelasan di dialog "Selesaikan besok". */
+    public static String laterText(boolean shared) {
+        return shared ? "Masalahnya tetap terbuka dan ditanyakan lagi besok. Alasanmu dibaca orang yang melanjutkannya."
+                : "Masalahnya tetap terbuka atas namamu dan ditanyakan lagi besok.";
+    }
+
     /** null = boleh dikirim. */
     @Nullable
     public static String doneError(@Nullable String with, @Nullable String staffName, @Nullable String note, int min,
