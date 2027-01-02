@@ -146,8 +146,12 @@ public class MainActivity extends AppCompatActivity {
 
         // Datang dari DeliveryQueueActivity (mode kurir) yang tadi menekan "Pulang" → langsung
         // lanjutkan ke alur selfie+clock-out yang sudah ada di sini, jangan render beranda dulu.
+        if (savedInstanceState != null) {   // proses dimatikan saat wizard masalah / kamera di depan: hasilnya masih menyusul
+            pendingLogoutUid = savedInstanceState.getLong(STATE_LOGOUT_UID, 0);
+            pendingLogoutName = savedInstanceState.getString(STATE_LOGOUT_NAME);
+        }
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_AUTO_CLOCKOUT, false)) {
-            startSelfieThenClockOut();
+            if (pendingLogoutUid <= 0) startSelfieThenClockOut();
             return;
         }
 
@@ -1011,6 +1015,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private static final int REQ_SELFIE_LOGOUT = 702;
+    private static final int REQ_ISSUE_DUTY = 703;
+    private static final String STATE_LOGOUT_UID = "pending_logout_uid";
+    private static final String STATE_LOGOUT_NAME = "pending_logout_name";
     private long pendingLogoutUid;
     private String pendingLogoutName;
     // Vonis area absensi untuk event OUT yang sedang diproses (diisi dari hasil layar selfie).
@@ -1018,12 +1025,24 @@ public class MainActivity extends AppCompatActivity {
     private int pendingDistanceM = -1;
     private String pendingRadiusReason;
 
-    /** Tombol Pulang: ambil selfie wajah dulu, baru proses clock out. */
+    /** Tombol Pulang: jawab semua masalah yang jadi kewajibannya, selfie wajah, baru proses clock out. */
     private void startSelfieThenClockOut() {
         long uid = settingsDao.getCurrentUserId();
         if (uid <= 0) return;
         pendingLogoutUid = uid;
         pendingLogoutName = settingsDao.getCurrentUserName();
+        if (IssueDutyActivity.needed(this)) startActivityForResult(IssueDutyActivity.forPulang(this), REQ_ISSUE_DUTY);
+        else openLogoutCamera();
+    }
+
+    @Override
+    protected void onSaveInstanceState(@androidx.annotation.NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putLong(STATE_LOGOUT_UID, pendingLogoutUid);
+        out.putString(STATE_LOGOUT_NAME, pendingLogoutName);
+    }
+
+    private void openLogoutCamera() {
         Intent cam = new Intent(this, CameraCaptureActivity.class);
         cam.putExtra(CameraCaptureActivity.EXTRA_LABEL, "Pulang");
         startActivityForResult(cam, REQ_SELFIE_LOGOUT);
@@ -1032,6 +1051,15 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ISSUE_DUTY) {
+            if (resultCode == RESULT_OK) {
+                openLogoutCamera();
+            } else {   // belum semua dijawab → pulang batal, shift jalan terus
+                pendingLogoutUid = 0;
+                pendingLogoutName = null;
+            }
+            return;
+        }
         if (requestCode == REQ_SELFIE_LOGOUT) {
             // Batal eksplisit di peringatan lokasi → batalkan pulang, shift jalan terus.
             if (data != null && data.getBooleanExtra(

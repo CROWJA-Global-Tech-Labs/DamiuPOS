@@ -1,0 +1,74 @@
+package com.crowja.damiupos.util;
+
+import androidx.annotation.Nullable;
+
+/** Aturan & kalimat wizard "Bereskan Masalah" yang tak butuh Android (diuji di JVM). */
+public final class IssueDutyLogic {
+
+    private IssueDutyLogic() {}
+
+    public static final String DONE = "selesai";
+    public static final String LATER = "besok";
+
+    public static final String WITH_CUSTOMER = "konsumen";
+    public static final String WITH_STAFF = "staf";
+    public static final String WITH_SELF = "sendiri";
+
+    /** Urutan pilihan di dialog "Sudah selesai". */
+    public static final String[] WITH = {WITH_CUSTOMER, WITH_STAFF, WITH_SELF};
+    public static final String[] WITH_LABELS = {"Sudah kutanyakan ke konsumen", "Sudah kutanyakan ke staf lain", "Kutangani sendiri"};
+
+    /** Penyelesaian uang, sama dengan pilihan di web. */
+    public static final String[] MONEY = {"refund_saldo", "tunai", "transfer", "tidak_valid"};
+    public static final String[] MONEY_LABELS = {"Saldo cashback (potong pesanan berikutnya)", "Dikembalikan tunai", "Dikembalikan transfer", "Tidak valid"};
+
+    public static final int NOTE_MIN = 10;
+    public static final int NOTE_MAX = 300;
+
+    /** Gagal memuat daftarnya saat Pulang: server lama yang belum punya wizard tak boleh menahan orang pulang. */
+    public static boolean passOnError(int httpCode) {
+        return httpCode == 404;
+    }
+
+    public static String progress(int answered, int total) {
+        return "Masalah " + Math.min(answered + 1, total) + " dari " + total;
+    }
+
+    /** null = boleh dikirim. */
+    @Nullable
+    public static String doneError(@Nullable String with, @Nullable String staffName, @Nullable String note, int min,
+                                   boolean money, @Nullable String resolution, @Nullable String amount) {
+        if (money) {
+            if (resolution == null) return "Pilih penyelesaian uangnya.";
+            if (MONEY[0].equals(resolution) && digits(amount) <= 0) return "Isi nominal saldo cashback-nya.";
+        }
+        if (with == null) return "Pilih dari mana kamu memastikannya.";
+        if (WITH_STAFF.equals(with) && (staffName == null || staffName.trim().isEmpty())) return "Pilih staf yang kamu tanya.";
+        return tooShort(note, min) ? "Tulis apa yang sudah dilakukan (minimal " + min + " huruf)." : null;
+    }
+
+    @Nullable
+    public static String laterError(@Nullable String note, int min) {
+        return tooShort(note, min) ? "Tulis alasan kenapa baru bisa besok (minimal " + min + " huruf)." : null;
+    }
+
+    private static boolean tooShort(@Nullable String note, int min) {
+        return note == null || note.trim().length() < min;
+    }
+
+    /** "25.000" → 25000; kosong / bukan angka → 0. */
+    public static long digits(@Nullable String s) {
+        String d = s == null ? "" : s.replaceAll("[^0-9]", "");
+        if (d.isEmpty() || d.length() > 12) return 0;
+        return Long.parseLong(d);
+    }
+
+    /** Pesan WA awal ke staf yang tahu ceritanya. */
+    public static String askStaff(String staff, String customer, @Nullable String receipt, @Nullable String problem) {
+        StringBuilder sb = new StringBuilder("Halo ").append(staff).append(", mau tanya soal masalah ").append(customer);
+        if (receipt != null && !receipt.isEmpty()) sb.append(" (").append(receipt).append(")");
+        sb.append(".");
+        if (problem != null && !problem.trim().isEmpty()) sb.append("\n\n").append(problem.trim());
+        return sb.append("\n\nCeritanya bagaimana, dan apa sudah beres?").toString();
+    }
+}

@@ -1390,6 +1390,21 @@ public class SyncApi {
         return post(cfg.getBaseUrl() + "/api/escalations/" + android.net.Uri.encode(uuid) + "/resolve", b, cfg.getToken(), staffUuid);
     }
 
+    /** Masalah yang wajib dijawab staf ini sebelum Pulang: {@code {required, note_min, staff[], items[]}}. */
+    public JSONObject issueDuty(@Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/masalah/wajib", cfg.getToken(), staffUuid, 20);
+    }
+
+    /** Chat terakhir satu masalah; server membacanya langsung dari WhatsApp, jadi bisa beberapa detik. */
+    public JSONObject issueDutyChat(String key, @Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/masalah/wajib/chat?key=" + android.net.Uri.encode(key), cfg.getToken(), staffUuid, 25);
+    }
+
+    /** {@code {key, action: selesai|besok, note, checked_with, checked_name, resolution, amount, via}}. Aman diulang. */
+    public JSONObject issueDutyAnswer(JSONObject body, @Nullable String staffUuid) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/masalah/wajib/jawab", body, cfg.getToken(), staffUuid, 30);
+    }
+
     public JSONObject issueResolve(String transactionUuid, @Nullable String staffUuid) throws Exception {
         return post(cfg.getBaseUrl() + "/api/transactions/" + android.net.Uri.encode(transactionUuid) + "/issue-resolve",
                 new JSONObject(), cfg.getToken(), staffUuid);
@@ -1638,13 +1653,22 @@ public class SyncApi {
 
     /** @param staffUuid bila terisi dikirim sebagai header {@code X-Staff-Uuid} (identitas ORANG). */
     private JSONObject get(String url, String token, @Nullable String staffUuid) throws Exception {
+        return get(url, token, staffUuid, 0);
+    }
+
+    /** @param timeoutSec batas total panggilan ini saja; 0 = tanpa batas total (bawaan {@link Http#SHARED}) */
+    private JSONObject get(String url, String token, @Nullable String staffUuid, int timeoutSec) throws Exception {
         Request.Builder b = new Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
                 .get();
         if (token != null && !token.isEmpty()) b.header("Authorization", "Bearer " + token);
         if (staffUuid != null && !staffUuid.isEmpty()) b.header("X-Staff-Uuid", staffUuid);
-        return execute(b.build());
+        return execute(within(timeoutSec), b.build());
+    }
+
+    private OkHttpClient within(int timeoutSec) {
+        return timeoutSec <= 0 ? client : client.newBuilder().callTimeout(timeoutSec, TimeUnit.SECONDS).build();   // berbagi pool/dispatcher
     }
 
     /** GET yang mengembalikan badan MENTAH (untuk pengurai Gson); non-2xx → {@link SyncException}. */
@@ -1679,9 +1703,7 @@ public class SyncApi {
                 .post(RequestBody.create(body.toString(), JSON));
         if (token != null && !token.isEmpty()) b.header("Authorization", "Bearer " + token);
         if (staffUuid != null && !staffUuid.isEmpty()) b.header("X-Staff-Uuid", staffUuid);
-        OkHttpClient via = timeoutSec <= 0 ? client
-                : client.newBuilder().callTimeout(timeoutSec, TimeUnit.SECONDS).build();   // berbagi pool/dispatcher
-        return execute(via, b.build());
+        return execute(within(timeoutSec), b.build());
     }
 
     private JSONObject execute(Request req) throws Exception {

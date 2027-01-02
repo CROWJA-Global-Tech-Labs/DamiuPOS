@@ -166,6 +166,10 @@
         <activity android:name=".VisitListActivity" />
         <activity android:name=".ComplaintListActivity" />
         <activity
+            android:name=".IssueDutyActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:screenOrientation="portrait" />
+        <activity
             android:name=".IderModeActivity"
             android:screenOrientation="portrait" />
         <activity android:name=".ScheduledOrderActivity" />
