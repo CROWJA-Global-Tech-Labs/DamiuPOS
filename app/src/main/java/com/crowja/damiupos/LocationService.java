@@ -364,6 +364,7 @@ public class LocationService extends Service {
                 PickupNearbyMonitor pm = pickupMonitor;
                 if (pm != null) pm.evaluate();
                 new SyncEngine(app).sync();
+                com.crowja.damiupos.sync.PickupDutySync.flush(app);   // sesudah sinkron: pesanan Selesai-nya sudah di server
                 OnlineTasks.tick(app);   // config (/me heartbeat), version, broadcasts, commands
 
                 // Re-evaluate the live interval pulled by the tick: switch to dedicated 60s GPS when a

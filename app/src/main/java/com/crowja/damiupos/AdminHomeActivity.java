@@ -293,6 +293,7 @@ public class AdminHomeActivity extends AppCompatActivity {
         safe("adminMsg", this::showPendingAdminMessage);
         safe("armada", () -> ArmadaPicker.askIfNeeded(this));
         safe("incomplete", this::showPendingIncompleteWarnings);
+        safe("pickupDuty", () -> PickupDutyGate.maybeShow(this));
         warnIfUnsyncedTransactions();
         handler.removeCallbacks(ticker);
         handler.postDelayed(ticker, TICK_MS);
@@ -2549,6 +2550,9 @@ public class AdminHomeActivity extends AppCompatActivity {
         if (ms.admin) addGroupRow(g, "🛠️", "Pengaturan", null, v -> open(SettingsActivity.class));
         if (ms.admin && enrolled) {
             addGroupRow(g, "🖥️", "Dashboard Web", "Semua fitur web di HP", v -> open(AdminWebActivity.class));
+            addGroupRow(g, "📥", "Galon Kembali Wajib", "Yang ditolak & tidak diambil",
+                    v -> startSafely(new Intent(this, AdminWebActivity.class)
+                            .putExtra(AdminWebActivity.EXTRA_TO, "/reports/galon-kembali-wajib")));
             addGroupRow(g, "💬", "WhatsApp", "Akun, broadcast, status", v -> open(WhatsAppMenuActivity.class));
         }
 

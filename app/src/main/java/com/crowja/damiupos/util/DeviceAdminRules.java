@@ -62,6 +62,23 @@ public final class DeviceAdminRules {
         return v >= PickupNearbyLogic.MIN_RADIUS_M && v <= PickupNearbyLogic.MAX_RADIUS_M ? v : null;
     }
 
+    /** Radius 📥 Galon Kembali Wajib: bilangan bulat 10–1000 meter; selain itu {@code null} (tolak). */
+    public static Integer pickupDutyRadius(String raw) {
+        return wholeBetween(raw, PickupDutyLogic.MIN_RADIUS_M, PickupDutyLogic.MAX_RADIUS_M);
+    }
+
+    /** Potongan poin 📥 Galon Kembali Wajib: bilangan bulat 0–100 persen; selain itu {@code null} (tolak). */
+    public static Integer pickupDutyCut(String raw) {
+        return wholeBetween(raw, 0, 100);
+    }
+
+    private static Integer wholeBetween(String raw, int min, int max) {
+        String s = raw == null ? "" : raw.trim();
+        if (!s.matches("[0-9]{1,4}")) return null;
+        int v = Integer.parseInt(s);
+        return v >= min && v <= max ? v : null;
+    }
+
     /** Kode struk: huruf/angka saja, kapital, maks 3. "" = otomatis (3 huruf pertama nama). */
     public static String receiptCode(String raw) {
         if (raw == null) return "";

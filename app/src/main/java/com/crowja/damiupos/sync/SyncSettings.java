@@ -1,6 +1,7 @@
 package com.crowja.damiupos.sync;
 
 import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.util.PickupDutyLogic;
 
 /**
  * Persisted online-sync configuration (server URL, device token, branch, and the
@@ -96,6 +97,10 @@ public class SyncSettings {
      *  pickup_alert_enabled / pickup_alert_radius_m). Kunci LOKAL; bawaan AKTIF, 50 m. */
     private static final String K_PICKUP_ALERT = "sync_pickup_alert_enabled";
     private static final String K_PICKUP_ALERT_RADIUS = "sync_pickup_alert_radius_m";
+    /** 📥 "Galon Kembali Wajib Diambil" per perangkat (/api/me pickup_duty_*). Kunci LOKAL; bawaan MATI. */
+    private static final String K_PICKUP_DUTY = "sync_pickup_duty_enabled";
+    private static final String K_PICKUP_DUTY_RADIUS = "sync_pickup_duty_radius_m";
+    private static final String K_PICKUP_DUTY_CUT = "sync_pickup_duty_cut_percent";
 
     // Track this device's staff location while clocked in (default on when enrolled).
     private static final String K_LOC_ENABLED = "sync_loc_enabled";
@@ -240,6 +245,26 @@ public class SyncSettings {
 
     public void setPickupAlertRadiusM(int v) {
         settings.set(K_PICKUP_ALERT_RADIUS, String.valueOf(com.crowja.damiupos.util.PickupNearbyLogic.clampRadius(v)));
+    }
+
+    /** 📥 HP ini wajib sekalian mengambil galon kembali di sekitar pesanan yang diantarnya? Bawaan MATI. */
+    public boolean isPickupDutyEnabled() { return "1".equals(settings.get(K_PICKUP_DUTY, "0")); }
+
+    /** Radius (meter) dari TITIK PESANAN, 10–1000; bawaan 100. */
+    public int getPickupDutyRadiusM() { return pickupDutyRule().radiusM; }
+
+    /** Potongan poin pesanan antar (%), 0–100; bawaan 30. */
+    public int getPickupDutyCutPercent() { return pickupDutyRule().cutPercent; }
+
+    private PickupDutyLogic.Rule pickupDutyRule() {
+        return PickupDutyLogic.parseRule(settings.get(K_PICKUP_DUTY, "0"),
+                settings.get(K_PICKUP_DUTY_RADIUS, ""), settings.get(K_PICKUP_DUTY_CUT, ""));
+    }
+
+    public void setPickupDutyRule(PickupDutyLogic.Rule r) {
+        settings.set(K_PICKUP_DUTY, r.enabled ? "1" : "0");
+        settings.set(K_PICKUP_DUTY_RADIUS, String.valueOf(r.radiusM));
+        settings.set(K_PICKUP_DUTY_CUT, String.valueOf(r.cutPercent));
     }
 
     /**
@@ -533,6 +558,7 @@ public class SyncSettings {
         setEnabled(false);
         setCheckoutMultiEnabled(false);   // vonis server lama tak berlaku lagi tanpa server
         setCheckoutMultiBlocker("");
+        setPickupDutyRule(PickupDutyLogic.parseRule(null, null, null));   // idem: tanpa server tak ada kewajiban
     }
 
     private static String trimSlash(String url) {

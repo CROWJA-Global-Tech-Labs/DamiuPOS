@@ -24,6 +24,7 @@ public class SyncWorker extends Worker {
             return Result.success(); // sync off / not enrolled — nothing to do
         }
         SyncEngine.Result r = engine.sync();
+        PickupDutySync.flush(ctx);
         // REST online tick: live config (/me), app-version check, admin broadcasts.
         // Replaces the former MQTT subscriptions — runs each periodic + "sync now".
         OnlineTasks.tick(ctx);

@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase;
 import com.crowja.damiupos.DeliveryPlanner;
 import com.crowja.damiupos.model.Attendance;
 import com.crowja.damiupos.model.Transaction;
+import com.crowja.damiupos.util.PickupDutyStore;
 import com.crowja.damiupos.util.ReceiptNo;
 import com.crowja.damiupos.util.Ts;
 import com.crowja.damiupos.model.TransactionItem;
@@ -966,9 +967,72 @@ public class TransactionDao {
             }
             writeDelivered(db, trxId, revokeCredit);
             db.setTransactionSuccessful();
-            return true;
         } finally {
             db.endTransaction();
+        }
+        notePickupDuty(trxId);
+        return true;
+    }
+
+    /**
+     * 📥 Galon Kembali Wajib: pesanan antar ini baru selesai → catat untuk ditanyakan (PickupDutyGate) ke staf
+     * yang menyelesaikannya. Di sini, bukan di layar antrean, karena "Simpan & Selesaikan" dan leg checkout
+     * tak pernah melewati layar itu. Kegagalannya tak boleh menggagalkan Selesai yang sudah tersimpan.
+     */
+    private void notePickupDuty(long trxId) {
+        try {
+            SettingsDao sdao = new SettingsDao(dbHelper);
+            if (!new com.crowja.damiupos.sync.SyncSettings(sdao).isPickupDutyEnabled()) return;
+            Transaction t = getById(trxId);
+            if (t == null || !Transaction.TYPE_JUAL.equals(t.getType())) return;
+            String uuid = getSyncUuidById(trxId);
+            double[] p = destPoint(trxId);
+            if (uuid == null || uuid.isEmpty() || p == null) return;
+            String staff = new UserDao(dbHelper).getSyncUuidById(sdao.getCurrentUserId());
+            PickupDutyStore.Pending d = new PickupDutyStore.Pending();
+            d.saleUuid = uuid;
+            d.saleName = t.getCustomerName() != null ? t.getCustomerName() : "";
+            d.saleGalon = t.getJumlahGalon();
+            d.lat = p[0];
+            d.lng = p[1];
+            d.doneAt = Ts.local(DatabaseHelper.nowIso());
+            d.staffUuid = staff != null ? staff : "";
+            new PickupDutyStore(sdao).addPending(d);
+        } catch (RuntimeException e) {
+            android.util.Log.w("TransactionDao", "catatan galon kembali wajib gagal", e);
+        }
+    }
+
+    /** Jumlah galon order {@code uuid} yang BELUM terkirim ke server; -1 = sudah terkirim / tak ada. */
+    public int unsyncedGalon(String uuid) {
+        try (Cursor c = dbHelper.getReadableDatabase().query(DatabaseHelper.TABLE_TRANSACTIONS,
+                new String[]{DatabaseHelper.COL_JUMLAH_GALON},
+                DatabaseHelper.COL_SYNC_UUID + "=? AND " + DatabaseHelper.COL_SYNCED + "=0",
+                new String[]{uuid}, null, null, null)) {
+            return c.moveToFirst() ? c.getInt(0) : -1;
+        }
+    }
+
+    /**
+     * Titik tujuan antar {lat, lng}: "Kirim ke" terpilih → lokasi bernama itu → koordinat pelanggan (aturan
+     * Reports::destCoords di web); null bila tak bertitik. {@link #getById} tak memetakan keduanya.
+     */
+    public double[] destPoint(long trxId) {
+        try (Cursor c = dbHelper.getReadableDatabase().rawQuery("SELECT t.*, c." + DatabaseHelper.COL_LATITUDE
+                + " AS cust_lat, c." + DatabaseHelper.COL_LONGITUDE + " AS cust_lng, c."
+                + DatabaseHelper.COL_LOCATIONS + " AS cust_locs FROM " + DatabaseHelper.TABLE_TRANSACTIONS + " t LEFT JOIN "
+                + DatabaseHelper.TABLE_CUSTOMERS + " c ON c." + DatabaseHelper.COL_ID + " = t."
+                + DatabaseHelper.COL_CUSTOMER_ID + " WHERE t." + DatabaseHelper.COL_TRX_ID + "=?",
+                new String[]{String.valueOf(trxId)})) {
+            if (!c.moveToFirst()) return null;
+            Transaction t = new Transaction();
+            t.setDeliveryDestName(getStr(c, DatabaseHelper.COL_DELIVERY_DEST_NAME));
+            t.setDeliveryDestLat(getDouble(c, DatabaseHelper.COL_DELIVERY_DEST_LAT));
+            t.setDeliveryDestLng(getDouble(c, DatabaseHelper.COL_DELIVERY_DEST_LNG));
+            resolveDestByName(t, getStr(c, "cust_locs"));
+            t.setCustomerLat(getDouble(c, "cust_lat"));
+            t.setCustomerLng(getDouble(c, "cust_lng"));
+            return DeliveryPlanner.hasGeo(t) ? new double[]{DeliveryPlanner.lat(t), DeliveryPlanner.lng(t)} : null;
         }
     }
 

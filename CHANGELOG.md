@@ -19,6 +19,16 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 - **Riwayat Chat WA** di Detail Pelanggan: pesan WA pelanggan per hari, tiap sesi diberi judul (Follow Up, Pesanan, Komplain, dst.).
 - Butuh endpoint `/api/wa-inbox/*` di DAMIUPOS-Online (lihat `docs/WA_INBOX_API.md` di repo server). Reaksi & voice note tergantung dukungan FREZ WA Bridge.
 
+## Versi 1.4.448: Galon Kembali Wajib
+
+- **📥 Galon kembali wajib diambil sekalian**: kalau depot menyalakannya untuk HP ini, pop-up muncul sesudah pesanan antar selesai dan masih ada galon kembali di dekat situ. Pilih **Ambil sekarang**, **Ambil nanti hari ini**, atau **Tidak bisa ambil** dengan alasan.
+- Menolak, atau tidak mengambil sampai hari berganti, memotong sebagian poin pesanan itu. Besarnya ditulis di pop-up.
+- Potongan diatur **0%**? Tetap wajib diambil atau tulis alasannya, tanpa potongan poin.
+- Kartu antrean memberi tanda **Wajib ambil** di pesanan yang dekat galon kembali, dan **Wajib hari ini** di galon kembali yang sudah kamu pilih.
+- Pelanggannya tidak ada? **Gagal & Jadwalkan Ulang** dengan foto membebaskan poin.
+- Saat tak ada sinyal pop-up memakai daftar galon kembali di HP; sisanya ditanyakan begitu tersambung lagi di hari yang sama. Laporan jawaban antre di HP sampai terkirim.
+- Butuh endpoint `/api/delivery/pickup-duty/*` di DAMIUPOS-Online dan setelan per perangkat di halaman Perangkat.
+
 ## Versi 1.2.10 — Transaksi Pending & Penyempurnaan
 
 ### Sinkronisasi Cloud diperluas

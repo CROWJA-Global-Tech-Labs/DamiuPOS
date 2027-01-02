@@ -111,6 +111,8 @@ import com.crowja.damiupos.util.DeliveryProofPolicy;
 import com.crowja.damiupos.util.OrderChatEntry;
 import com.crowja.damiupos.util.RemoteCompleteLogic;
 import com.crowja.damiupos.util.PickupLocationLogic;
+import com.crowja.damiupos.util.PickupDutyLogic;
+import com.crowja.damiupos.util.PickupDutyStore;
 import com.crowja.damiupos.util.PickupNearbyLogic;
 import com.crowja.damiupos.util.FailingStops;
 import com.crowja.damiupos.util.SejalurPlanLogic;
@@ -169,6 +171,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    public static final String EXTRA_NEARBY_PICKUP_NAME = "nearby_pickup_name";
    /** Dari pita panel navigasi: setelah Selesai, navigasi rit lanjut ke titik berikutnya (alur per titik). */
    public static final String EXTRA_NEARBY_PICKUP_FROM_NAV = "nearby_pickup_from_nav";
+   /** Dari pop-up Galon Kembali Wajib di beranda: server SUDAH memindahkannya ke HP ini, tinggal menunggu sinkron. */
+   public static final String EXTRA_NEARBY_PICKUP_CLAIMED = "nearby_pickup_claimed";
    /** 🛣️ "Kirim Sejalur ke sini" dari pin Peta Delivery: uuid order TITIK TERJAUH (+ data tampilan di bawah)
     *  — dialog galon dibuka di onResume setelah loadData (pola EXTRA_FOCUS_TRX_ID). */
    public static final String EXTRA_SEJALUR_TARGET = "sejalur_target_uuid";
@@ -411,9 +415,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          }
          DeliveryQueueActivity.this.loadTrips();
          if (DeliveryQueueActivity.this.awaitingNextRit) DeliveryQueueActivity.this.offerNextRit();
+         // Tersambung lagi → yang tadi baru dicek ke daftar HP sendiri dicek ulang ke server.
+         PickupDutyGate.maybeShow(DeliveryQueueActivity.this, DeliveryQueueActivity.this::afterPickupDuty);
 
       }
    };
+   /** 📥 Galon kembali wajib: kandidat di HP ini (belum ditanyakan hari ini) dan janji hari ini (id order → potongan poin). */
+   private List<PickupNearbyLogic.Candidate> dutyCandidates = new ArrayList<>();
+   private int dutyRadiusM;
+   private final java.util.Map<Long, Double> dutyPromised = new java.util.HashMap<>();
    private boolean contactPermAsked = false;
    private static final int REQ_PERM_CONTACTS = 7401;
    private long pendingProofTrxId = -1L;
@@ -2815,6 +2825,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       this.consumeFailResult();
       this.restoreFailDraft();
       this.openPendingNearbyPickup();
+      PickupDutyGate.maybeShow(this, this::afterPickupDuty);
       this.openPendingSejalur();
       this.loadOtherDevices();
       this.loadTrips();
@@ -2999,10 +3010,66 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       // Ambil galon saja = satu kelompok di dasar antrean (urutan lain tetap: sort stabil).
       mine.sort((a, b) -> Boolean.compare(DeliveryPlanner.isPickupOnly(a), DeliveryPlanner.isPickupOnly(b)));
+      this.loadPickupDutyChips(base);
 
       this.applyList(mine);
       this.applyOpenDispatchList(open);
       this.ensureContactsForMine(mine);
+   }
+
+   /** 📥 Bahan chip "Wajib ambil" (kartu pesanan) dan "Wajib hari ini" (kartu pickup yang sudah dijanjikan). */
+   private void loadPickupDutyChips(List<Transaction> base) {
+      this.dutyCandidates = new ArrayList<>();
+      this.dutyPromised.clear();
+      SettingsDao sdao = new SettingsDao(DatabaseHelper.getInstance(this));
+      SyncSettings cfg = new SyncSettings(sdao);
+      if (!cfg.isPickupDutyEnabled()) return;
+      this.dutyRadiusM = cfg.getPickupDutyRadiusM();
+      PickupDutyStore store = new PickupDutyStore(sdao);
+      this.dutyCandidates = PickupDutyGate.candidates(this.dao, store, base);
+      for (PickupDutyStore.Promise p : store.promisedToday(PickupDutyGate.today())) {
+         this.dutyPromised.put(this.dao.getIdBySyncUuid(p.pickupUuid), p.cut);
+      }
+   }
+
+   /** Teks chip galon kembali wajib untuk satu kartu; "" = tanpa chip. */
+   private String pickupDutyChip(Transaction t) {
+      if (Transaction.TYPE_KEMBALI.equals(t.getType())) {
+         Double cut = this.dutyPromised.get(t.getId());
+         return cut != null ? PickupDutyLogic.promisedChip(cut) : "";
+      }
+      if (this.dutyCandidates.isEmpty()) return "";
+      return PickupDutyLogic.saleChip(PickupDutyLogic.within(this.dutyCandidates, DeliveryPlanner.lat(t), DeliveryPlanner.lng(t),
+            this.dutyRadiusM, PickupDutyLogic.MAX_PER_SALE));
+   }
+
+   /** Baris "Sesudah ini wajib ambil…" di konfirmasi Selesai pesanan antar; "" bila tak ada. */
+   private String pickupDutyConfirmLine(Transaction t) {
+      SettingsDao sdao = new SettingsDao(DatabaseHelper.getInstance(this));
+      SyncSettings cfg = new SyncSettings(sdao);
+      if (!"JUAL".equals(t.getType()) || !cfg.isPickupDutyEnabled()) return "";
+      double[] at = this.dao.destPoint(t.getId());
+      if (at == null) return "";
+      return PickupDutyLogic.confirmLine(PickupDutyLogic.within(
+            PickupDutyGate.candidates(this.dao, new PickupDutyStore(sdao), this.dao.getDeliveryQueue()), at[0], at[1],
+            cfg.getPickupDutyRadiusM(), PickupDutyLogic.MAX_PER_SALE), t.getJumlahGalon(), cfg.getPickupDutyCutPercent());
+   }
+
+   /** Pop-up Galon Kembali Wajib selesai: buka alur pickup yang dipilih, atau lanjutkan yang tadi ditahan. */
+   private void afterPickupDuty(boolean answered, @Nullable PickupDutyStore.Pickup takeNow) {
+      if (answered) this.loadData();
+      if (takeNow != null) {
+         Transaction mine = findQueuedMine(this.dao, takeNow.uuid);
+         if (mine != null) {
+            Transaction row = this.findQueueTrx(mine.getId());
+            this.startNearbyPickupMine(row != null ? row : mine, this.wizardActive);
+         } else {
+            this.awaitClaimedPickup(takeNow.uuid, this.wizardActive);
+         }
+      }
+      // Bila tak ada pop-up yang tampil, fokus layar tak pernah berubah → dorong sendiri.
+      this.tryWizardAdvance();
+      this.tryRemoteCompleteNext();
    }
 
    private void applyOpenDispatchList(List<Transaction> list) {
@@ -4278,7 +4345,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return RemoteCompleteLogic.canOpenNext(
             this.getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
             this.hasWindowFocus(), this.pendingCompleteTrxId > 0L, this.remoteCompleteBusy,
-            this.wizardAdvancePending, this.dataGateTrxId > 0L || this.directPickupTrxId > 0L);
+            this.wizardAdvancePending, this.dataGateTrxId > 0L || this.directPickupTrxId > 0L || PickupDutyGate.busy());
    }
 
    /** Layar kembali bebas (dialog tertutup) → buka dialog Selesai titipan berikutnya, dari Antrean Saya
@@ -10075,6 +10142,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (!isPickup) {
          String banner = this.collectBanner(t);
          msg = msg + "\n\n" + (banner.isEmpty() ? "" : banner + "\n\n") + this.orderDetailText(t);
+         String duty = this.pickupDutyConfirmLine(t);
+         if (!duty.isEmpty()) msg = msg + "\n\n" + duty;
       }
 
       boolean allocatable = "JUAL".equals(t.getType()) && t.getJumlahGalon() >= 1;
@@ -11709,6 +11778,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (notifyUnpaid) {
          this.sendCashBonNoticeWa(t, proofPath);
       }
+      PickupDutyGate.maybeShow(this, this::afterPickupDuty);   // menahan "lanjut ke titik berikutnya" di bawah
       this.lunasNotice.remove(t.getId());
       boolean fromPanel = t.getId() == this.wizardCompleteId;
       if (fromPanel) this.wizardCompleteId = -1L;
@@ -12071,6 +12141,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       b.putString(EXTRA_NEARBY_PICKUP_EXPECTED, intent.getStringExtra(EXTRA_NEARBY_PICKUP_EXPECTED));
       b.putString(EXTRA_NEARBY_PICKUP_NAME, intent.getStringExtra(EXTRA_NEARBY_PICKUP_NAME));
       b.putBoolean(EXTRA_NEARBY_PICKUP_FROM_NAV, intent.getBooleanExtra(EXTRA_NEARBY_PICKUP_FROM_NAV, false));
+      b.putBoolean(EXTRA_NEARBY_PICKUP_CLAIMED, intent.getBooleanExtra(EXTRA_NEARBY_PICKUP_CLAIMED, false));
       return b;
    }
 
@@ -12108,6 +12179,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (mine == null && !uuid.isEmpty()) mine = findQueuedMine(this.dao, uuid);
       if (mine != null) {
          this.startNearbyPickupMine(mine, fromNav);
+         return;
+      }
+      if (b.getBoolean(EXTRA_NEARBY_PICKUP_CLAIMED, false)) {
+         this.awaitClaimedPickup(uuid, fromNav);
          return;
       }
       final Transaction open = id > 0L && this.openDispatchAdapter != null ? findById(this.openDispatchAdapter.rawData, id) : null;
@@ -12206,22 +12281,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             // sekarang (cache optimistik, sama dengan klaim Pesanan Terbuka); sisanya menunggu tarikan sinkron.
             long lid = tdao.getIdBySyncUuid(uuid);
             if (lid > 0L) tdao.markClaimedLocally(lid, cfg.getDeviceUuid());
-            got = findQueuedMine(tdao, uuid);
-            Thread pull = startPullNow(app);
-            long pullAt = System.currentTimeMillis();
-            long deadline = pullAt + 15000L;
-            while (got == null && System.currentTimeMillis() < deadline) {
-               try {
-                  Thread.sleep(1000L);
-               } catch (InterruptedException ie) {
-                  break;
-               }
-               got = findQueuedMine(tdao, uuid);
-               if (got == null && !pull.isAlive() && System.currentTimeMillis() - pullAt >= 4000L) {
-                  pull = startPullNow(app);   // tarikan berikutnya — server bisa telat sesaat
-                  pullAt = System.currentTimeMillis();
-               }
-            }
+            got = waitQueuedMine(app, tdao, uuid);
          }
          final String errF = err;
          final boolean approvalF = approval;
@@ -12244,14 +12304,60 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                if (this.activeTab == TAB_OTHER) this.loadOtherDevices();
                return;
             }
-            this.loadData();
-            if (this.activeTab == TAB_OTHER) this.loadOtherDevices();
-            if (gotF == null) {
-               Toast.makeText(this, "Diambil alih — selesaikan dari Antrian Saya setelah sinkron.", 1).show();
-               return;
+            this.openClaimedPickup(gotF, fromNav);
+         });
+      })).start();
+   }
+
+   /** Thread latar: tarik data sampai order {@code uuid} yang sudah diklaim masuk Antrean Saya (maks ±15 dtk); null = belum. */
+   @Nullable
+   private static Transaction waitQueuedMine(Context app, TransactionDao tdao, String uuid) {
+      Transaction got = findQueuedMine(tdao, uuid);
+      Thread pull = startPullNow(app);
+      long pullAt = System.currentTimeMillis();
+      long deadline = pullAt + 15000L;
+      while (got == null && System.currentTimeMillis() < deadline) {
+         try {
+            Thread.sleep(1000L);
+         } catch (InterruptedException ie) {
+            break;
+         }
+         got = findQueuedMine(tdao, uuid);
+         if (got == null && !pull.isAlive() && System.currentTimeMillis() - pullAt >= 4000L) {
+            pull = startPullNow(app);   // tarikan berikutnya — server bisa telat sesaat
+            pullAt = System.currentTimeMillis();
+         }
+      }
+      return got;
+   }
+
+   private void openClaimedPickup(@Nullable Transaction got, boolean fromNav) {
+      this.loadData();
+      if (this.activeTab == TAB_OTHER) this.loadOtherDevices();
+      if (got == null) {
+         Toast.makeText(this, "Diambil alih — selesaikan dari Antrian Saya setelah sinkron.", 1).show();
+         return;
+      }
+      Transaction row = this.findQueueTrx(got.getId());
+      this.startNearbyPickupMine(row != null ? row : got, fromNav);
+   }
+
+   /** Separuh kedua {@link #claimForNearbyPickup}: server sudah memindahkannya (pop-up Galon Kembali Wajib). */
+   private void awaitClaimedPickup(String uuid, boolean fromNav) {
+      final ProgressDialog wait = new ProgressDialog(this);
+      wait.setMessage("Memuat galon kembali…");
+      wait.setCancelable(false);
+      wait.show();
+      final Context app = this.getApplicationContext();
+      final TransactionDao tdao = this.dao;
+      (new Thread(() -> {
+         final Transaction got = waitQueuedMine(app, tdao, uuid);
+         this.runOnUiThread(() -> {
+            try {
+               wait.dismiss();
+            } catch (Throwable ignored) {
             }
-            Transaction row = this.findQueueTrx(gotF.getId());
-            this.startNearbyPickupMine(row != null ? row : gotF, fromNav);
+            if (!this.isFinishing() && !this.isDestroyed()) this.openClaimedPickup(got, fromNav);
          });
       })).start();
    }
@@ -12270,7 +12376,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    /** Order KEMBALI {@code uuid} sudah ada di Antrean Saya (bukan Pesanan Terbuka)? Aman di thread latar. */
    @Nullable
-   private static Transaction findQueuedMine(TransactionDao dao, String uuid) {
+   static Transaction findQueuedMine(TransactionDao dao, String uuid) {
       if (uuid == null || uuid.isEmpty()) return null;
       long id = dao.getIdBySyncUuid(uuid);
       if (id <= 0L) return null;
@@ -12295,6 +12401,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (!this.wizardAdvancePending) return;
       this.tick.postDelayed(() -> {
          if (!this.wizardAdvancePending || this.isFinishing() || this.isDestroyed() || !this.hasWindowFocus()) return;
+         if (PickupDutyGate.busy()) return;   // dilanjutkan afterPickupDuty
          this.wizardAdvancePending = false;
          this.wizardAdvance();
       }, 900L);
@@ -17444,6 +17551,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             h.tvNoFoto.setVisibility(8);
             h.tvNoLokasi.setVisibility(8);
             if (h.tvGagalKirim != null) h.tvGagalKirim.setVisibility(8);
+            h.tvPickupDuty.setVisibility(8);
             // Kartu VOID DIAJUKAN sengaja minimal (meta/umur juga disembunyikan) — dan holder daur
             // ulang tak boleh membawa baris 📍 milik kartu sebelumnya.
             h.tvAdminArea.setVisibility(8);
@@ -17492,6 +17600,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             }
             h.tvNoLokasi.setVisibility(t.isCustomerNoCoord() ? 0 : 8);
             DeliveryQueueActivity.bindFailedBadge(h.tvGagalKirim, t);   // ❗ Gagal Kirim Nx
+            String duty = DeliveryQueueActivity.this.pickupDutyChip(t);
+            h.tvPickupDuty.setText(duty);
+            h.tvPickupDuty.setVisibility(duty.isEmpty() ? 8 : 0);
             StringBuilder meta = new StringBuilder();
             String jarak = DeliveryQueueActivity.this.myLat == (double)0.0F && DeliveryQueueActivity.this.myLng == (double)0.0F ? null : DeliveryQueueActivity.formatJarak(DeliveryQueueActivity.distOrInf(t, DeliveryQueueActivity.this.myLat, DeliveryQueueActivity.this.myLng));
             h.jarakLabel = jarak;
@@ -17642,6 +17753,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          TextView tvWajibFoto;
          TextView tvNoLokasi;
          TextView tvGagalKirim;
+         TextView tvPickupDuty;
          TextView tvOngkir;
          TextView tvPickupOnly;
          TextView tvVoidTotal;
@@ -17666,6 +17778,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             this.tvWajibFoto = (TextView)v.findViewById(id.tvWajibFoto);
             this.tvNoLokasi = (TextView)v.findViewById(id.tvNoLokasi);
             this.tvGagalKirim = (TextView)v.findViewById(id.tvGagalKirim);
+            this.tvPickupDuty = (TextView)v.findViewById(id.tvPickupDuty);
             this.tvOngkir = (TextView)v.findViewById(id.tvOngkir);
             this.tvPickupOnly = (TextView)v.findViewById(id.tvPickupOnly);
             this.tvVoidTotal = (TextView)v.findViewById(id.tvVoidTotal);

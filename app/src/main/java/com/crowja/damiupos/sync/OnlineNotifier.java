@@ -11,11 +11,15 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
+import com.crowja.damiupos.AdminWebActivity;
 import com.crowja.damiupos.BuildConfig;
 import com.crowja.damiupos.MainActivity;
 import com.crowja.damiupos.R;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.db.UserDao;
+import com.crowja.damiupos.model.User;
+import com.crowja.damiupos.util.PickupDutyLogic;
 
 import org.json.JSONObject;
 
@@ -41,6 +45,26 @@ public final class OnlineNotifier {
      */
     public static void deliverAdminMessage(Context ctx, String title, String body, int notifId) {
         postNotif(ctx, title, body, notifId);
+        popup(ctx, title, body);
+    }
+
+    /**
+     * Pesan 📥 "Galon Kembali Wajib" (kind {@code pickup_duty}): id notifikasinya per pesanan antar, jadi
+     * beberapa kejadian tak saling menimpa. Ketuk → {@code path} di Dashboard Web bila yang login Admin
+     * (layar itu menolak peran lain), selain itu beranda aplikasi.
+     */
+    public static void deliverPickupDuty(Context ctx, String title, String body, String path, String saleUuid) {
+        String to = PickupDutyLogic.safePath(path);
+        User me = UserDao.currentUser(ctx);
+        Intent open = !to.isEmpty() && me != null && me.isAdmin()
+                ? new Intent(ctx, AdminWebActivity.class).putExtra(AdminWebActivity.EXTRA_TO, to)
+                : new Intent(ctx, MainActivity.class);
+        postNotif(ctx, title, body, PickupDutyLogic.notifId(saleUuid), open);
+        popup(ctx, title, body);
+    }
+
+    /** Simpan sebagai pesan tertunda + kabari layar yang sedang tampil. */
+    private static void popup(Context ctx, String title, String body) {
         String t = (title == null || title.isEmpty()) ? "Pesan dari Admin" : title;
         String b = body != null ? body : "";
         try {
@@ -73,10 +97,13 @@ public final class OnlineNotifier {
     }
 
     public static void postNotif(Context ctx, String title, String body, int id) {
+        postNotif(ctx, title, body, id, new Intent(ctx, MainActivity.class));
+    }
+
+    private static void postNotif(Context ctx, String title, String body, int id, Intent open) {
         if (com.crowja.damiupos.db.UserDao.isOffDuty(ctx)) return;   // belum login / sudah Pulang
         ensureChannel(ctx);
-        Intent open = new Intent(ctx, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(ctx, id, open, flags);
         Notification n = new NotificationCompat.Builder(ctx, CHANNEL_PUSH).setSilent(com.crowja.damiupos.util.QuietHours.muteAndBuzz(ctx))

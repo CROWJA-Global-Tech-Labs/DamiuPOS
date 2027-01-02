@@ -5,6 +5,8 @@ import android.content.Context;
 import com.crowja.damiupos.LocationService;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.util.PickupDutyLogic;
+import com.crowja.damiupos.util.PickupDutyStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -191,6 +193,11 @@ public final class OnlineTasks {
                 }
             }
             if (pickupChanged) com.crowja.damiupos.PickupNearbyMonitor.recheck();
+            // 📥 Galon Kembali Wajib. Sengaja TANPA r.has(): kunci absen (server lama/di-rollback) = MATI.
+            PickupDutyLogic.Rule duty = PickupDutyLogic.parseRule(r.opt("pickup_duty_enabled"),
+                    r.opt("pickup_duty_radius_m"), r.opt("pickup_duty_cut_percent"));
+            cfg.setPickupDutyRule(duty);
+            if (!duty.enabled) new PickupDutyStore(new SettingsDao(DatabaseHelper.getInstance(ctx))).clearPending();
             // Paket PANTUN follow-up: dicek bareng /me (tiap 15 menit) tapi hanya benar-benar
             // diunduh saat versinya berubah — praktis sekali saja lalu diam. Sengaja TIDAK lewat
             // pipa sinkron: korpusnya 10.000 baris identik untuk semua cabang (lihat docblock
@@ -329,6 +336,12 @@ public final class OnlineTasks {
                     // 😠 Komplain pelanggan: sirene nyaring + teks komplain + transaksi, ketuk → chat komplain.
                     ComplaintAlert.deliver(ctx, title, body, payload.optString("trx_uuid", ""),
                             payload.optString("customer_name", ""), 7872 + (payload.optString("trx_uuid", "").hashCode() & 0xFFF));
+                    break;
+                }
+                if (payload != null && "pickup_duty".equals(payload.optString("kind", ""))) {
+                    // 📥 Galon kembali tidak diambil: notifikasi sendiri per pesanan, ketuk → halaman webnya (admin).
+                    OnlineNotifier.deliverPickupDuty(ctx, title, body, payload.optString("path", ""),
+                            payload.optString("sale_uuid", ""));
                     break;
                 }
                 OnlineNotifier.deliverAdminMessage(ctx, title, body, 7871);   // notif + popup in-app
