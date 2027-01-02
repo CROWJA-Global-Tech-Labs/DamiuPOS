@@ -121,7 +121,7 @@ public class IssueCardLogicTest {
         Facts f = new Facts();
         f.complaint = true;
         assertNull(IssueCardLogic.plan(f).finish);
-        assertEquals("Selesai", IssueCardLogic.status(f));
+        assertTrue(IssueCardLogic.status(f).endsWith("selesai"));
         assertEquals("", IssueCardLogic.problem(f, null, false));
     }
 
@@ -135,6 +135,13 @@ public class IssueCardLogicTest {
         f.complaintActive = true;
         assertTrue(IssueCardLogic.problem(f, null, true).contains("Selesaikan pesanan ini"));
         assertEquals("Pelanggan komplain setelah pesanan selesai. Baca keluhannya di Chat.", IssueCardLogic.problem(f, null, false));
+    }
+
+    @Test
+    public void subjudul() {
+        assertEquals("7 aktif · HP ini", IssueCardLogic.subtitle(7, false, false, false));
+        assertEquals("Memuat · Semua HP", IssueCardLogic.subtitle(0, true, true, false));
+        assertEquals("Gagal dimuat · Semua HP", IssueCardLogic.subtitle(0, true, false, true));
     }
 
     @Test
@@ -157,7 +164,7 @@ public class IssueCardLogicTest {
     @Test
     public void saringanAktifSelaluDisebut() {
         assertEquals("", IssueCardLogic.filters(null, "", null));
-        assertEquals("Hanya tampil: Komplain · cari \"budi\" · Jumat, 1 Jan 2027",
+        assertEquals("Saringan: Komplain · cari \"budi\" · pesanan Jumat, 1 Jan 2027",
                 IssueCardLogic.filters("Komplain", "budi", "Jumat, 1 Jan 2027"));
         assertEquals("Cari", IssueCardLogic.toolsButton(false, false));
         assertEquals("Ubah", IssueCardLogic.toolsButton(false, true));

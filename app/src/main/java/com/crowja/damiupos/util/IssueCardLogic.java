@@ -93,7 +93,7 @@ public final class IssueCardLogic {
 
     /** Jenis dan statusnya dalam satu label pendek. */
     public static String status(Facts f) {
-        if (!f.needsAction()) return "Selesai";
+        if (!f.needsAction()) return f.promise ? "Janji selesai" : f.complaint ? (f.issue ? "Komplain + masalah selesai" : "Komplain selesai") : "Masalah selesai";
         if (f.promise) return "Janji belum selesai";
         if (f.issue && f.complaintActive) return "Komplain + masalah aktif";
         return f.issue ? "Masalah aktif" : "Komplain aktif";
@@ -138,12 +138,17 @@ public final class IssueCardLogic {
         return open ? "Tutup" : active ? "Ubah" : "Cari";
     }
 
+    /** Subjudul layar; jumlah tidak disebut selagi daftarnya belum ada, supaya "0" tidak dikira aman. */
+    public static String subtitle(int open, boolean all, boolean loading, boolean failed) {
+        return (loading ? "Memuat" : failed ? "Gagal dimuat" : open + " aktif") + " · " + (all ? "Semua HP" : "HP ini");
+    }
+
     /** Saringan yang sedang berlaku; "" = tidak ada. kind/day null = tidak disaring. */
     public static String filters(String kind, String query, String day) {
         StringBuilder sb = new StringBuilder();
         if (kind != null) sb.append(kind);
         if (query != null && !query.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append("cari \"").append(query).append('"');
-        if (day != null) sb.append(sb.length() > 0 ? " · " : "").append(day);
-        return sb.length() == 0 ? "" : "Hanya tampil: " + sb;
+        if (day != null) sb.append(sb.length() > 0 ? " · " : "").append("pesanan ").append(day);
+        return sb.length() == 0 ? "" : "Saringan: " + sb;
     }
 }

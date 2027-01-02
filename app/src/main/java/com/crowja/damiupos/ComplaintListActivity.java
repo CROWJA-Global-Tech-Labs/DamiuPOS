@@ -303,17 +303,18 @@ public class ComplaintListActivity extends AppCompatActivity {
         dots.setTextSize(20f);
         dots.setTypeface(null, Typeface.BOLD);
         dots.setTextColor(C_MUTED);
-        dots.setGravity(Gravity.CENTER);
+        dots.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        dots.setPadding(0, 0, dp(6), 0);   // masuk di jarak tepi kanan teks, jadi lebar teksnya tidak berkurang
         dots.setIncludeFontPadding(false);
         dots.setOnClickListener(v -> {
             android.widget.PopupMenu m = new android.widget.PopupMenu(this, v);
-            m.getMenu().add(0, MENU_NEW_UI, 0, "Coba tampilan masalah baru");
+            m.getMenu().add(0, MENU_NEW_UI, 0, "Coba tampilan baru");
             m.setOnMenuItemClickListener(this::onOptionsItemSelected);
             m.show();
         });
-        LinearLayout row = new LinearLayout(this);
-        row.addView(line, new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(dots, new LinearLayout.LayoutParams(dp(48), -1));
+        android.widget.FrameLayout row = new android.widget.FrameLayout(this);
+        row.addView(line, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        row.addView(dots, new android.widget.FrameLayout.LayoutParams(dp(48), -1, Gravity.END));
         return row;
     }
 
@@ -364,7 +365,7 @@ public class ComplaintListActivity extends AppCompatActivity {
                 setRemote(false);
                 styleScope();
             });
-            chipRemote = chip(R.id.rowIssueScope, "Semua perangkat", true, v -> {
+            chipRemote = chip(R.id.rowIssueScope, "Semua HP", true, v -> {
                 setRemote(true);
                 styleScope();
             });
@@ -439,16 +440,18 @@ public class ComplaintListActivity extends AppCompatActivity {
         ((MaterialButton) findViewById(R.id.btnIssueTools)).setIconResource(toolsOpen ? 0 : R.drawable.gj_ic_search);
         findViewById(R.id.boxIssueTools).setVisibility(toolsOpen ? View.VISIBLE : View.GONE);
         for (int i = 0; i < kindChips.length; i++) kindChips[i].setChecked(i == kindFilter);
+        styleScope();
         otherDays.setText(IssueCardLogic.plain(otherDays.getText().toString()));
         // Hari ini dan hari yang sudah disebut di baris saringan tak perlu diulang di atas daftar.
         String day = IssueCardLogic.plain(dayLabel.getText().toString().split("\n")[0]);
         dayLabel.setText(day);
         dayLabel.setVisibility(day.isEmpty() || day.startsWith("Hari ini") || otherDay || currentDay == null && query.isEmpty() ? View.GONE : View.VISIBLE);
         if (getSupportActionBar() != null) {
-            getSupportActionBar().setSubtitle(openCount + " aktif · " + (remoteMode ? "Semua perangkat" : "HP ini"));
+            getSupportActionBar().setSubtitle(IssueCardLogic.subtitle(openCount, remoteMode, remoteMode && remoteAll.isEmpty() && remoteLoading,
+                    remoteMode && remoteAll.isEmpty() && remoteError != null));
         }
         boolean failed = remoteMode && remoteError != null && !remoteLoading;
-        summary.setText(failed ? "Gagal memuat semua perangkat: " + remoteError : "");
+        summary.setText(failed ? remoteError : "");
         summary.setVisibility(failed ? View.VISIBLE : View.GONE);
     }
 
@@ -499,7 +502,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         }
         if (duty != null) {
             TextView dv = c.findViewById(R.id.tvIssueDuty);
-            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder("Wajib menyelesaikan: ");
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(f.needsAction() ? "Wajib menyelesaikan: " : "Pemegang pesanan: ");
             int at = sb.length();
             sb.append(duty.isEmpty() ? "belum diketahui" : duty);
             sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), at, sb.length(), 0);
@@ -610,8 +613,9 @@ public class ComplaintListActivity extends AppCompatActivity {
         if (ms == Long.MIN_VALUE) return "";
         String at = Ts.local(stamp);
         boolean today = at.startsWith(new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()));
-        return (IssueCardLogic.ago(System.currentTimeMillis() - ms) + " (" + (today ? "" : com.crowja.damiupos.util.DeliveryNavLogic.dayMonth(at) + " ")
-                + Ts.hm(stamp) + ")").replace(' ', '\u00a0');   // pindah baris utuh, tidak terpotong di tengah
+        // Spasi tak terputus: "3 hari lalu" dan "(30 Des 21:04)" masing-masing pindah baris utuh.
+        return IssueCardLogic.ago(System.currentTimeMillis() - ms).replace(' ', '\u00a0')
+                + " (" + (today ? "" : com.crowja.damiupos.util.DeliveryNavLogic.dayMonth(at).replace(' ', '\u00a0') + "\u00a0") + Ts.hm(stamp) + ")";
     }
 
     /** "MIN ×2, BIO ×1": slug bila ada, kalau tidak nama produknya. */
@@ -640,9 +644,11 @@ public class ComplaintListActivity extends AppCompatActivity {
         f.pending = Transaction.DELIVERY_PENDING.equals(t.getDeliveryStatus());
         f.otherDevice = rm != null;
         String name = t.getCustomerName() != null && !t.getCustomerName().isEmpty() ? t.getCustomerName() : "Pelanggan";
-        if (!active && !expanded.contains(key)) return newDoneRow(name, f, itemsShort(t), v -> toggleExpand(key));
-
         boolean done = t.getDeliveryDoneAt() != null && !t.getDeliveryDoneAt().trim().isEmpty();
+        if (!active && !expanded.contains(key)) {
+            return newDoneRow(name, f, itemsShort(t) + (done ? "" : " · pesanan belum selesai"), v -> toggleExpand(key));
+        }
+
         String duty = !done ? holderOf(t) : active ? dutyOf(t) : null;
         if (!done && duty.isEmpty()) duty = "kurir pemegang pesanan ini";
         View c = newCardBase(name, f, !remoteMode && IssueReminder.isUnseen(this, t), ago(activityAt(t)), duty,
@@ -1090,7 +1096,7 @@ public class ComplaintListActivity extends AppCompatActivity {
             TextView empty = new TextView(this);
             String none = kindFilter == KIND_JANJI ? "Belum ada janji ke tim dari Agen AI." : "Belum ada masalah pesanan";
             empty.setText(remoteLoading && kindFilter != KIND_JANJI ? "Memuat masalah semua perangkat…"
-                    : (remoteMode && remoteError != null && kindFilter != KIND_JANJI ? (newUi ? "" : "⚠️ ") + remoteError + "\n\nKetuk di sini untuk coba lagi."
+                    : (remoteMode && remoteError != null && kindFilter != KIND_JANJI ? (newUi ? "" : "⚠️ " + remoteError + "\n\n") + "Ketuk di sini untuk coba lagi."
                     : (kindFilter == KIND_JANJI ? none : (remoteMode ? none + " di cabang ini." : none + " di perangkat ini."))));
             if (remoteMode && remoteError != null && !remoteLoading) {
                 empty.setTextColor(C_RED);
