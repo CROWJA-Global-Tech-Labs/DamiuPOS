@@ -299,8 +299,8 @@ public class LoginActivity extends AppCompatActivity {
             LocationService.stampAttendanceLocation(this, attId);   // GPS clock-in untuk dashboard
             com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());   // absensi real-time
             settingsDao.setCurrentUser(pendingUser.getId(), pendingUser.getName());
+            IssueArrival.clockedIn(this);
             { com.crowja.damiupos.sync.SyncSettings kbCfg = new com.crowja.damiupos.sync.SyncSettings(settingsDao); kbCfg.setArmadaPromptPending(true); kbCfg.setArmadaPartner(""); }
-            new SyncSettings(settingsDao).setMissedDutyUser(pendingUser.getId());   // ditanyakan IssueDutyActivity.askMissed
             // Shift terbuka → service polling tetap aktif (background) sepanjang
             // shift, termasuk saat istirahat, sampai Pulang.
             settingsDao.setShiftActive(true);

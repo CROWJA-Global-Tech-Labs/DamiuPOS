@@ -1539,8 +1539,8 @@ public class MainActivity extends AppCompatActivity {
         invalidateOptionsMenu();
         // Tampilkan pesan admin yang tertunda (mis. tiba saat app di background).
         showPendingAdminMessage();
-        IssueDutyActivity.askMissed(this);
         ArmadaPicker.askIfNeeded(this);
+        IssueArrival.askIfNeeded(this);
         // Popup "Lengkapi Data Pelanggan" tertunda: pesanan baru untuk perangkat ini yang
         // pelanggannya belum lengkap foto/koordinat (mis. sinkron terjadi saat app di background).
         showPendingIncompleteWarnings();
@@ -1579,6 +1579,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        IssueArrival.pause();
         try { unregisterReceiver(syncedReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(adminMsgReceiver); } catch (Exception ignored) {}
         salesCardsHandler.removeCallbacks(salesCardsTicker);

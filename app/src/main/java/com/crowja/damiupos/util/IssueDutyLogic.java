@@ -12,8 +12,6 @@ public final class IssueDutyLogic {
     /** Hanya saat Masuk. */
     public static final String TODAY = "hari_ini";
 
-    /** Belum tahu ada masalah terlewat atau tidak: server belum terjangkau. */
-    public static final int UNKNOWN = -1;
 
     public static final String WITH_CUSTOMER = "konsumen";
     public static final String WITH_STAFF = "staf";
@@ -35,20 +33,13 @@ public final class IssueDutyLogic {
         return httpCode == 404;
     }
 
-    /** Masalah terlewat yang harus ditanyakan saat Masuk. Server lama tak mengenal "saat: masuk" dan mengirim daftar Pulang. */
-    public static int missedCount(@Nullable String when, boolean required, int items) {
+    /** Yang harus ditanyakan saat Masuk. Server lama tak mengenal "saat: masuk" dan mengirim daftar Pulang. */
+    public static int arrivalCount(@Nullable String when, boolean required, int items) {
         return "masuk".equals(when) && required ? items : 0;
     }
 
-    /** @param day hari kerja terakhir, "31 Des"; boleh kosong */
-    public static String missedIntro(@Nullable String day) {
-        String d = day == null || day.trim().isEmpty() ? "Di hari kerja terakhirmu" : "Di hari kerja terakhirmu (" + day.trim() + ")";
-        return d + " tombol Pulang tidak ditekan di HP, jadi masalah ini belum kamu jawab. Jawab dulu sebelum mulai kerja. "
-                + "Sudah beres? Pilih Sudah selesai. Belum? Pilih Kerjakan hari ini.";
-    }
-
     public static String missedLeaveText(int left) {
-        return "Masih ada " + left + " masalah yang terlewat. Kalau belum sempat dibereskan, pilih Kerjakan hari ini.";
+        return "Masih ada " + left + " masalah yang belum dijawab. Kalau belum sempat dibereskan, pilih Kerjakan hari ini.";
     }
 
     public static String progress(int answered, int total) {
@@ -56,14 +47,36 @@ public final class IssueDutyLogic {
     }
 
     /** Kenapa masalah orang lain ditanyakan ke staf yang sedang pulang; kosong = memang miliknya. */
-    public static String sharedText(@Nullable String why) {
-        return why == null || why.trim().isEmpty() ? "" : why.trim() + " Kamu yang pulang sekarang, jadi tolong pastikan tidak terlewat hari ini.";
+    public static String sharedText(@Nullable String why, boolean leaving) {
+        return why == null || why.trim().isEmpty() ? "" : why.trim()
+                + (leaving ? " Kamu yang pulang sekarang, jadi tolong pastikan tidak terlewat hari ini." : " Hari ini bagianmu.");
     }
 
+    /** Kalimat pembuka wizard sesudah Masuk. */
+    public static final String ARRIVAL_INTRO = "Ini yang perlu dibereskan hari ini. Sudah beres? Pilih Sudah selesai. "
+            + "Belum? Pilih Kerjakan hari ini, lalu hubungi orangnya. Yang belum selesai ditanyakan lagi saat Pulang.";
+
     /** Penjelasan di dialog "Selesaikan besok". */
-    public static String laterText(boolean shared) {
-        return shared ? "Masalahnya tetap terbuka dan ditanyakan lagi besok. Alasanmu dibaca orang yang melanjutkannya."
-                : "Masalahnya tetap terbuka atas namamu dan ditanyakan lagi besok.";
+    public static final String LATER_TEXT = "Besok masalah ini langsung ditampilkan ke yang masuk kerja: kamu, atau staf lain kalau kamu tidak masuk. "
+            + "Alasanmu dibaca orang yang melanjutkannya.";
+
+    public static String orderMade(@Nullable String receipt, int gallons) {
+        return join(" · ", receipt, gallons > 0 ? gallons + " galon" : "") + (receipt == null || receipt.isEmpty() ? " sudah dicatat" : "");
+    }
+
+    /** Isi awal "Apa yang sudah dilakukan?" sesudah pesanannya dibuat dari wizard. */
+    public static String orderNote(int gallons) {
+        return "Pesanan" + (gallons > 0 ? " " + gallons + " galon" : "") + " sudah dibuat";
+    }
+
+    public static String join(String glue, String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p == null || p.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(glue);
+            sb.append(p.trim());
+        }
+        return sb.toString();
     }
 
     /** null = boleh dikirim. */

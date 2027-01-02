@@ -99,6 +99,12 @@ public class CustomerFormActivity extends AppCompatActivity {
     /** Baris lokasi sasaran quick capture (lokasi tujuan order); null = lokasi utama. */
     private LocationRow quickTargetRow;
     public static final String EXTRA_PREFILL_PHONE = "prefill_phone";
+    public static final String EXTRA_PREFILL_ADDRESS = "prefill_address";
+    public static final String EXTRA_PREFILL_LAT = "prefill_lat";
+    public static final String EXTRA_PREFILL_LNG = "prefill_lng";
+    /** Dibuka dari wizard Bereskan Masalah: staf tidak di rumah pelanggan, jadi foto & koordinat menyusul saat diantar,
+     *  dan pelanggan yang sudah ada dikembalikan ke pemanggil. */
+    public static final String EXTRA_DATA_LATER = "customer_data_later";
 
     /** Id pelanggan yang baru di-insert, dipakai untuk setResult */
     private long lastInsertedId = -1;
@@ -276,7 +282,8 @@ public class CustomerFormActivity extends AppCompatActivity {
         long uid = sess.getCurrentUserId();
         com.crowja.damiupos.model.User cur = uid > 0
                 ? new com.crowja.damiupos.db.UserDao(DatabaseHelper.getInstance(this)).getById(uid) : null;
-        requirePhotoCoord = cur != null && (cur.isMarketing() || cur.isStaf() || cur.isSpv());
+        requirePhotoCoord = cur != null && (cur.isMarketing() || cur.isStaf() || cur.isSpv())
+                && !getIntent().getBooleanExtra(EXTRA_DATA_LATER, false);
 
         etNama = findViewById(R.id.etNama);
         etTelepon = findViewById(R.id.etTelepon);
@@ -412,7 +419,9 @@ public class CustomerFormActivity extends AppCompatActivity {
                 linkedResellerUuid = preLinked;
                 updateLinkedResellerLabel();
             }
-            showPhoneGateDialog(getIntent().getStringExtra(EXTRA_PREFILL_PHONE));
+            prefillFromIssue();
+            String phone = getIntent().getStringExtra(EXTRA_PREFILL_PHONE);
+            if (!getIntent().getBooleanExtra(EXTRA_DATA_LATER, false) || phone == null || !passPhoneGate(phone)) showPhoneGateDialog(phone);
         }
 
         // Gerbang "Wajib Lengkapi Data" (Antrian Delivery): langsung buka kamera/GPS — staf tinggal SIMPAN.
@@ -499,6 +508,28 @@ public class CustomerFormActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    /** Nomor dari wizard sudah pasti (nomor WA-nya sendiri), jadi tak ditanyakan lagi bila sah. */
+    private boolean passPhoneGate(String raw) {
+        String norm = com.crowja.damiupos.util.PhoneUtils.toLocal08(raw);
+        if (!isValidPhoneNumber(raw) || norm.length() > 13) return false;
+        Customer dup = customerDao.findByPhoneCanonical(raw);
+        if (dup != null) showExistingCustomerDialog(dup, norm);
+        else etTelepon.setText(norm);
+        return true;
+    }
+
+    private void prefillFromIssue() {
+        String address = getIntent().getStringExtra(EXTRA_PREFILL_ADDRESS);
+        if (address != null && !address.trim().isEmpty()) etAlamat.setText(address.trim());
+        double lat = getIntent().getDoubleExtra(EXTRA_PREFILL_LAT, 0), lng = getIntent().getDoubleExtra(EXTRA_PREFILL_LNG, 0);
+        if ((lat != 0 || lng != 0) && !locationRows.isEmpty()) {
+            LocationRow row = locationRows.get(0);
+            row.lat = lat;
+            row.lng = lng;
+            updateKoordinatDisplay(row);
+        }
+    }
+
     /** Validasi ringan nomor HP Indonesia: digit saja (setelah dibersihkan), panjang wajar. */
     private static boolean isValidPhoneNumber(String raw) {
         String digits = raw.replaceAll("\\D+", "");
@@ -524,7 +555,8 @@ public class CustomerFormActivity extends AppCompatActivity {
                 .setMessage(msg)
                 .setPositiveButton("Buat Transaksi", (d, w) -> {
                     android.content.ComponentName caller = getCallingActivity();
-                    if (caller != null && TransactionActivity.class.getName().equals(caller.getClassName())) {
+                    if (caller != null && (TransactionActivity.class.getName().equals(caller.getClassName())
+                            || getIntent().getBooleanExtra(EXTRA_DATA_LATER, false))) {
                         // Dibuka dari pemilih pelanggan Transaksi Baru → kembalikan sebagai hasil
                         // "pelanggan baru" supaya TransactionActivity auto-memilihnya (lihat
                         // TransactionActivity.onActivityResult REQUEST_NEW_CUSTOMER).

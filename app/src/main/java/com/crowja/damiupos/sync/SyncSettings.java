@@ -191,16 +191,6 @@ public class SyncSettings {
     public boolean isArmadaPromptPending() { return "1".equals(settings.get("sync_armada_prompt_pending", "0")); }
     public void setArmadaPromptPending(boolean v) { settings.set("sync_armada_prompt_pending", v ? "1" : "0"); }
 
-    /** Staf (id lokal) yang baru absen Masuk dan belum diperiksa masalah terlewatnya; 0 = tak ada. */
-    public long getMissedDutyUser() {
-        try {
-            return Long.parseLong(settings.get("missed_duty_user", "0"));
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-    public void setMissedDutyUser(long uid) { settings.set("missed_duty_user", String.valueOf(uid)); }
-
     /** Batas umur antrean khusus perangkat ini (menit) dari /api/me; 0 = tak ada pengecualian. */
     public int getDeviceMaxAgeMinutes() {
         try {
