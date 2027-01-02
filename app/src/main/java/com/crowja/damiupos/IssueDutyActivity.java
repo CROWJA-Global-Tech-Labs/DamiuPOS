@@ -303,7 +303,7 @@ public class IssueDutyActivity extends AppCompatActivity {
         if (masuk) {
             b.setMessage(why + "\n\nKalau memang tidak ada sinyal, kamu boleh mulai kerja. Masalah yang terlewat ditanyakan lagi begitu HP ini tersambung.");
         } else if (required) {
-            b.setMessage(why + "\n\nKalau memang tidak ada sinyal, kamu boleh pulang. Masalah yang belum dijawab tetap atas namamu dan ditanyakan lagi saat Pulang berikutnya.");
+            b.setMessage(why + "\n\nKalau memang tidak ada sinyal, kamu boleh pulang. Masalah yang belum dijawab tetap atas namamu dan ditanyakan saat Masuk berikutnya.");
             b.setNeutralButton("Pulang tanpa sinyal", (d, w) -> pass());
         } else {
             b.setMessage(why);
