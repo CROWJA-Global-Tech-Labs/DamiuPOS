@@ -12,7 +12,7 @@ import java.util.Locale;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "damiu_pos.db";
-    private static final int DATABASE_VERSION = 117;
+    private static final int DATABASE_VERSION = 118;
 
     /** Versi skema aplikasi ini — cadangan berskema lebih baru tak bisa dipulihkan ke sini. */
     public static int getSchemaVersion() { return DATABASE_VERSION; }
@@ -432,6 +432,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
      *  menulisnya. Isinya bisa lokal atau ISO-UTC "…Z": urai lewat Ts.millis / Ts.localExpr. */
     public static final String COL_DELIVERY_DUE_AT = "delivery_due_at";
     public static final String COL_DELIVERY_DEPART_BY = "delivery_depart_by";
+    /** 1 = delivery_due_at di atas TARGET depot untuk pelanggan yang airnya habis (🚰), bukan jam yang diminta
+     *  pelanggan (⏰). Pull-only dan sengaja di luar dataCols (tak pernah di-push). Dipakai tulisan saja, lihat
+     *  {@link com.crowja.damiupos.util.DeadlineText}; urutan antrean tak membedakannya. */
+    public static final String COL_DELIVERY_DUE_IS_TARGET = "delivery_due_is_target";
 
     // Table settings
     public static final String TABLE_SETTINGS = "settings";
@@ -739,6 +743,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     COL_DELIVERY_NOT_BEFORE_REASON + " TEXT, " +
                     COL_DELIVERY_DUE_AT + " TEXT, " +
                     COL_DELIVERY_DEPART_BY + " TEXT, " +
+                    COL_DELIVERY_DUE_IS_TARGET + " INTEGER DEFAULT 0, " +
                     COL_DELIVERY_OPEN_DISPATCH_AT + " TEXT, " +
                     COL_LAST_MANUAL_EDIT_AT + " TEXT, " +
                     COL_VOID_REQUEST_PENDING_AT + " TEXT, " +
@@ -1866,6 +1871,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             // reseller yang sudah ada di HP tetap tergerbang lewat penanda [ORDER RESELLER] di catatan
             // sampai pull berikutnya membawa flag-nya.
             tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_PROOF_REQUIRED + " INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 118) {
+            // 🚰 Batas antar itu target air habis, bukan janji (lihat COL_DELIVERY_DUE_IS_TARGET). Tarik-ulang transaksi
+            // 7 hari sekali di SyncEngine.pull (kunci v118).
+            tryExec(db, "ALTER TABLE " + TABLE_TRANSACTIONS + " ADD COLUMN " + COL_DELIVERY_DUE_IS_TARGET + " INTEGER DEFAULT 0");
         }
         if (oldVersion < 117) {
             // Saldo komisi kembali bila penjualannya dihapus (lihat COL_WD_TRX_UUID). NULL = catatan lama.

@@ -1,21 +1,30 @@
 package com.crowja.damiupos;
 
 import android.app.Activity;
+import android.graphics.Typeface;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.sync.LocationReporter;
 import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncSettings;
+import com.crowja.damiupos.util.ArmadaAdvice;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Pilih armada: wajib sesudah login dan saat mode Delivery dinyalakan. Kapasitas armada terpilih
@@ -91,7 +100,7 @@ final class ArmadaPicker {
         new Thread(() -> {
             JSONObject res = null;
             try {
-                res = new SyncApi(cfg).armadas();
+                res = new SyncApi(cfg).armadasWithAdvice(LocationReporter.currentStaffUuid(a));
             } catch (Exception ignored) {
             }
             final JSONObject resF = res;
@@ -110,17 +119,24 @@ final class ArmadaPicker {
                     else if (!mandatory) Toast.makeText(a, "Belum ada armada di cabang ini.", Toast.LENGTH_LONG).show();
                 } else {
                     showList(a, cfg, list, resF.optJSONArray("partner_candidates"),
-                            resF.optLong("current_id", 0L), mandatory, onReady, onCancel);
+                            resF.optLong("current_id", 0L), resF.optJSONObject("advice"), mandatory, onReady, onCancel);
                 }
             });
         }).start();
     }
 
     private static void showList(Activity a, SyncSettings cfg, JSONArray list, @Nullable JSONArray candidates,
-                                 long currentId, boolean mandatory,
+                                 long currentId, @Nullable JSONObject advice, boolean mandatory,
                                  @Nullable Runnable onReady, @Nullable Runnable onCancel) {
-        String[] labels = new String[list.length() + 1];
-        for (int i = 0; i < list.length(); i++) labels[i] = label(list.optJSONObject(i), currentId);
+        long[] ids = new long[list.length()];
+        for (int i = 0; i < ids.length; i++) ids[i] = list.optJSONObject(i).optLong("id");
+        // 👍 Saran kendaraan dari server: hanya tulisan di barisnya. Urutan, centang, dan pilihannya tetap.
+        final long advised = advice != null ? ArmadaAdvice.shownId(advice.optLong("armada_id", 0L), ids) : 0L;
+        CharSequence[] labels = new CharSequence[list.length() + 1];
+        for (int i = 0; i < list.length(); i++) {
+            labels[i] = label(a, list.optJSONObject(i), currentId, ids[i] == advised && advised > 0
+                    ? (advice.isNull("reason") ? "" : advice.optString("reason")) : null);
+        }
         labels[list.length()] = (cfg.isArmadaNonDelivery() ? "✓ " : "") + "🚫 Non Delivery\nTidak ikut membantu pengiriman";
         AlertDialog.Builder b = new AlertDialog.Builder(a)
                 .setTitle("🚚 Pilih armada yang dipakai")
@@ -128,11 +144,11 @@ final class ArmadaPicker {
                     if (which == list.length()) {
                         try {
                             select(a, cfg, new JSONObject().put("id", 0L).put("name", "Non Delivery").put("capacity", 0),
-                                    null, null, mandatory, onReady, onCancel);
+                                    null, null, advised, mandatory, onReady, onCancel);
                         } catch (org.json.JSONException ignored) {
                         }
                     } else {
-                        chooseArmada(a, cfg, list.optJSONObject(which), candidates, mandatory, onReady, onCancel);
+                        chooseArmada(a, cfg, list.optJSONObject(which), candidates, advised, mandatory, onReady, onCancel);
                     }
                 })
                 .setCancelable(!mandatory);
@@ -144,20 +160,19 @@ final class ArmadaPicker {
         openOwner = new WeakReference<>(a);
     }
 
-    private static String label(JSONObject o, long currentId) {
-        StringBuilder sb = new StringBuilder();
-        if (o.optLong("id") == currentId) sb.append("✓ ");
-        sb.append(o.optString("name")).append(" · ").append(o.optInt("capacity")).append(" galon");
-        if (o.optBoolean("shared_delivery", false)) sb.append(" · 🤝 bisa kirim bersama");
+    /** @param reason alasan saran untuk armada ini, null = tidak disarankan */
+    private static CharSequence label(Activity a, JSONObject o, long currentId, @Nullable String reason) {
+        List<String> usedBy = new ArrayList<>();
         JSONArray used = o.optJSONArray("used_by");
-        if (used != null && used.length() > 0) {
-            sb.append("\nDipakai: ");
-            for (int i = 0; i < used.length(); i++) {
-                if (i > 0) sb.append(", ");
-                sb.append(used.optString(i));
-            }
-        }
-        return sb.toString();
+        for (int i = 0; used != null && i < used.length(); i++) usedBy.add(used.optString(i));
+        String text = ArmadaAdvice.label(o.optString("name"), o.optInt("capacity"), o.optLong("id") == currentId,
+                o.optBoolean("shared_delivery", false), usedBy, reason);
+        if (reason == null) return text;
+        SpannableString s = new SpannableString(text);
+        int from = text.length() - ArmadaAdvice.line(reason).length();
+        s.setSpan(new StyleSpan(Typeface.BOLD), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(ContextCompat.getColor(a, R.color.green)), from, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
     }
 
     /**
@@ -165,9 +180,9 @@ final class ArmadaPicker {
      * Ya → pilih operator pasangan, poin galon dibagi berdua. Armada biasa langsung dipilih.
      */
     private static void chooseArmada(Activity a, SyncSettings cfg, JSONObject armada, @Nullable JSONArray candidates,
-                                     boolean mandatory, @Nullable Runnable onReady, @Nullable Runnable onCancel) {
+                                     long advised, boolean mandatory, @Nullable Runnable onReady, @Nullable Runnable onCancel) {
         if (!armada.optBoolean("shared_delivery", false)) {
-            select(a, cfg, armada, null, null, mandatory, onReady, onCancel);
+            select(a, cfg, armada, null, null, advised, mandatory, onReady, onCancel);
             return;
         }
         flowStart();
@@ -186,7 +201,7 @@ final class ArmadaPicker {
                 .setPositiveButton("Ya, pilih operator", (d, w) -> {
                     if (people.isEmpty()) {
                         Toast.makeText(a, "Belum ada operator lain yang bisa dipilih. Mengirim sendiri.", Toast.LENGTH_LONG).show();
-                        select(a, cfg, armada, null, null, mandatory, onReady, onCancel);
+                        select(a, cfg, armada, null, null, advised, mandatory, onReady, onCancel);
                         return;
                     }
                     String[] names = new String[people.size()];
@@ -195,12 +210,12 @@ final class ArmadaPicker {
                             .setCancelable(false)
                             .setTitle("Kirim bersama siapa?")
                             .setItems(names, (d2, which) -> select(a, cfg, armada, people.get(which)[0],
-                                    people.get(which)[1], mandatory, onReady, onCancel))
+                                    people.get(which)[1], advised, mandatory, onReady, onCancel))
                             .setNegativeButton("Kembali", (d2, w2) ->
-                                    chooseArmada(a, cfg, armada, candidates, mandatory, onReady, onCancel))
+                                    chooseArmada(a, cfg, armada, candidates, advised, mandatory, onReady, onCancel))
                             .show();
                 })
-                .setNegativeButton("Tidak, sendiri", (d, w) -> select(a, cfg, armada, null, null, mandatory, onReady, onCancel));
+                .setNegativeButton("Tidak, sendiri", (d, w) -> select(a, cfg, armada, null, null, advised, mandatory, onReady, onCancel));
         if (!mandatory) {
             q.setNeutralButton("Batal", (d, w) -> { flowEnd(); if (onCancel != null) onCancel.run(); });
         }
@@ -208,7 +223,7 @@ final class ArmadaPicker {
     }
 
     private static void select(Activity a, SyncSettings cfg, JSONObject armada, @Nullable String partnerUuid,
-                               @Nullable String partnerName, boolean mandatory,
+                               @Nullable String partnerName, long advised, boolean mandatory,
                                @Nullable Runnable onReady, @Nullable Runnable onCancel) {
         final String staffUuid = LocationReporter.currentStaffUuid(a);
         flowStart();
@@ -216,7 +231,7 @@ final class ArmadaPicker {
             boolean ok = false;
             String failMsg = null;
             try {
-                JSONObject r = new SyncApi(cfg).selectArmada(armada.optLong("id"), staffUuid, partnerUuid);
+                JSONObject r = new SyncApi(cfg).selectArmada(armada.optLong("id"), staffUuid, partnerUuid, advised);
                 cfg.setMaxLoad(r.optInt("max_load", armada.optInt("capacity")));
                 cfg.setArmadaName(armada.optString("name"));
                 cfg.setArmadaId(armada.optLong("id"));

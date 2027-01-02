@@ -8,6 +8,17 @@ Brand: by FREZ Tech & Innovation Labs.
 - **Analisa & Prediksi pindah ke web dashboard**: metrik penjualan 30 hari, prediksi order air baku/segel/tutup, serta biaya & laba per galon kini dihitung & ditampilkan di dashboard online (menu **Analisa & Prediksi**), bukan lagi di HP. Liter/galon diatur dari **Konfigurasi** dashboard.
 - **Provisioning saat setup awal**: HP baru bisa langsung terhubung ke cabang dengan **Scan QR** dari dashboard di layar setup awal.
 
+## Versi 1.4.454: Rit Lebih Cepat Jalan
+
+- **▶ Jalankan** cukup 2 ketukan dari layar Pesanan. Daftar pelanggan, muatan, dan jaraknya ada di satu lembar. Tekan saat galon sudah dimuat dan siap berangkat, karena dua pelanggan pertama langsung dikabari.
+- **Urutan yang kamu geser sekarang bertahan**, tidak balik sendiri lagi. Mau rute otomatis? Tekan **🔄**.
+- **Ambil Antrean**: pilihan pertama **Batas waktu hari ini**, lengkap dengan jumlah pesanan ⏰ dan 🚰.
+- **🚰 air habis** punya lencana sendiri, dan ⏰ 🚰 juga tampil di Perangkat Lain dan Pesanan Terbuka.
+- **Bawa Sekalian** menghitung muatan: yang muat dicentang, kelebihannya ditulis merah.
+- **Pesan depot** tampil di atas antrean sampai kamu tekan OK. Pesan baru tidak menghapus yang lama.
+- Kartu rit menulis jarak dan galon per km, dan mengingatkan kalau ritnya jauh tapi hampir kosong.
+- **Pilih armada** memberi saran kendaraan yang cocok untuk muatan pagi.
+
 ## Versi 1.4.453: Konsumen Aktif dan Perubahan Sistem
 
 - **Tren** punya tab **Konsumen aktif** (khusus Admin): berapa orang yang membeli per hari, pekan, bulan, atau tahun, dengan grafik dan pembanding periode sebelumnya.

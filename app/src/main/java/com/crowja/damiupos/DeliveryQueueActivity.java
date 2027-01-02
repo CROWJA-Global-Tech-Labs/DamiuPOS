@@ -105,7 +105,9 @@ import com.crowja.damiupos.sync.SyncSettings;
 import com.crowja.damiupos.sync.VersionUpdater;
 import com.crowja.damiupos.util.BitmapUtils;
 import com.crowja.damiupos.util.CompassArrowView;
+import com.crowja.damiupos.util.DeadlineText;
 import com.crowja.damiupos.util.DeliveryNavLogic;
+import com.crowja.damiupos.util.DepotNotices;
 import com.crowja.damiupos.util.DoorSettlement;
 import com.crowja.damiupos.util.DeliveryProofPolicy;
 import com.crowja.damiupos.util.OrderChatEntry;
@@ -116,9 +118,12 @@ import com.crowja.damiupos.util.PickupDutyLogic;
 import com.crowja.damiupos.util.PickupDutyStore;
 import com.crowja.damiupos.util.PickupNearbyLogic;
 import com.crowja.damiupos.util.FailingStops;
+import com.crowja.damiupos.util.RunLoadLogic;
+import com.crowja.damiupos.util.RunOrderLogic;
 import com.crowja.damiupos.util.SejalurPlanLogic;
 import com.crowja.damiupos.util.TakeKmRange;
 import com.crowja.damiupos.util.TertundaRows;
+import com.crowja.damiupos.util.TripLoadHint;
 import com.crowja.damiupos.util.Ts;
 import com.crowja.damiupos.wa.WaContactEnsure;
 import com.crowja.damiupos.wa.WaShare;
@@ -209,8 +214,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    /** Order yang Selesai-nya dipicu panel navigasi — penyelesaiannya melanjutkan ke titik berikutnya. */
    private long wizardCompleteId = -1L;
    private static final String KEY_WIZARD_SKIPS = "wizard_skip_ids";
-   /** "▶ Jalankan & Navigasi" rit berikutnya: begitu rit mulai, langsung navigasi per titik (berlaku 2 mnt). */
+   /** "▶ Jalankan & Navigasi": begitu rit mulai, langsung navigasi per titik. Jam ditekan, 0 = tidak diminta (lihat {@link #navWanted}). */
    private long navAfterStartAt = 0L;
+   /** Pesanan yang sudah ada saat lembar ▶ dibuka, selama mulainya masih diproses; null = tidak dari lembar itu. */
+   @Nullable
+   private HashSet<Long> startSeen;
    private boolean awaitingNextRit = false;
    private android.app.ProgressDialog wizardWait;
    private static final SimpleDateFormat SDF_PARSE;
@@ -296,6 +304,22 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private final List<JSONObject> tripPages = new ArrayList<>();
    private boolean tripsLoading = false;
    private final LinkedHashSet<Long> runningIds = new LinkedHashSet<>();
+   /** ✋ Urutan rit yang digeser kurir; null = rute otomatis. Salinan setelan, dibaca ulang tiap daftar dimuat ({@link #syncRunManual}). */
+   @Nullable
+   private RunOrderLogic.Manual runManual;
+   /** Kartu rit selama digeser (juga saat animasi lepasnya); null = tidak sedang digeser. Hanya ini yang ditampilkan saat itu. */
+   @Nullable
+   private List<Transaction> dragRows;
+   private List<Long> dragFrom = new ArrayList<>();
+   private boolean dragTouching;
+   /** Ada muat ulang yang ditahan selama menggeser. */
+   private boolean dragReload;
+   /** Peringatan urutan yang tiba saat kartu lain sedang digeser; dialognya menunggu kartu dilepas. */
+   @Nullable private JSONArray dragWarnings;
+   /** Pelanggan yang peringatan telatnya sudah ditampilkan: kirim ulang otomatis tak mengulang dialognya. */
+   private final HashSet<String> runManualWarned = new HashSet<>();
+   /** Pesanan yang peringatan batas waktunya sudah tampil di rit ini: navigasi per titik tidak mengulangnya tiap Selesai. */
+   private final HashSet<String> navWarned = new HashSet<>();
    private double myLat = (double)0.0F;
    private double myLng = (double)0.0F;
 
@@ -402,7 +426,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    private final Runnable destAreaRefresh = () -> {
       if (this.isFinishing() || this.isDestroyed()) return;
-      if (this.adapter != null) this.adapter.notifyDataSetChanged();
+      if (this.dragRows != null) this.dragReload = true;
+      else if (this.adapter != null) this.adapter.notifyDataSetChanged();
       if (this.openDispatchAdapter != null) this.openDispatchAdapter.notifyDataSetChanged();
       if (this.otherDevicesAdapter != null) this.otherDevicesAdapter.notifyDataSetChanged();
       QueueAdapter gm = this.guidedMyQueueAdapterRef != null ? this.guidedMyQueueAdapterRef.get() : null;
@@ -426,6 +451,18 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       }
    };
+   /** Pesan depot baru tiba saat antrean terbuka. */
+   private final BroadcastReceiver adminMsgReceiver = new BroadcastReceiver() {
+      public void onReceive(Context context, Intent intent) {
+         DeliveryQueueActivity.this.bindDepotNotice();
+      }
+   };
+   /** Pesan lengkap yang dibuka dari kartunya. */
+   @Nullable
+   private AlertDialog depotNoticeDialog;
+   /** Pesan yang sedang tampil di kartu dan sejak kapan (elapsedRealtime). */
+   private String depotNoticeKey = "";
+   private long depotNoticeSince;
    /** 📥 Galon kembali wajib: kandidat di HP ini (belum ditanyakan hari ini) dan janji hari ini (id order → potongan poin). */
    private List<PickupNearbyLogic.Candidate> dutyCandidates = new ArrayList<>();
    private int dutyRadiusM;
@@ -608,24 +645,35 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       (new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(0, 0) {
          public boolean isLongPressDragEnabled() {
-            // Urutan rit selalu dari server (runStops), geseran hanya tampilan: kartu bernomor tak boleh menyesatkan.
-            return DeliveryQueueActivity.this.isRunning() && !DeliveryQueueActivity.this.newQueueUi;
+            return DeliveryQueueActivity.this.canDragRun();
          }
 
          public int getMovementFlags(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
-            return !DeliveryQueueActivity.this.isRunning() ? 0 : makeMovementFlags(3, 0);
+            return !DeliveryQueueActivity.this.canDragRun() ? 0 : makeMovementFlags(3, 0);
+         }
+
+         public void onSelectedChanged(@Nullable RecyclerView.ViewHolder vh, int actionState) {
+            super.onSelectedChanged(vh, actionState);
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) DeliveryQueueActivity.this.beginRunDrag();
+            else DeliveryQueueActivity.this.dragTouching = false;
+         }
+
+         public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
+            super.clearView(rv, vh);
+            // Bisa dipanggil di tengah penataan daftar; kartu lain bisa sudah mulai digeser lagi saat ini.
+            rv.post(() -> {
+               if (!DeliveryQueueActivity.this.dragTouching) DeliveryQueueActivity.this.endRunDrag();
+            });
          }
 
          public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh, @NonNull RecyclerView.ViewHolder target) {
             int from = vh.getBindingAdapterPosition();
             int to = target.getBindingAdapterPosition();
-            if (from != -1 && to != -1) {
-               DeliveryQueueActivity.this.moveRunningStop(from, to);
-               DeliveryQueueActivity.this.adapter.notifyItemMoved(from, to);
-               return true;
-            } else {
+            if (DeliveryQueueActivity.this.dragRows == null || !RunOrderLogic.move(DeliveryQueueActivity.this.dragRows, from, to)) {
                return false;
             }
+            DeliveryQueueActivity.this.adapter.notifyItemMoved(from, to);
+            return true;
          }
 
          public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
@@ -800,6 +848,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       this.runningIds.clear();
       this.runningIds.addAll(sdao.getDeliveryRunningTrxIds());
       this.sejalurOrder = SejalurPlanLogic.decodeOrder(sdao.getSejalurOrder());
+      this.runManual = sdao.getRunManual();
       View strategyHeader = this.findViewById(id.strategyHeader);
       if (strategyHeader != null) {
          strategyHeader.setOnClickListener((v) -> this.toggleStrategyCollapsed());
@@ -816,12 +865,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       View btnJalankanRit = this.findViewById(id.btnJalankanRit);
       if (btnJalankanRit != null) {
          btnJalankanRit.setOnClickListener((v) -> {
-            Runnable go = () -> {
-               if (this.strategyPage > 0) this.confirmStartTripKhusus();
-               else this.runStrategyTrip();
-            };
-            if (this.isRunning()) go.run();
-            else this.askAutoAddNewOrders(go);
+            if (this.strategyPage > 0) this.confirmStartTripKhusus();
+            else this.runStrategyTrip(null);
          });
       }
 
@@ -829,7 +874,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (btnBroadcast != null) btnBroadcast.setOnClickListener((v) -> this.showBroadcastMasalah());
       View btnRefreshRit = this.findViewById(id.btnRefreshRit);
       if (btnRefreshRit != null) {
-         btnRefreshRit.setOnClickListener((v) -> this.refreshRit(v, null));
+         btnRefreshRit.setOnClickListener((v) -> this.refreshRit(v, null, false, null));
       }
       this.setupStrategySwipe();
       if (this.newQueueUi) this.setupNewQueueTools();
@@ -914,36 +959,40 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    /**
     * 🔄 di header saat rit berjalan: susun ulang HANYA pemberhentian rit ini dari posisi sekarang.
     *
+    * @param quiet     dipanggil sendiri oleh HP, bukan ditekan kurir ({@link #sendRefreshRit})
     * @param onSuccess dijalankan (UI thread) hanya bila server BENAR-BENAR menulis urutan baru — gagal /
     *                  tak terkirim → keadaan HP dibiarkan apa adanya
     */
-   private void refreshRunRoute(View btn, @Nullable Runnable onSuccess) {
+   private void refreshRunRoute(View btn, boolean quiet, @Nullable Runnable onSuccess) {
       List<String> uuids = new ArrayList<>();
       for (Transaction t : this.runStops()) {
          String u = this.dao.getSyncUuidById(t.getId());
          if (u != null && !u.isEmpty()) uuids.add(u);
       }
       if (uuids.size() < 2) {
-         Toast.makeText(this, uuids.isEmpty() ? "Order rit ini belum tersinkron ke server." : "Rit ini hanya satu pemberhentian.", 0).show();
+         if (!quiet) Toast.makeText(this, uuids.isEmpty() ? "Order rit ini belum tersinkron ke server." : "Rit ini hanya satu pemberhentian.", 0).show();
          return;
       }
-      this.refreshRit(btn, uuids, onSuccess);
+      this.refreshRit(btn, uuids, quiet, onSuccess);
    }
 
    /** @param onlyUuids null = seluruh antrean (Refresh RIT); isi = hanya pemberhentian rit berjalan. */
-   private void refreshRit(View btn, @Nullable List<String> onlyUuids) {
-      this.refreshRit(btn, onlyUuids, null);
-   }
-
-   private void refreshRit(View btn, @Nullable List<String> onlyUuids, @Nullable Runnable onSuccess) {
+   private void refreshRit(View btn, @Nullable List<String> onlyUuids, boolean quiet, @Nullable Runnable onSuccess) {
       SyncSettings cfg = this.syncCfg();
       if (!cfg.isEnrolled()) {
          Toast.makeText(this, "Perangkat belum terhubung ke server.", 1).show();
          return;
       }
       btn.setEnabled(false);
-      Toast.makeText(this, "Menghitung rute terpendek dari posisi Anda…", 0).show();
-      this.currentFixForRit((loc) -> this.sendRefreshRit(btn, cfg, loc, onlyUuids, onSuccess));
+      if (!quiet) Toast.makeText(this, "Menghitung rute terpendek dari posisi Anda…", 0).show();
+      final long manualAt = this.runManualAt();
+      this.currentFixForRit((loc) -> {
+         if (this.runManualAt() != manualAt) {
+            btn.setEnabled(true);   // digeser lagi selama menunggu GPS: geseran itu yang terakhir
+            return;
+         }
+         this.sendRefreshRit(btn, cfg, loc, onlyUuids, manualAt, quiet, onSuccess);
+      });
    }
 
    /** Posisi sekarang: fix terakhir yang masih segar, else tunggu satu fix baru (maks 8 dtk), else null. */
@@ -999,11 +1048,18 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }, RIT_FIX_TIMEOUT_MS);
    }
 
+   /**
+    * @param manualAt versi urutan kurir ({@link #runManual}) yang dilepas bila berhasil; 0 = tak ada
+    * @param quiet    bukan kurir yang menekan: hasilnya toast, dialog hanya bila ada batas antar yang terlewat, dan
+    *                 "terlalu sering" (429) didiamkan
+    */
    private void sendRefreshRit(View btn, SyncSettings cfg, @Nullable Location loc, @Nullable List<String> onlyUuids,
-                               @Nullable Runnable onSuccess) {
+                               long manualAt, boolean quiet, @Nullable Runnable onSuccess) {
       (new Thread(() -> {
          String okMsg = null;
          String errMsg = null;
+         boolean late = false;
+         final List<String[]> warned = new ArrayList<>();
          try {
             JSONObject body = new JSONObject();
             if (loc != null) {
@@ -1011,27 +1067,52 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                body.put("lng", loc.getLongitude());
             }
             if (onlyUuids != null) body.put("uuids", new JSONArray(onlyUuids));
-            JSONObject r = (new SyncApi(cfg)).optimizeRoute(body);
-            okMsg = r.optString("message", "Rute disusun ulang.");
+            synchronized (RUN_ORDER_NET) {
+               JSONObject r = (new SyncApi(cfg)).optimizeRoute(body);
+               okMsg = r.optString("message", "Rute disusun ulang.");
+               JSONArray warnings = r.optJSONArray("deadline_warnings");
+               for (int i = 0; warnings != null && i < warnings.length(); i++) {
+                  JSONObject w = warnings.optJSONObject(i);
+                  String text = w != null ? w.optString("text", "").trim() : "";
+                  if (!text.isEmpty() && !okMsg.contains(text)) okMsg += "\n\n" + text;
+                  late = true;
+               }
+               warned.addAll(warningRows(warnings));
+               if (manualAt > 0L) {
+                  // Di sini, bukan di utas UI: layar bisa sudah tertutup, dan kiriman geseran yang mengantre harus batal.
+                  List<String> order = new ArrayList<>();
+                  JSONArray o = r.optJSONArray("order");
+                  for (int i = 0; o != null && i < o.length(); i++) order.add(o.optString(i));
+                  this.dao.releaseRunManual(manualAt, order);
+               }
+            }
          } catch (SyncApi.SyncException se) {
             try { errMsg = (new JSONObject(se.body)).optString("message", null); } catch (Exception ignored) {}
             if (errMsg == null) errMsg = "Gagal menyusun rute (kode " + se.code + ").";
+            if (quiet && se.code == 429) errMsg = "";
          } catch (Exception e) {
             errMsg = "Gagal menyusun rute — periksa koneksi internet.";
          }
          final String fOk = okMsg;
          final String fErr = errMsg;
+         final boolean asToast = quiet && !late;
          this.runOnUiThread(() -> {
             if (this.isFinishing() || this.isDestroyed()) return;
             btn.setEnabled(true);
             if (fOk != null) {
                if (onSuccess != null) onSuccess.run();
-               // Pesan (jumlah rit, km, hemat berapa) cukup panjang untuk toast → dialog singkat.
-               (new AlertDialog.Builder(this)).setTitle("🔄 Rit Diperbarui").setMessage(fOk)
-                       .setPositiveButton("OK", (DialogInterface.OnClickListener) null).show();
+               if (manualAt > 0L) this.loadData();   // ✋ dilepas → rute otomatis langsung tampil
+               // Kurir menggeser kartu selagi rutenya dihitung: urutannya yang dipakai, jadi kabar ini tak berlaku.
+               boolean ownOrder = (new SettingsDao(DatabaseHelper.getInstance(this))).getRunManual() != null;
+               if (!ownOrder && (asToast || this.dragRows != null)) Toast.makeText(this, fOk, 1).show();   // dialog akan melepas kartunya
+               // Pesan (jumlah rit, km, hemat berapa) cukup panjang untuk toast → dialog singkat. Peringatannya dianggap terbaca
+               // baru saat ditutup: navigasi bisa selesai menghitung lebih dulu dan Maps menutupi dialog ini.
+               else if (!ownOrder) (new AlertDialog.Builder(this)).setTitle("🔄 Rit Diperbarui").setMessage(fOk)
+                       .setPositiveButton("OK", (DialogInterface.OnClickListener) null)
+                       .setOnDismissListener((d) -> { for (String[] w : warned) this.navWarned.add(w[0]); }).show();
                // Urutan baru (delivery_seq) tiba lewat pull → syncedReceiver memuat ulang daftar.
                SyncScheduler.syncNow(this.getApplicationContext());
-            } else {
+            } else if (!fErr.isEmpty()) {
                Toast.makeText(this, fErr, 1).show();
             }
          });
@@ -1159,7 +1240,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          this.releaseOutsideWilayah();
          return true;
       } else if (item.getItemId() == id.action_take_wilayah) {
-         this.showTakeWilayahDialog();
+         this.showTakeWilayahDialog(false);
          return true;
       } else if (item.getItemId() == id.action_kirim_sejalur) {
          this.startKirimSejalur();
@@ -1184,11 +1265,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * diambil alih ke Antrean Saya (server: DeliveryWilayahTake). Penjualan default dicentang, Ambil
     * Galon Saja tidak — sama dengan dialog ▶.
     */
-   /** Dialog Ambil Antrean dibuka dari "➕ Tambah ke Rit": hasilnya (termasuk Antrian Saya yang belum ikut rit)
-    *  langsung dimasukkan ke rit berjalan. */
-   private boolean takeForRun = false;
-
-   private void showTakeWilayahDialog() {
+   /** @param wantRun dibuka dari "➕ Tambah ke Rit": hasilnya (termasuk Antrian Saya yang belum ikut rit) langsung
+    *                 dimasukkan ke rit berjalan. Parameter, bukan field: penanda yang tertinggal sesudah gagal memuat
+    *                 dulu membuat Ambil Antrean biasa ikut terbaca sebagai tambah ke rit. */
+   private void showTakeWilayahDialog(boolean wantRun) {
       SyncSettings cfg = this.syncCfg();
       if (!cfg.isEnrolled()) {
          Toast.makeText(this, "Perangkat belum terhubung ke server.", Toast.LENGTH_LONG).show();
@@ -1204,15 +1284,19 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       wait.show();
       (new Thread(() -> {
          JSONArray zones = null;
+         JSONObject deadline = null;
          String err = null;
          try {
-            zones = (new SyncApi(cfg)).deliveryWilayah().optJSONArray("wilayah");
+            JSONObject r = (new SyncApi(cfg)).deliveryWilayah();
+            zones = r.optJSONArray("wilayah");
+            deadline = r.optJSONObject("deadline");
          } catch (SyncApi.SyncException se) {
             err = se.serverMessage();
          } catch (Exception e) {
             err = "Gagal memuat wilayah — periksa koneksi internet.";
          }
          final JSONArray fz = zones;
+         final JSONObject fd = deadline;
          final String fe = err;
          this.runOnUiThread(() -> {
             try { wait.dismiss(); } catch (Exception ignored) {}
@@ -1221,7 +1305,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                Toast.makeText(this, fe != null && !fe.isEmpty() ? fe : "Gagal memuat wilayah.", Toast.LENGTH_LONG).show();
                return;
             }
-            this.askAddOrReplaceThenTake(fz);
+            this.askAddOrReplaceThenTake(fz, fd, wantRun);
          });
       })).start();
    }
@@ -1235,10 +1319,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * dilepas jadi Pesanan Terbuka). Pelepasan baru dijalankan setelah pengambilan BERHASIL, jadi membatalkan dialog
     * Ambil Antrean / gagal mengambil tak pernah mengosongkan antrean. Order yang sedang dijalankan di rit tak ikut dilepas.
     */
-   private void askAddOrReplaceThenTake(JSONArray zones) {
+   private void askAddOrReplaceThenTake(JSONArray zones, @Nullable JSONObject deadline, boolean wantRun) {
       this.releaseAfterTake = null;
-      if (this.takeForRun && this.isRunning()) {
-         this.renderTakeQueueDialog(zones);
+      if (wantRun && this.isRunning()) {
+         this.renderTakeQueueDialog(zones, deadline, true);
          return;
       }
       List<Transaction> scope = this.adapter != null && this.adapter.data != null ? this.adapter.data : new ArrayList<>();
@@ -1249,7 +1333,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          if (t != null && !running.contains(t.getId()) && "PENDING".equals(t.getDeliveryStatus())) mine.add(t);
       }
       if (mine.isEmpty()) {
-         this.renderTakeQueueDialog(zones);
+         this.renderTakeQueueDialog(zones, deadline, false);
          return;
       }
       (new AlertDialog.Builder(this)).setTitle("Antrean Saya masih berisi " + mine.size() + " order")
@@ -1257,10 +1341,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   + "➕ TAMBAHKAN — order baru ditambahkan, antrean saya tetap.\n"
                   + "🔄 UBAH — setelah order baru berhasil diambil, antrean saya di bawah ini dilepas jadi PESANAN TERBUKA (perangkat mana pun bisa mengklaimnya).\n\n"
                   + this.numberedNames(mine))
-            .setPositiveButton("➕ Tambahkan", (d, w) -> this.renderTakeQueueDialog(zones))
+            .setPositiveButton("➕ Tambahkan", (d, w) -> this.renderTakeQueueDialog(zones, deadline, false))
             .setNeutralButton("🔄 Ubah", (d, w) -> {
                this.releaseAfterTake = mine;
-               this.renderTakeQueueDialog(zones);
+               this.renderTakeQueueDialog(zones, deadline, false);
             })
             .setNegativeButton("Batal", (DialogInterface.OnClickListener) null).show();
    }
@@ -1275,6 +1359,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    /** Isi dialog Ambil Antrean dengan sisa target: total galon dan jumlah per produk. */
    private java.util.function.BiConsumer<Integer, Map<String, Integer>> takeFillRemaining;
+   /** Jumlah di pilihan ⏰ dihitung saat dialog dimuat; sesudah ada yang terambil angkanya basi → dibuang dari label. */
+   private Runnable takeForgetCount;
    /** Baris Cek Order yang dicentang, dasar hitung galon per produk yang terambil. */
    private List<JSONObject> takePickedRows = new ArrayList<>();
 
@@ -1329,7 +1415,21 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (this.takeDialog != null && !this.isFinishing() && !this.isDestroyed()) this.takeDialog.show();
    }
 
-   private void renderTakeQueueDialog(JSONArray zones) {
+   /**
+    * Label pilihan ⏰ di Ambil Antrean. {@code deadline} = {@code {other:{promise,target,galon}, mine:{…}}} dari server:
+    * other = perangkat lain + Pesanan Terbuka, mine = antrean sendiri yang belum jalan (hanya ikut di Tambah ke Rit).
+    * Server lama tak mengirimnya → label tanpa jumlah.
+    */
+   private static String takeDeadlineLabel(@Nullable JSONObject deadline, boolean forRun) {
+      JSONObject other = deadline != null ? deadline.optJSONObject("other") : null;
+      if (other == null) return DeadlineText.TAKE_LABEL;
+      JSONObject mine = forRun ? deadline.optJSONObject("mine") : null;
+      return DeadlineText.takeLabel(other.optInt("promise", 0) + (mine != null ? mine.optInt("promise", 0) : 0),
+            other.optInt("target", 0) + (mine != null ? mine.optInt("target", 0) : 0));
+   }
+
+   private void renderTakeQueueDialog(JSONArray zones, @Nullable JSONObject deadline, boolean wantRun) {
+      final boolean forRun = wantRun && this.isRunning();
       int pad = this.dp(20f);
       LinearLayout box = new LinearLayout(this);
       box.setOrientation(LinearLayout.VERTICAL);
@@ -1344,6 +1444,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       final android.widget.RadioButton rbOpen = new android.widget.RadioButton(this);
       rbOpen.setText("📢 Pesanan Terbuka");
       rbOpen.setId(View.generateViewId());
+      // ⏰ dan 🚰 hari ini (semua wilayah + Pesanan Terbuka), jam berangkat terdekat dulu. Pertama supaya terlihat, tapi tidak
+      // tercentang sendiri: pilihan ini juga mengambil dari antrean kurir lain.
+      final android.widget.RadioButton rbDeadline = new android.widget.RadioButton(this);
+      rbDeadline.setText(takeDeadlineLabel(deadline, forRun));
+      rbDeadline.setId(View.generateViewId());
+      this.takeForgetCount = () -> rbDeadline.setText(DeadlineText.TAKE_LABEL);
+      rg.addView(rbDeadline);
       rg.addView(rbMine);
       rg.addView(rbCustom);
       // Setelan Custom ada di popup sendiri; di sini cukup ringkasannya.
@@ -1369,11 +1476,6 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       rbOldest.setText("⏳ Umur Tertua (semua wilayah + Pesanan Terbuka)");
       rbOldest.setId(View.generateViewId());
       rg.addView(rbOldest);
-      // ⏰ Order berbatas waktu HARI INI (semua wilayah + Pesanan Terbuka), deadline terdekat dulu.
-      final android.widget.RadioButton rbDeadline = new android.widget.RadioButton(this);
-      rbDeadline.setText("⏰ Batas waktu hari ini (deadline terdekat dulu)");
-      rbDeadline.setId(View.generateViewId());
-      rg.addView(rbDeadline);
       box.addView(rg);
       // Umur Tertua: zona yang disapu — bawaan SEMUA tercentang (Pesanan Terbuka selalu ikut).
       final LinearLayout oldest = new LinearLayout(this);
@@ -1600,8 +1702,6 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       ScrollView sv = new ScrollView(this);
       sv.addView(box);
-      final boolean forRun = this.takeForRun && this.isRunning();
-      this.takeForRun = false;
       if (forRun) {
          // Sisa muatan rit berjalan sebagai batas galon bawaan.
          int left = maxLoad > 0 ? Math.max(0, maxLoad - this.runLoadGalon()) : 0;
@@ -1751,9 +1851,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    /** Total galon (non ambil-saja) di rit yang sedang berjalan. */
    private int runLoadGalon() {
-      int g = 0;
-      for (Transaction t : this.runStops()) if (t != null && !DeliveryPlanner.isPickupOnly(t)) g += Math.max(0, t.getJumlahGalon());
-      return g;
+      return RunLoadLogic.load(this.runStops());
    }
 
    /**
@@ -1770,6 +1868,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          JSONArray cands = null;
          String err = null;
          boolean legacy = false;
+         int notFit = 0;
          try {
             JSONObject pb = new JSONObject(body.toString());
             pb.remove("_for_run");
@@ -1777,6 +1876,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             JSONObject r = (new SyncApi(cfg)).takeQueue(pb);
             cands = r.optJSONArray("candidates");
             legacy = cands == null;
+            notFit = r.optInt("not_fit", 0);   // server lama tak mengirimnya
          } catch (SyncApi.SyncException se) {
             String m = se.serverMessage();
             err = m != null && !m.isEmpty() ? m : "Gagal memuat daftar (kode " + se.code + ").";
@@ -1786,6 +1886,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          final JSONArray fc = cands;
          final String fe = err;
          final boolean fl = legacy;
+         final int fn = notFit;
          this.runOnUiThread(() -> {
             try { wait.dismiss(); } catch (Exception ignored) {}
             if (this.isFinishing() || this.isDestroyed()) return;
@@ -1802,12 +1903,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                this.loadOtherDevices();
                return;
             }
-            this.showTakePreview(body, fc);
+            this.showTakePreview(body, fc, fn);
          });
       })).start();
    }
 
-   private void showTakePreview(JSONObject body, JSONArray cands) {
+   /** @param notFit pesanan yang cocok tapi dilewati server karena batas galonnya */
+   private void showTakePreview(JSONObject body, JSONArray cands, int notFit) {
       int pad = this.dp(16f);
       LinearLayout box = new LinearLayout(this);
       box.setOrientation(LinearLayout.VERTICAL);
@@ -1820,6 +1922,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       pinned.setOrientation(LinearLayout.VERTICAL);
       pinned.setPadding(pad, this.dp(4f), pad, this.dp(6f));
       pinned.addView(sum);
+      String left = com.crowja.damiupos.util.TakeRemainder.notFitLine(notFit, body.optInt("max_galon", 0));
+      if (!left.isEmpty()) pinned.addView(this.sheetText(left, 13f, SejalurFlow.C_DANGER));
       final LinearLayout totals = new LinearLayout(this);
       totals.setOrientation(LinearLayout.HORIZONTAL);
       android.widget.HorizontalScrollView totalsScroll = new android.widget.HorizontalScrollView(this);
@@ -1864,6 +1968,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                if (rem < 0) sb.append(" (lewat)");
                else sb.append(" · sisa ").append(rem / 3600 > 0 ? (rem / 3600) + "j " : "").append((rem % 3600) / 60).append("m");
             }
+         } else {
+            JSONObject target = c.optJSONObject("air_habis");   // 🚰 target depot: tanpa hitung mundur, bukan janji
+            if (target != null) sb.append(DeadlineText.previewTarget(target.optString("label"), !"later".equals(target.optString("day"))));
          }
          if ("mine".equals(src)) sb.append(" · Antrian Saya");
          else if ("open".equals(src)) sb.append(" · 📢 Terbuka");
@@ -2038,7 +2145,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             try { wait.dismiss(); } catch (Exception ignored) {}
             if (this.isFinishing() || this.isDestroyed()) return;
             Toast.makeText(this, fm, Toast.LENGTH_LONG).show();
-            if (fok) this.offerTakeMore(body, uuids, galonF);
+            if (fok) {
+               if (this.takeForgetCount != null) this.takeForgetCount.run();
+               this.offerTakeMore(body, uuids, galonF);
+            }
             // Tambah ke Rit: order diserap ke rit berjalan begitu barisnya ada di HP (pola pending-uuid).
             if (fok && forRun && !uuids.isEmpty()) {
                (new SettingsDao(DatabaseHelper.getInstance(this))).addDeliveryRunPendingUuids(uuids);
@@ -2892,6 +3002,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    protected void onResume() {
       super.onResume();
       if (this.applyGuidedToggle()) return;
+      this.bindDepotNotice();
       ArmadaPicker.askIfNeeded(this);   // HP Pengiriman Terpandu tak pernah singgah di beranda
       if (this.dataGateTrxId > 0L) this.findViewById(android.R.id.content).post(this::resumeDataGate);
       SettingsDao lateCfg = new SettingsDao(DatabaseHelper.getInstance(this));
@@ -2932,11 +3043,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       } else {
          this.registerReceiver(this.syncedReceiver, f);
       }
+      com.crowja.damiupos.util.ForegroundDuties.registerAdminMessageReceiver(this, this.adminMsgReceiver);
 
    }
 
    protected void onPause() {
       super.onPause();
+      this.endRunDrag();   // layar tertutup di tengah geseran: lepasnya tak pernah sampai
       DestAreaCache.removeListener(this.destAreaRefresh);
       ClaimRequests.removeListener(this.claimRequestRefresh);
       // Layar tak tampil → hentikan semua kedip (dulu terus berjalan di latar = HP panas).
@@ -2951,6 +3064,57 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       } catch (Exception var2) {
       }
 
+      try {
+         this.unregisterReceiver(this.adminMsgReceiver);
+      } catch (Exception ignored) {
+      }
+
+   }
+
+   /**
+    * Kartu pesan depot di atas tab: yang terbaru, sampai ditekan OK (di sini atau di Beranda). Kartu, bukan popup: beberapa alur
+    * antar menunggu sampai tak ada dialog di layar. Ketuk kartunya → semua pesan lengkap.
+    */
+   private void bindDepotNotice() {
+      View card = this.findViewById(id.depotNotice);
+      if (card == null || this.isFinishing() || this.isDestroyed()) return;
+      SettingsDao settings = new SettingsDao(DatabaseHelper.getInstance(this));
+      if (this.isRunning()) settings.dropPendingAdminMessages(DepotNotices::isFirstLoad);   // ritnya sudah jalan
+      List<DepotNotices.Notice> list = settings.getPendingAdminMessages();
+      if (list.isEmpty()) {
+         this.depotNoticeKey = "";
+         card.setVisibility(View.GONE);
+         return;
+      }
+      final DepotNotices.Notice n = list.get(0);
+      String key = n.title + "\n" + n.body;
+      if (!key.equals(this.depotNoticeKey)) {
+         this.depotNoticeKey = key;
+         this.depotNoticeSince = android.os.SystemClock.elapsedRealtime();
+      }
+      ((TextView)this.findViewById(id.tvDepotNoticeTitle)).setText(n.title.isEmpty() ? "Pesan dari Admin" : n.title);
+      TextView body = this.findViewById(id.tvDepotNoticeBody);
+      body.setText(n.body);
+      body.setVisibility(n.body.isEmpty() ? View.GONE : View.VISIBLE);
+      TextView footer = this.findViewById(id.tvDepotNoticeFooter);
+      footer.setText(DepotNotices.footer(n, list.size(), false, System.currentTimeMillis()));
+      card.setVisibility(View.VISIBLE);
+      // Terpotong atau tidak baru diketahui sesudah tertata; kartunya bisa sudah berganti pesan saat itu.
+      body.post(() -> {
+         android.text.Layout l = body.getLayout();
+         if (!key.equals(this.depotNoticeKey) || l == null || l.getLineCount() == 0) return;
+         if (l.getEllipsisCount(l.getLineCount() - 1) > 0) {
+            footer.setText(DepotNotices.footer(n, list.size(), true, System.currentTimeMillis()));
+         }
+      });
+      card.setOnClickListener((v) -> this.depotNoticeDialog = com.crowja.damiupos.util.ForegroundDuties.showPendingAdminMessage(
+            this, settings, this.depotNoticeDialog, this::bindDepotNotice));
+      this.findViewById(id.btnDepotNoticeOk).setOnClickListener((v) -> {
+         // Pesan berganti tepat di bawah jari (OK diketuk dua kali, atau pesan baru baru saja tiba): belum sempat dibaca.
+         if (android.os.SystemClock.elapsedRealtime() - this.depotNoticeSince < 700L) return;
+         settings.removePendingAdminMessages(java.util.Collections.singletonList(n));
+         this.bindDepotNotice();
+      });
    }
 
    private void ensureContactsForMine(List<Transaction> mine) {
@@ -5678,6 +5842,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                } else if (first.overflow) {
                   muat = muat + "\n⚠️ Order ini sendiri melebihi muatan max.";
                }
+               TripLoadHint hint = TripLoadHint.of(first.stops, maxLoad, depot[0], depot[1], now);
+               if (!hint.line.isEmpty()) muat = muat + "\n" + hint.line;
+               if (!hint.warning.isEmpty()) muat = muat + "\n" + hint.warning;
                muat = muat + deadlineRiskLines(trips, depot, now);
 
                ((TextView)this.findViewById(id.tvStrategySummary)).setText(muat);
@@ -6440,13 +6607,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       long firstDepart = now + DeliveryPlanner.DL_LOAD_MIN * 60000L;
       for (DeliveryPlanner.DeadlineRisk r : DeliveryPlanner.deadlineRisks(trips, depot[0], depot[1], firstDepart, now)) {
          String name = safe(r.order.getCustomerName());
-         String due = hmMillis(r.dueMs);
+         boolean target = r.order.isDeliveryDueTarget();
          if (DeliveryPlanner.RISK_LATE.equals(r.status)) {
-            sb.append("\n⚠️ ").append(name).append(" (batas ").append(due).append(") di rit ").append(r.trip)
-                  .append(" diperkirakan terlambat — bawa lebih awal.");
+            sb.append('\n').append(DeadlineText.lateLine(target, name, r.dueMs, r.trip));
          } else if (DeliveryPlanner.RISK_LAST_SAFE.equals(r.status) && r.trip == 1) {
-            sb.append("\n⏰ Rit 1 rit terakhir yang aman untuk ").append(name).append(" (batas ").append(due)
-                  .append(") — muat sekarang.");
+            sb.append('\n').append(DeadlineText.lastSafeLine(target, name, r.dueMs));
          }
       }
       return sb.toString();
@@ -6537,11 +6702,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return sb.toString();
    }
 
-   /** Awalan nama di daftar pemberhentian rit: "⏰10:00 " untuk order ber-Batas Antar aktif (menggantikan
+   /** Awalan nama di daftar pemberhentian rit: "⏰10:00 " / "🚰10:10 " untuk order ber-Batas Antar aktif (menggantikan
     *  "⚡ " — order itu memang selalu ⚡ juga), "⚡ " untuk prioritas lain, kosong untuk order biasa. */
    private static String stopPrefix(Transaction s) {
-      if (DeliveryPlanner.deadlineActive(s, System.currentTimeMillis())) return "⏰" + Ts.hm(s.getDeliveryDueAt()) + " ";
-      return DeliveryPlanner.isPriority(s) ? "⚡ " : "";
+      return DeadlineText.prefix(s, System.currentTimeMillis());
    }
 
    private String tripLines(DeliveryPlanner.Trip t, int max) {
@@ -6568,7 +6732,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    private void showFullStrategy() {
       if (this.strategyTrips != null && !this.strategyTrips.isEmpty()) {
          StringBuilder sb = new StringBuilder();
-         int maxLoad = this.syncCfg().getMaxLoad();
+         SyncSettings cfg = this.syncCfg();
+         int maxLoad = cfg.getMaxLoad();
+         double[] depot = branchCenter(cfg);
+         long now = System.currentTimeMillis();
 
          for(DeliveryPlanner.Trip t : this.strategyTrips) {
             if (sb.length() > 0) {
@@ -6578,6 +6745,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             String load = this.tripLoadText(t);
             sb.append("▶ RIT ").append(t.n).append(" — ").append(t.galon).append(" galon").append(maxLoad > 0 ? " / " + maxLoad : "").append(t.overflow ? "  ⚠️ melebihi muatan" : "").append('\n');
             if (!load.isEmpty()) sb.append("📦 Muat: ").append(load).append('\n');
+            TripLoadHint hint = TripLoadHint.of(t.stops, maxLoad, depot[0], depot[1], now);
+            if (!hint.line.isEmpty()) sb.append(hint.line).append('\n');
             sb.append(this.tripLines(t, 0));
          }
 
@@ -6619,6 +6788,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    private void applyList(List<Transaction> list) {
+      if (this.dragRows != null) {
+         this.dragReload = true;   // dimuat ulang begitu kartunya dilepas (endRunDrag)
+         return;
+      }
       this.consumeFailResult();
       if (this.isRunning()) {
          HashSet<Long> alive = new HashSet();
@@ -6658,9 +6831,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
       // 🛣️ Kirim Sejalur DULUAN: rencananya bisa MEMULAI rit (absorbPendingRunAdds membuang titipan bila
       // tak ada rit berjalan) dan menyerap sendiri order sejalur yang baru tersinkron — tanpa reroute otomatis.
+      if (!this.isRunning()) this.clearRunManual();   // rit habis selagi layar tertutup
       boolean sejalurAdded = this.absorbSejalurPlan(list);
       boolean absorbed = this.absorbPendingRunAdds(list);
       if (this.autoAddNewOrders(list)) absorbed = true;
+      this.syncRunManual(list);
       List<Transaction> ordered = this.buildStrategyOrderedList(list);
       this.adapter.setData(ordered);
       this.renderStrategy(ordered);
@@ -6717,7 +6892,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          List<Transaction> running = new ArrayList<>();
          List<Transaction> waiting = new ArrayList<>();
          for (Transaction t : ordered) (this.runningIds.contains(t.getId()) ? running : waiting).add(t);
-         ordered = new ArrayList<>(this.sejalurOrdered(DeliveryPlanner.runRouteOrder(running)));
+         ordered = new ArrayList<>(this.runOrdered(DeliveryPlanner.runRouteOrder(running)));
          ordered.addAll(waiting);
       }
       ordered.addAll(voidPending);
@@ -6826,14 +7001,18 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     *  else kuning tua. Teks putih lewat chipTextColor — kontras ≥4,5:1 untuk keduanya. */
    private static final int DEADLINE_CHIP_BG = 0xFF92400E;
    private static final int DEADLINE_CHIP_URGENT_BG = 0xFFB71C1C;
+   /** 🚰 Target air habis: biru tetap, tidak pernah merah (bukan janji ke pelanggan). */
+   private static final int TARGET_CHIP_BG = 0xFF075985;
 
    /**
-    * Kapsul "⏰ 10:00 · brkt ≤09:31" kartu Antrian Saya bila order ber-Batas Antar aktif, else GONE (tiap
-    * bind menyetel visibilitas → aman untuk kartu daur ulang, juga saat tripSlugs kosong). Barisnya
+    * Kapsul "⏰ 10:00 · brkt ≤09:31" atau "🚰 Air habis · target 10:10 · brkt ≤09:31" ({@link DeadlineText#badge}) di kartu
+    * Antrian Saya, Perangkat Lain, Pesanan Terbuka, Antrean Lain (terpandu), dan Lihat Antrian Perangkat Lain bila order
+    * ber-Batas Antar aktif, else GONE (tiap bind menyetel visibilitas, teks, dan warna → aman untuk kartu daur ulang). Barisnya
     * SENDIRI (tvDeadline), bukan chip di belakang kapsul produk: baris chip satu baris tanpa gulir, jadi
     * chip paling belakang dipotong "…" — justru jam berangkatnya yang hilang.
     */
-   private void bindDeadlineBadge(TextView tv, Transaction t) {
+   static void bindDeadlineBadge(TextView tv, Transaction t) {
+      if (tv == null) return;
       long now = System.currentTimeMillis();
       if (t.isBeforeNotBefore(now)) {
          // ⏳ Kirim mulai (permintaan pelanggan) belum tiba — merah: JANGAN diantar dulu.
@@ -6848,16 +7027,30 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          return;
       }
       long by = DeliveryPlanner.deadlineRankMillis(t);
-      int bg = now >= by - 10 * 60000L ? DEADLINE_CHIP_URGENT_BG : DEADLINE_CHIP_BG;
-      tv.setText("⏰ " + Ts.hm(t.getDeliveryDueAt()) + " · brkt ≤" + hmMillis(by));
+      boolean target = t.isDeliveryDueTarget();
+      int bg = target ? TARGET_CHIP_BG : DeadlineText.urgent(false, by, now) ? DEADLINE_CHIP_URGENT_BG : DEADLINE_CHIP_BG;
+      tv.setText(DeadlineText.badge(target, DeliveryPlanner.dueMillis(t), by));
       tv.setTextColor(chipTextColor(bg));
       tv.setBackgroundTintList(android.content.res.ColorStateList.valueOf(bg));
       tv.setVisibility(View.VISIBLE);
    }
 
-   /** Epoch ms → "HH:mm" waktu lokal. */
-   private static String hmMillis(long ms) {
-      return new SimpleDateFormat("HH:mm", Locale.US).format(new Date(ms));
+   /**
+    * Baris JSON antrean perangkat lain (Reports::shapeQueueRow) → Transaction sementara berisi kolom yang dibaca
+    * {@link #bindDeadlineBadge} saja, supaya aturan "batas aktif"-nya sama persis dengan Antrian Saya. Kunci yang tak ada
+    * (server lama) = tanpa lencana.
+    */
+   static Transaction deadlineView(JSONObject q) {
+      Transaction t = new Transaction();
+      t.setType(q.optBoolean("pickup_only", false) ? Transaction.TYPE_KEMBALI : Transaction.TYPE_JUAL);
+      t.setPriorityLevel(q.optInt("order_priority_level", 0));
+      t.setDeliveryDueAt(strJson(q, "delivery_due_at"));
+      t.setDeliveryDepartBy(strJson(q, "delivery_depart_by"));
+      t.setDeliveryDueTarget(!q.isNull("air_habis"));
+      JSONObject nb = q.optJSONObject("not_before");
+      long ts = nb != null ? nb.optLong("ts", 0L) : 0L;
+      if (ts > 0L) t.setDeliveryNotBefore(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(ts * 1000L)));
+      return t;
    }
 
    private void bindProductChips(LinearLayout box, Transaction t) {
@@ -6965,6 +7158,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
    }
 
    private void persistRunning() {
+      if (this.runningIds.isEmpty()) this.clearRunManual();   // rit selesai / dibatalkan → rit berikutnya otomatis lagi
       (new SettingsDao(DatabaseHelper.getInstance(this))).setDeliveryRunningTrxIds(this.runningIds);
       PickupNearbyMonitor.recheck();   // rit mulai/berubah/selesai → peringatan galon kembali aktif/berhenti
    }
@@ -7070,31 +7264,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          tv.setPadding(0, 0, 0, this.dp(8.0F));
          root.addView(tv);
       }
-      for (int i = 0; i < stops.size(); ++i) {
-         Transaction t = stops.get(i);
-         LinearLayout row = new LinearLayout(this);
-         row.setOrientation(LinearLayout.HORIZONTAL);
-         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-         row.setPadding(0, this.dp(3.0F), 0, this.dp(3.0F));
-         TextView name = new TextView(this);
-         name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0F));
-         name.setText((i + 1) + ". " + stopPrefix(t) + safe(t.getCustomerName())
-               + " (" + (isPickupOnly(t) ? "↩ ambil " : "") + t.getJumlahGalon() + " galon)");
-         name.setTextSize(14.0F);
-         name.setTextColor(textColor);
-         row.addView(name);
-         LinearLayout badges = new LinearLayout(this);
-         badges.setOrientation(LinearLayout.HORIZONTAL);
-         badges.setPadding(this.dp(6.0F), 0, 0, 0);
-         if (!isPickupOnly(t)) {
-            boolean assumed = galonAssumed(t.getGalonTypeSource());
-            for (Object[] r : this.typedRows(t)) {
-               badges.addView(this.makeDetailBadge(typedChipText(r, assumed), (Integer) r[3]));
-            }
-         }
-         row.addView(badges);
-         root.addView(row);
-      }
+      for (int i = 0; i < stops.size(); ++i) root.addView(this.stopRow(i + 1, stops.get(i)));
       if (after != null && !after.isEmpty()) {
          TextView tv = new TextView(this);
          tv.setText(after);
@@ -7106,6 +7276,32 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       ScrollView scroll = new ScrollView(this);
       scroll.addView(root);
       return scroll;
+   }
+
+   /** "1. ⚡ Nama (2 galon)" + badge produknya. */
+   private View stopRow(int no, Transaction t) {
+      LinearLayout row = new LinearLayout(this);
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+      row.setPadding(0, this.dp(3.0F), 0, this.dp(3.0F));
+      TextView name = new TextView(this);
+      name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.0F));
+      name.setText(no + ". " + stopPrefix(t) + safe(t.getCustomerName())
+            + " (" + (isPickupOnly(t) ? "↩ ambil " : "") + t.getJumlahGalon() + " galon)");
+      name.setTextSize(14.0F);
+      name.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+      row.addView(name);
+      LinearLayout badges = new LinearLayout(this);
+      badges.setOrientation(LinearLayout.HORIZONTAL);
+      badges.setPadding(this.dp(6.0F), 0, 0, 0);
+      if (!isPickupOnly(t)) {
+         boolean assumed = galonAssumed(t.getGalonTypeSource());
+         for (Object[] r : this.typedRows(t)) {
+            badges.addView(this.makeDetailBadge(typedChipText(r, assumed), (Integer) r[3]));
+         }
+      }
+      row.addView(badges);
+      return row;
    }
 
    private String numberedNames(List<Transaction> stops) {
@@ -7123,90 +7319,373 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return sb.toString();
    }
 
-   /** Dialog ▶: jenis order yang dieksekusi — Penjualan (default dicentang) / Ambil Galon Saja (default tidak). */
-   private interface KindChoice { void chosen(boolean sales, boolean pickup); }
+   // ============================ ▶ Lembar mulai rit dari kartu Strategi ============================
 
-   private void askRunKinds(String title, KindChoice then) {
-      int pad = this.dp(20f);
-      LinearLayout box = new LinearLayout(this);
-      box.setOrientation(LinearLayout.VERTICAL);
-      box.setPadding(pad, this.dp(8f), pad, 0);
-      android.widget.CheckBox cbSales = new android.widget.CheckBox(this);
-      cbSales.setText("🛒 Penjualan");
-      cbSales.setChecked(true);
-      android.widget.CheckBox cbPickup = new android.widget.CheckBox(this);
-      cbPickup.setText("↩ Ambil Galon Saja");
-      cbPickup.setChecked(false);
-      box.addView(cbSales);
-      box.addView(cbPickup);
-      AlertDialog dlg = (new AlertDialog.Builder(this)).setTitle(title).setMessage("Jenis order yang dijalankan:").setView(box)
-            .setPositiveButton("Lanjut", (DialogInterface.OnClickListener) null)
-            .setNegativeButton("Batal", (DialogInterface.OnClickListener) null).create();
-      dlg.setOnShowListener(di -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-         if (!cbSales.isChecked() && !cbPickup.isChecked()) {
-            Toast.makeText(this, "Pilih minimal satu jenis.", 0).show();
-            return;
-         }
-         dlg.dismiss();
-         then.chosen(cbSales.isChecked(), cbPickup.isChecked());
-      }));
-      dlg.show();
+   /** Lembar ▶ Jalankan Rit 1 yang sedang terbuka (ketukan ganda tak boleh membuka dua). */
+   @Nullable
+   private AlertDialog startSheet;
+
+   /** Isian kurir di lembar ▶, dibawa saat lembarnya digambar ulang karena antrean berubah. */
+   private static final class StartDraft {
+      /** Hanya jumlah yang diubah kurir, per produk & jenis. */
+      final Map<String, Integer> budget = new HashMap<>();
+      boolean pickup;
+      boolean autoAdd;
+      /** Pesanan yang sudah ada sejak lembarnya pertama dibuka, atau pernah tampil di dalamnya. */
+      final HashSet<Long> seen = new HashSet<>();
    }
 
-   private void runStrategyTrip() {
+   /**
+    * ▶ di kartu Strategi: SATU lembar (isi rit, muatan, jarak) lalu Jalankan. Membuka lembar tidak menulis apa pun; semua
+    * pemeriksaan sebelum jalan ada di {@link #doStartRuns}.
+    */
+   private void runStrategyTrip(@Nullable StartDraft draft) {
+      if (this.startSheet != null && this.startSheet.isShowing()) return;
+      this.startSeen = null;
       if (this.strategyTrips == null || this.strategyTrips.isEmpty()) {
          Toast.makeText(this, "Strategi belum tersedia.", 0).show();
          return;
       }
-      List<Object[]> cands = new ArrayList<>();
-      int skippedOpen = 0;
-      for (Transaction t : ((DeliveryPlanner.Trip) this.strategyTrips.get(0)).stops) {
-         if (t == null) continue;
-         if (t.isOpenDispatch()) {
-            ++skippedOpen;
-            continue;
-         }
-         cands.add(new Object[]{t, this.typedRows(t), DeliveryPlanner.isPickupOnly(t)});
+      // strategyTrips bisa basi (renderStrategy tak mengosongkannya saat antrean habis).
+      final List<Transaction> trip = this.liveStops(((DeliveryPlanner.Trip) this.strategyTrips.get(0)).stops);
+      if (trip.isEmpty()) {
+         Toast.makeText(this, "Pesanan rit ini sudah tidak ada di antrean.", 1).show();
+         this.loadData();
+         return;
       }
-      final int open = skippedOpen;
-      this.askRunLoad("▶ Jalankan Rit 1", cands, false, picked -> {
-         List<Transaction> stops = new ArrayList<>();
-         for (Object o : picked) stops.add((Transaction) o);
-         this.confirmRunStops(stops, open);
+      final SettingsDao sdao = new SettingsDao(DatabaseHelper.getInstance(this));
+      final SyncSettings cfg = this.syncCfg();
+      final int maxLoad = cfg.getMaxLoad();
+      final double[] depot = branchCenter(cfg);
+      long now = System.currentTimeMillis();
+      List<Transaction> early = new ArrayList<>();
+      for (Transaction t : trip) if (this.notYetDue(t, now)) early.add(t);
+      List<Transaction> stops = trip;
+      if (!early.isEmpty()) {
+         // Tempat yang belum waktunya diisi pesanan rit berikutnya yang sudah waktunya.
+         List<Transaction> later = new ArrayList<>();
+         for (int i = 1; i < this.strategyTrips.size(); i++) later.addAll(((DeliveryPlanner.Trip) this.strategyTrips.get(i)).stops);
+         List<Transaction> all = new ArrayList<>(trip), notYet = new ArrayList<>(early);
+         for (Transaction t : this.liveStops(later)) {
+            all.add(t);
+            if (this.notYetDue(t, now)) notYet.add(t);
+         }
+         stops = RunLoadLogic.startStops(trip, all, notYet, maxLoad, depot[0], depot[1], now);
+      }
+      // Lembar ini bisa terbuka lama selama galon dimuat: pesanan yang masuk sesudahnya ikut rit otomatis kalau dicentang.
+      final HashSet<Long> seen = new HashSet<>();
+      if (draft != null) seen.addAll(draft.seen);
+      else for (Transaction t : this.adapter.data) if (t != null) seen.add(t.getId());
+      for (Transaction t : trip) seen.add(t.getId());
+      for (Transaction t : stops) seen.add(t.getId());
+      final Map<String, Integer> colors = new HashMap<>();
+      final List<RunLoadLogic.Row<Transaction>> rows = new ArrayList<>();
+      for (Transaction t : stops) rows.add(this.loadRow(t, colors));
+      final LinkedHashMap<String, Integer> totals = RunLoadLogic.totals(rows);
+      final int pickups = RunLoadLogic.pickups(rows);
+      final int grey = ContextCompat.getColor(this, R.color.text_secondary);
+
+      int pad = this.dp(20f);
+      LinearLayout root = new LinearLayout(this);
+      root.setOrientation(LinearLayout.VERTICAL);
+      // Muatan di luar bagian yang digulir: tetap terlihat saat jumlahnya diubah di bawah.
+      final TextView head = this.sheetText("", 16f, grey);
+      head.setTypeface(null, android.graphics.Typeface.BOLD);
+      head.setPadding(pad, this.dp(8f), pad, this.dp(6f));
+      root.addView(head);
+      LinearLayout box = new LinearLayout(this);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setPadding(pad, 0, pad, this.dp(4f));
+      ScrollView sv = new ScrollView(this);
+      sv.addView(box);
+      root.addView(sv);
+
+      if (maxLoad <= 0) {
+         box.addView(this.sheetText("⚠️ Muatan Max belum diatur admin. Seluruh antrean dianggap satu rit.", 13f, SejalurFlow.C_DANGER));
+      }
+      final LinearLayout list = new LinearLayout(this);
+      list.setOrientation(LinearLayout.VERTICAL);
+      box.addView(list);
+      final TextView empty = this.sheetText("", 13f, SejalurFlow.C_DANGER);
+      box.addView(empty);
+      if (!early.isEmpty() && !stops.containsAll(early)) {
+         StringBuilder sb = new StringBuilder();
+         for (Transaction t : early) {
+            sb.append(sb.length() == 0 ? "⏳ Belum waktunya, tidak ikut: " : ", ").append(safe(t.getCustomerName()))
+                  .append(" (mulai ").append(startsLabel(t, now)).append(')');
+         }
+         box.addView(this.sheetText(sb.toString(), 13f, grey));
+      }
+
+      // Muatan per produk + isian jumlahnya.
+      LinearLayout loadRow = new LinearLayout(this);
+      loadRow.setOrientation(LinearLayout.HORIZONTAL);
+      loadRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+      final LinearLayout badges = new LinearLayout(this);
+      badges.setOrientation(LinearLayout.HORIZONTAL);
+      android.widget.HorizontalScrollView badgeScroll = new android.widget.HorizontalScrollView(this);
+      badgeScroll.setHorizontalScrollBarEnabled(false);
+      badgeScroll.addView(badges);
+      loadRow.addView(badgeScroll, new LinearLayout.LayoutParams(0, -2, 1f));
+      final TextView edit = this.sheetText("Ubah jumlah ▾", 13f, SejalurFlow.C_TEXT);
+      edit.setTypeface(null, android.graphics.Typeface.BOLD);
+      edit.setPadding(this.dp(8f), this.dp(12f), 0, this.dp(12f));
+      loadRow.addView(edit);
+      loadRow.setVisibility(totals.isEmpty() ? View.GONE : View.VISIBLE);
+      box.addView(loadRow);
+      final LinearLayout amounts = new LinearLayout(this);
+      amounts.setOrientation(LinearLayout.VERTICAL);
+      amounts.addView(this.sheetText("Kurangi kalau muatan tak cukup. Pesanan yang tak muat dilewati.", 13f, grey));
+      final LinkedHashMap<String, EditText> inputs = this.addLoadInputs(amounts, totals, colors);
+      boolean edited = false;
+      if (draft != null) {
+         for (Map.Entry<String, Integer> e : draft.budget.entrySet()) {
+            EditText et = inputs.get(e.getKey());
+            if (et == null) continue;
+            et.setText(String.valueOf(e.getValue()));
+            edited = true;
+         }
+      }
+      final java.util.function.Consumer<Boolean> showAmounts = on -> {
+         amounts.setVisibility(on ? View.VISIBLE : View.GONE);
+         edit.setText(on ? "Ubah jumlah ▴" : "Ubah jumlah ▾");
+      };
+      showAmounts.accept(edited);
+      edit.setOnClickListener(v -> showAmounts.accept(amounts.getVisibility() != View.VISIBLE));
+      box.addView(amounts);
+
+      final CheckBox cbPickup = new CheckBox(this);
+      cbPickup.setText("↩ Ambil Galon Saja (" + pickups + ")");
+      cbPickup.setChecked(pickups > 0 && draft != null && draft.pickup);
+      cbPickup.setVisibility(pickups > 0 ? View.VISIBLE : View.GONE);
+      box.addView(cbPickup);
+      final CheckBox cbAuto = new CheckBox(this);
+      cbAuto.setText("Pesanan baru ikut rit ini otomatis");
+      cbAuto.setChecked(draft != null ? draft.autoAdd : sdao.isDeliveryRunAutoAdd());
+      box.addView(cbAuto);
+      final TextView km = this.sheetText("", 14f, SejalurFlow.C_TEXT);
+      box.addView(km);
+      final TextView far = this.sheetText("", 13f, SejalurFlow.C_DANGER);
+      box.addView(far);
+      final TextView note = this.sheetText("", 13f, grey);
+      box.addView(note);
+
+      final AlertDialog dlg = (new AlertDialog.Builder(this)).setTitle("▶ Jalankan Rit 1").setView(root)
+            .setPositiveButton("▶ Jalankan", (DialogInterface.OnClickListener) null)
+            .setNeutralButton("Jalankan & Navigasi", (DialogInterface.OnClickListener) null)
+            .setNegativeButton("Batal", (d, w) -> this.cancelStart())
+            .create();
+      dlg.setOnCancelListener(d -> this.cancelStart());
+      final List<RunLoadLogic.Row<Transaction>> picked = new ArrayList<>();
+      final Runnable refresh = () -> {
+         Map<String, Integer> budget = readLoadInputs(inputs);
+         picked.clear();
+         if (budget != null) picked.addAll(RunLoadLogic.pick(rows, budget, cbPickup.isChecked()));
+         int galon = RunLoadLogic.galon(picked);
+         boolean over = RunLoadLogic.over(galon, maxLoad);
+         head.setText(RunLoadLogic.headline(picked.size(), galon, maxLoad) + (over ? "\n" + RunLoadLogic.overLine(galon, maxLoad) : ""));
+         head.setTextColor(over ? SejalurFlow.C_DANGER : SejalurFlow.C_TEXT);
+         list.removeAllViews();
+         List<Transaction> orders = ordersOf(picked);
+         for (int i = 0; i < orders.size(); i++) list.addView(this.stopRow(i + 1, orders.get(i)));
+         badges.removeAllViews();
+         for (Map.Entry<String, Integer> e : RunLoadLogic.totals(picked).entrySet()) {
+            int bg = colors.get(e.getKey());
+            badges.addView(this.makeDetailBadge(typedTotalText(e.getKey(), e.getValue(), bg), bg));
+         }
+         empty.setVisibility(picked.isEmpty() ? View.VISIBLE : View.GONE);
+         empty.setText(budget == null ? "Jumlah galon tidak valid."
+               : pickups > 0 && !cbPickup.isChecked() && pickups == rows.size()
+                     ? "Rit ini hanya ambil galon. Centang Ambil Galon Saja untuk menjalankan."
+                     : "Tak ada pesanan yang muat dengan jumlah ini.");
+         TripLoadHint hint = TripLoadHint.of(orders, maxLoad, depot[0], depot[1], System.currentTimeMillis());
+         km.setText(hint.line);
+         km.setVisibility(hint.line.isEmpty() ? View.GONE : View.VISIBLE);
+         far.setText(hint.warning);
+         far.setVisibility(hint.warning.isEmpty() ? View.GONE : View.VISIBLE);
+         note.setText(RunLoadLogic.startNote(picked.size() - RunLoadLogic.pickups(picked)));
+         Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE), nav = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
+         if (pos != null) {
+            pos.setText("▶ Jalankan (" + picked.size() + ")");
+            pos.setEnabled(!picked.isEmpty());
+         }
+         if (nav != null) nav.setEnabled(!picked.isEmpty());
+      };
+      cbPickup.setOnCheckedChangeListener((b, on) -> refresh.run());
+      for (final EditText et : inputs.values()) {
+         et.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int n) {}
+            public void onTextChanged(CharSequence c, int a, int b, int n) {}
+            public void afterTextChanged(Editable e) {
+               refresh.run();
+               // Daftar di atasnya memendek → isiannya jangan sampai tergulir keluar layar.
+               et.post(() -> et.requestRectangleOnScreen(new android.graphics.Rect(0, 0, et.getWidth(), et.getHeight())));
+            }
+         });
+      }
+      final boolean[] fired = {false};
+      final java.util.function.Consumer<Boolean> go = nav -> {
+         if (fired[0] || picked.isEmpty()) return;
+         fired[0] = true;
+         List<Transaction> orders = ordersOf(picked);
+         dlg.dismiss();
+         if (this.isRunning()) {
+            Toast.makeText(this, "Rit lain sudah berjalan. Pakai ➕ Tambah ke Rit.", 1).show();
+            return;
+         }
+         // Lembar bisa terbuka lama selama galon dimuat: baca ulang isinya sebelum jalan.
+         List<Transaction> live = this.liveStops(orders);
+         boolean same = live.size() == picked.size();
+         for (int i = 0; same && i < live.size(); i++) same = this.loadRow(live.get(i), new HashMap<>()).sameLoad(picked.get(i));
+         if (!same) {
+            StartDraft d = new StartDraft();
+            Map<String, Integer> budget = readLoadInputs(inputs);
+            if (budget != null) {
+               for (Map.Entry<String, Integer> e : budget.entrySet()) {
+                  if (!e.getValue().equals(totals.get(e.getKey()))) d.budget.put(e.getKey(), e.getValue());
+               }
+            }
+            d.pickup = cbPickup.isChecked();
+            d.autoAdd = cbAuto.isChecked();
+            d.seen.addAll(seen);
+            Toast.makeText(this, "Antrean berubah. Cek lagi isi ritnya sebelum jalan.", 1).show();
+            this.loadData();
+            if (!this.isRunning()) this.runStrategyTrip(d);
+            return;
+         }
+         sdao.setDeliveryRunAutoAdd(cbAuto.isChecked());
+         this.navAfterStartAt = nav ? System.currentTimeMillis() : 0L;
+         this.startSeen = seen;
+         this.doStartRuns(live);
+      };
+      dlg.setOnShowListener(di -> {
+         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> go.accept(false));
+         dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> go.accept(true));
+         refresh.run();
       });
+      refresh.run();
+      dlg.setCanceledOnTouchOutside(false);   // tersenggol saat memuat galon → isiannya jangan hilang
+      this.startSheet = dlg;
+      dlg.show();
+   }
+
+   private TextView sheetText(String text, float sp, int color) {
+      TextView tv = new TextView(this);
+      tv.setText(text);
+      tv.setTextSize(sp);
+      tv.setTextColor(color);
+      tv.setPadding(0, this.dp(4f), 0, this.dp(4f));
+      return tv;
    }
 
    /**
-    * Dialog ▶ MUATAN: jumlah galon yang dibawa per produk & jenis galon ("MIN ×23 KRN"), bawaan = semua di antrean,
-    * bisa diubah; plus centang "Ambil Galon Saja". Order diambil berurutan (urutan rit/trip) selama SEMUA barisnya
-    * masih muat di sisa jumlah — yang tak muat dilewati utuh (tak pernah dipecah). Order tanpa rincian ikut.
-    *
-    * @param cands {order, typedRows, pickupOnly}
+    * Baris terbaru pesanan ini dari database, urutannya tetap. Yang sudah keluar dari antrean, menunggu persetujuan batal,
+    * jadi Pesanan Terbuka, atau sudah diantar dibuang.
     */
-   private void askRunLoad(String title, List<Object[]> cands, boolean pickupDefault, java.util.function.Consumer<List<Object>> then) {
-      this.askRunLoad(title, cands, pickupDefault, then, null, null);
+   private List<Transaction> liveStops(List<Transaction> stops) {
+      Map<Long, Transaction> queue = new HashMap<>();
+      for (Transaction t : this.dao.getDeliveryQueue()) queue.put(t.getId(), t);
+      List<Transaction> out = new ArrayList<>();
+      for (Transaction t : stops) {
+         Transaction l = t != null ? queue.get(t.getId()) : null;
+         if (l != null && !l.isOpenDispatch() && !l.hasPendingVoidRequest() && !this.runningIds.contains(l.getId())) out.add(l);
+      }
+      return out;
    }
 
-   /** @param neutralLabel tombol kiri bawah opsional (mis. "➕ Ke Antrean") — menerima order terpilih yang sama. */
-   private void askRunLoad(String title, List<Object[]> cands, boolean pickupDefault, java.util.function.Consumer<List<Object>> then,
-                           @Nullable String neutralLabel, @Nullable java.util.function.Consumer<List<Object>> onNeutral) {
-      LinkedHashMap<String, int[]> total = new LinkedHashMap<>();
-      int pickups = 0;
-      for (Object[] c : cands) {
-         if ((Boolean) c[2]) {
-            pickups++;
-            continue;
-         }
-         @SuppressWarnings("unchecked") List<Object[]> rows = (List<Object[]>) c[1];
-         for (Object[] r : rows) {
-            int q = (Integer) r[2];
-            if (q <= 0) continue;
-            String key = typedKey((String) r[0], (String) r[1]);
-            int[] v = total.get(key);
-            if (v == null) total.put(key, new int[]{q, (Integer) r[3]});
-            else v[0] += q;
+   /** "Kirim mulai"-nya belum tiba dan kurir belum melewati gerbang kirim lebih awal untuk pesanan ini. */
+   private boolean notYetDue(Transaction t, long nowMs) {
+      if (!t.isBeforeNotBefore(nowMs)) return false;
+      String u = this.dao.getSyncUuidById(t.getId());
+      return u == null || !EARLY_OK.contains(u);
+   }
+
+   /** Jam "kirim mulai": "13:00" bila hari ini, selain itu "Senin, 30/11 08:00". */
+   private static String startsLabel(Transaction t, long nowMs) {
+      SimpleDateFormat day = new SimpleDateFormat("yyyyMMdd", Locale.US);
+      String raw = t.getDeliveryNotBefore();
+      return day.format(new Date(Ts.millis(raw))).equals(day.format(new Date(nowMs))) ? Ts.hm(raw) : notBeforeLabel(raw);
+   }
+
+   private static List<Transaction> ordersOf(List<RunLoadLogic.Row<Transaction>> rows) {
+      List<Transaction> out = new ArrayList<>(rows.size());
+      for (RunLoadLogic.Row<Transaction> r : rows) out.add(r.order);
+      return out;
+   }
+
+   private RunLoadLogic.Row<Transaction> loadRow(Transaction t, Map<String, Integer> colors) {
+      return new RunLoadLogic.Row<>(t, loadNeed(this.typedRows(t), colors), t.getJumlahGalon(), isPickupOnly(t));
+   }
+
+   /** Galon per (produk, jenis) dari {@link #typedRows}; warna badge-nya dicatat di {@code colors}. */
+   private static Map<String, Integer> loadNeed(List<Object[]> rows, Map<String, Integer> colors) {
+      Map<String, Integer> need = new LinkedHashMap<>();
+      for (Object[] r : rows) {
+         int q = (Integer) r[2];
+         if (q <= 0) continue;
+         String key = typedKey((String) r[0], (String) r[1]);
+         need.merge(key, q, Integer::sum);
+         if (!colors.containsKey(key)) colors.put(key, (Integer) r[3]);
+      }
+      return need;
+   }
+
+   /** Satu baris isian per produk & jenis, terisi jumlah semuanya. */
+   private LinkedHashMap<String, EditText> addLoadInputs(LinearLayout box, Map<String, Integer> totals, Map<String, Integer> colors) {
+      LinkedHashMap<String, EditText> inputs = new LinkedHashMap<>();
+      for (Map.Entry<String, Integer> e : totals.entrySet()) {
+         LinearLayout row = new LinearLayout(this);
+         row.setOrientation(LinearLayout.HORIZONTAL);
+         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+         row.setPadding(0, this.dp(6f), 0, 0);
+         int bg = colors.get(e.getKey());
+         TextView chip = this.makeDetailBadge(typedTotalText(e.getKey(), e.getValue(), bg), bg);
+         row.addView(chip);
+         row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+         EditText et = new EditText(this);
+         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+         et.setText(String.valueOf(e.getValue()));
+         et.setSelectAllOnFocus(true);
+         et.setMinEms(3);
+         row.addView(et);
+         box.addView(row);
+         inputs.put(e.getKey(), et);
+      }
+      return inputs;
+   }
+
+   /** Isian jumlah (kosong = 0); null bila ada yang bukan angka, kotaknya diberi tanda. */
+   @Nullable
+   private static Map<String, Integer> readLoadInputs(Map<String, EditText> inputs) {
+      Map<String, Integer> budget = new HashMap<>();
+      for (Map.Entry<String, EditText> e : inputs.entrySet()) {
+         String s = e.getValue().getText().toString().trim();
+         try {
+            budget.put(e.getKey(), s.isEmpty() ? 0 : Integer.parseInt(s));
+         } catch (NumberFormatException ex) {
+            e.getValue().setError("Angka tidak valid");
+            return null;
          }
       }
+      return budget;
+   }
+
+   /**
+    * Dialog ▶ MUATAN Wilayah Khusus: jumlah galon yang dibawa per produk & jenis galon ("MIN ×23 KRN"), bawaan = semua di
+    * antrean, bisa diubah; plus centang "Ambil Galon Saja". Cara memilihnya: {@link RunLoadLogic#pick}.
+    *
+    * @param cands        {order, typedRows, pickupOnly}
+    * @param neutralLabel tombol kiri bawah ("➕ Ke Antrean"), menerima order terpilih yang sama
+    */
+   private void askRunLoad(String title, List<Object[]> cands, boolean pickupDefault, java.util.function.Consumer<List<Object>> then,
+                           String neutralLabel, java.util.function.Consumer<List<Object>> onNeutral) {
+      Map<String, Integer> colors = new HashMap<>();
+      List<RunLoadLogic.Row<Object>> rows = new ArrayList<>();
+      for (Object[] c : cands) {
+         @SuppressWarnings("unchecked") List<Object[]> typed = (List<Object[]>) c[1];
+         rows.add(new RunLoadLogic.Row<>(c[0], loadNeed(typed, colors), 0, (Boolean) c[2]));
+      }
+      int pickups = RunLoadLogic.pickups(rows);
       int pad = this.dp(20f);
       LinearLayout box = new LinearLayout(this);
       box.setOrientation(LinearLayout.VERTICAL);
@@ -7215,24 +7694,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       hint.setText("Jumlah galon yang dibawa (bawaan: semua di antrean). Kurangi bila muatan tak cukup — order yang tak muat dilewati.");
       hint.setTextSize(13f);
       box.addView(hint);
-      LinkedHashMap<String, EditText> inputs = new LinkedHashMap<>();
-      for (Map.Entry<String, int[]> e : total.entrySet()) {
-         LinearLayout row = new LinearLayout(this);
-         row.setOrientation(LinearLayout.HORIZONTAL);
-         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-         row.setPadding(0, this.dp(6f), 0, 0);
-         TextView chip = this.makeDetailBadge(typedTotalText(e.getKey(), e.getValue()[0], e.getValue()[1]), e.getValue()[1]);
-         chip.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-         row.addView(chip);
-         EditText et = new EditText(this);
-         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-         et.setText(String.valueOf(e.getValue()[0]));
-         et.setSelectAllOnFocus(true);
-         et.setMinEms(3);
-         row.addView(et);
-         box.addView(row);
-         inputs.put(e.getKey(), et);
-      }
+      LinkedHashMap<String, EditText> inputs = this.addLoadInputs(box, RunLoadLogic.totals(rows), colors);
       android.widget.CheckBox cbPickup = new android.widget.CheckBox(this);
       cbPickup.setText("↩ Ambil Galon Saja (" + pickups + " order)");
       cbPickup.setChecked(pickupDefault && pickups > 0);
@@ -7240,51 +7702,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       box.addView(cbPickup);
       ScrollView sv = new ScrollView(this);
       sv.addView(box);
-      AlertDialog.Builder bld = (new AlertDialog.Builder(this)).setTitle(title).setView(sv)
+      AlertDialog dlg = (new AlertDialog.Builder(this)).setTitle(title).setView(sv)
             .setPositiveButton("Lanjut", (DialogInterface.OnClickListener) null)
-            .setNegativeButton("Batal", (DialogInterface.OnClickListener) null);
-      if (neutralLabel != null && onNeutral != null) bld.setNeutralButton(neutralLabel, (DialogInterface.OnClickListener) null);
-      AlertDialog dlg = bld.create();
+            .setNegativeButton("Batal", (DialogInterface.OnClickListener) null)
+            .setNeutralButton(neutralLabel, (DialogInterface.OnClickListener) null).create();
       java.util.function.Consumer<java.util.function.Consumer<List<Object>>> pick = dest -> {
-         Map<String, Integer> budget = new HashMap<>();
-         for (Map.Entry<String, EditText> e : inputs.entrySet()) {
-            int n;
-            try {
-               String s = e.getValue().getText().toString().trim();
-               n = s.isEmpty() ? 0 : Integer.parseInt(s);
-            } catch (NumberFormatException ex) {
-               n = -1;
-            }
-            if (n < 0) {
-               e.getValue().setError("Angka tidak valid");
-               return;
-            }
-            budget.put(e.getKey(), n);
-         }
+         Map<String, Integer> budget = readLoadInputs(inputs);
+         if (budget == null) return;
          List<Object> picked = new ArrayList<>();
-         for (Object[] c : cands) {
-            if ((Boolean) c[2]) {
-               if (cbPickup.isChecked()) picked.add(c[0]);
-               continue;
-            }
-            @SuppressWarnings("unchecked") List<Object[]> rows = (List<Object[]>) c[1];
-            Map<String, Integer> need = new HashMap<>();
-            for (Object[] r : rows) {
-               int q = (Integer) r[2];
-               if (q > 0) need.merge(typedKey((String) r[0], (String) r[1]), q, Integer::sum);
-            }
-            boolean fits = true;
-            for (Map.Entry<String, Integer> n : need.entrySet()) {
-               Integer left = budget.get(n.getKey());
-               if (left == null || left < n.getValue()) {
-                  fits = false;
-                  break;
-               }
-            }
-            if (!fits) continue;
-            for (Map.Entry<String, Integer> n : need.entrySet()) budget.put(n.getKey(), budget.get(n.getKey()) - n.getValue());
-            picked.add(c[0]);
-         }
+         for (RunLoadLogic.Row<Object> r : RunLoadLogic.pick(rows, budget, cbPickup.isChecked())) picked.add(r.order);
          if (picked.isEmpty()) {
             Toast.makeText(this, "Tak ada order yang muat dengan jumlah ini.", Toast.LENGTH_SHORT).show();
             return;
@@ -7294,44 +7720,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       };
       dlg.setOnShowListener(di -> {
          dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> pick.accept(then));
-         Button nb = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
-         if (nb != null && onNeutral != null) nb.setOnClickListener(v -> pick.accept(onNeutral));
+         dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> pick.accept(onNeutral));
       });
       dlg.show();
-   }
-
-   /** Konfirmasi ▶ Jalankan untuk order hasil dialog muatan. */
-   private void confirmRunStops(List<Transaction> stops, int skippedOpen) {
-      (new AlertDialog.Builder(this)).setTitle("Jalankan Rit 1 (" + stops.size() + " order)?")
-            .setView(this.stopsDialogView(null, stops, "Semua ditandai SEDANG DIANTAR sebagai satu rit. Antar satu per satu, tandai ✓ Selesai pada tiap kartu."
-                  + (skippedOpen > 0 ? "\n\n" + skippedOpen + " Pesanan Terbuka dilewati (klaim dulu satu per satu)." : "")))
-            .setPositiveButton("Jalankan", (d, w) -> this.doStartRuns(stops))
-            .setNegativeButton("Batal", (DialogInterface.OnClickListener) null).show();
-   }
-
-   private void runStrategyTrip(boolean includeSales, boolean includePickup) {
-      if (this.strategyTrips != null && !this.strategyTrips.isEmpty()) {
-         List<Transaction> stops = new ArrayList();
-         int skippedOpen = 0;
-
-         for(Transaction t : ((DeliveryPlanner.Trip)this.strategyTrips.get(0)).stops) {
-            if (t != null) {
-               if (t.isOpenDispatch()) {
-                  ++skippedOpen;
-               } else if (DeliveryPlanner.isPickupOnly(t) ? includePickup : includeSales) {
-                  stops.add(t);
-               }
-            }
-         }
-
-         if (stops.isEmpty()) {
-            Toast.makeText(this, skippedOpen > 0 ? "Rit ini isinya Pesanan Terbuka — klaim dulu satu per satu." : "Tak ada order jenis terpilih di rit ini.", 1).show();
-         } else {
-            (new AlertDialog.Builder(this)).setTitle("Jalankan Rit 1 (" + stops.size() + " order)?").setView(this.stopsDialogView(null, stops, "Semua ditandai SEDANG DIANTAR sebagai satu rit. Antar satu per satu, tandai ✓ Selesai pada tiap kartu." + (skippedOpen > 0 ? "\n\n" + skippedOpen + " Pesanan Terbuka dilewati (klaim dulu satu per satu)." : ""))).setPositiveButton("Jalankan", (d, w) -> this.doStartRuns(stops)).setNegativeButton("Batal", (DialogInterface.OnClickListener)null).show();
-         }
-      } else {
-         Toast.makeText(this, "Strategi belum tersedia.", 0).show();
-      }
    }
 
    private void doStartRun(Transaction t) {
@@ -7416,32 +7807,54 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     */
    private void doStartRuns(List<Transaction> list) {
       if (list == null || list.isEmpty()) return;
-      // ⏳ Kirim mulai (permintaan pelanggan) belum tiba → peringatan keras + alasan + konfirmasi 3× (berlaku juga
-      // tanpa sinyal). Kasus Mas Ardian 29/11: minta Senin, diantar Minggu.
+      this.passEarlyGate(list, () -> {
+         // ⏰ Batas Antar: order lain yang HARUS ikut rit ini (kalau menunggu rit berikutnya terlambat) →
+         // tanya dulu. Kurir terpandu tak pernah ditahan dialog (rit 1 dimulai otomatis tiap render).
+         if (!this.guidedMode && this.warnDeadlinesBeforeRun(list)) return;
+         this.doStartRunsChecked(list);
+      });
+   }
+
+   /**
+    * ⏳ Kirim mulai (permintaan pelanggan) belum tiba → peringatan keras + alasan + konfirmasi 3× (berlaku juga
+    * tanpa sinyal), baru {@code next}. Tak ada yang begitu → langsung {@code next}. Contoh: pelanggan minta Senin,
+    * pesanannya diantar Minggu.
+    */
+   private void passEarlyGate(List<Transaction> list, Runnable next) {
       List<Object[]> early = new ArrayList<>();
       long nowMs = System.currentTimeMillis();
       for (Transaction t : list) {
-         if (t == null || !t.isBeforeNotBefore(nowMs)) continue;
-         String u = this.dao.getSyncUuidById(t.getId());
-         if (u != null && EARLY_OK.contains(u)) continue;
-         early.add(new Object[]{t, u, notBeforeLabel(t.getDeliveryNotBefore()), t.getDeliveryNotBeforeReason()});
+         if (t == null || !this.notYetDue(t, nowMs)) continue;
+         early.add(new Object[]{t, this.dao.getSyncUuidById(t.getId()), notBeforeLabel(t.getDeliveryNotBefore()), t.getDeliveryNotBeforeReason()});
       }
-      if (!early.isEmpty()) {
-         this.showEarlyDeliveryGate(early, "start", () -> this.doStartRuns(list));
-         return;
-      }
-      // ⏰ Batas Antar: order lain yang HARUS ikut rit ini (kalau menunggu rit berikutnya terlambat) →
-      // tanya dulu. Kurir terpandu tak pernah ditahan dialog (rit 1 dimulai otomatis tiap render).
-      if (!this.guidedMode && this.warnDeadlinesBeforeRun(list)) return;
-      this.doStartRunsChecked(list);
+      if (early.isEmpty()) next.run();
+      else this.showEarlyDeliveryGate(early, "start", next);
+   }
+
+   /** "& Navigasi" diminta untuk rit yang sedang disiapkan? Umurnya dibatasi supaya permintaan basi tak membuka Maps tiba-tiba. */
+   private boolean navWanted() {
+      return this.navAfterStartAt != 0L && System.currentTimeMillis() - this.navAfterStartAt < 60000L;
+   }
+
+   /** Mulai rit dibatalkan di salah satu dialognya: permintaan navigasi dan catatan lembar ▶ tidak terbawa ke mulai berikutnya. */
+   private void cancelStart() {
+      this.navAfterStartAt = 0L;
+      this.startSeen = null;
+   }
+
+   /** Dialog bisa menunggu kurir lama (mengetik alasan, memuat galon): permintaan navigasinya dihitung dari sekarang lagi. */
+   private void keepNav(boolean nav) {
+      if (nav) this.navAfterStartAt = System.currentTimeMillis();
    }
 
    /**
     * Peringatan sebelum ▶ Jalankan (kasus "Ayam Geprek Sawahan" 2026-10-29: rit berangkat masih sisa slot,
     * order ber-batas 10:00 tertinggal). Kandidat = order ber-Batas Antar aktif di Antrian Saya yang TIDAK
     * ikut rit ini (bukan yang sedang diantar, bukan Pesanan Terbuka) dan jam berangkat paling lambatnya
-    * sebelum rit berikutnya bisa berangkat (sekarang + lama rit ini + muat). "BAWA SEKALIAN" langsung
-    * lanjut tanpa peringatan kedua; "Batal" membatalkan navigasi otomatis seperti jalur batal lain.
+    * sebelum rit berikutnya bisa berangkat (sekarang + lama rit ini + muat). Yang muat sudah dicentang (paling
+    * mendesak dulu); kalau ada yang tak muat, pesanan biasa di rit ini boleh dilepas untuk memberi tempat. Lebih dari
+    * muatan hanya diperingatkan, tidak ditahan. "Jalankan tanpa" = rit semula apa adanya; "Batal" membatalkan navigasi
+    * otomatis seperti jalur batal lain.
     *
     * @return true bila dialog ditampilkan (pemanggil berhenti; tombol dialog yang melanjutkan)
     */
@@ -7452,43 +7865,118 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       // Menit pecahan & rit berikutnya dibulatkan ke detik — rumus yang sama dengan deadlineRisks/web.
       long back = now + Math.round(DeliveryPlanner.tripMinutes(list, depot[0], depot[1]) * 60.0) * 1000L;
       long nextDepart = DeliveryPlanner.nextDepartMillis(now, list, depot[0], depot[1]);
-      // "▶ Jalankan & Navigasi" (offerNextRit) menstempel navAfterStartAt; doStartRunsNow hanya menavigasi
-      // bila stempel itu < 60 dtk. Dialog ini menunggu kurir (bisa sambil memuat galon tambahan) → stempel
-      // diperbarui saat ia melanjutkan, supaya navigasi yang diminta tak hilang diam-diam.
-      final boolean nav = this.navAfterStartAt != 0L && now - this.navAfterStartAt < 60000L;
+      final boolean nav = this.navWanted();
       HashSet<Long> inRun = new HashSet<>();
       for (Transaction t : list) if (t != null) inRun.add(t.getId());
-      List<Transaction> cands = new ArrayList<>();
-      StringBuilder lines = new StringBuilder();
+      List<Transaction> found = new ArrayList<>();
       for (Transaction t : this.adapter.data) {
          if (t == null || inRun.contains(t.getId()) || this.runningIds.contains(t.getId())
                || t.isOpenDispatch() || t.hasPendingVoidRequest()) continue;
          if (!DeliveryPlanner.deadlineActive(t, now)) continue;
-         long by = DeliveryPlanner.deadlineRankMillis(t);
-         if (by >= nextDepart) continue;
-         cands.add(t);
-         lines.append("• ").append(safe(t.getCustomerName())).append(" — batas ").append(Ts.hm(t.getDeliveryDueAt()))
-               .append(", berangkat paling lambat ").append(hmMillis(by)).append('\n');
+         if (DeliveryPlanner.deadlineRankMillis(t) < nextDepart) found.add(t);
       }
-      if (cands.isEmpty()) return false;
-      List<Transaction> withDeadlines = new ArrayList<>(list);
-      withDeadlines.addAll(cands);
-      (new AlertDialog.Builder(this)).setCancelable(false).setIcon(17301543)
-            .setTitle("⏰ Batas Antar")
-            .setMessage(lines + "\nRit ini diperkirakan kembali ±" + hmMillis(back)
-                  + ". Kalau tidak dibawa sekarang, pesanan di atas terlambat.")
-            .setPositiveButton("BAWA SEKALIAN (" + cands.size() + ")", (d, w) -> {
-               if (nav) this.navAfterStartAt = System.currentTimeMillis();
-               this.doStartRunsChecked(withDeadlines);
+      if (found.isEmpty()) return false;
+      final List<Transaction> cands = RunLoadLogic.byUrgency(found);
+      // Ditawarkan di sini: yang tidak dicentang jangan masuk sendiri sesudah rit jalan.
+      if (this.startSeen != null) for (Transaction t : cands) this.startSeen.add(t.getId());
+      int targets = 0, running = 0;
+      for (Transaction t : cands) if (t.isDeliveryDueTarget()) targets++;
+      for (Transaction t : this.runStops()) if (!inRun.contains(t.getId())) running += RunLoadLogic.load(t);
+      final int base = RunLoadLogic.load(list) + running;
+      final int maxLoad = this.syncCfg().getMaxLoad();
+      // "Kirim mulai"-nya belum tiba: boleh dicentang (lewat gerbangnya), tapi tidak dicentangkan.
+      List<Transaction> ready = new ArrayList<>();
+      for (Transaction t : cands) if (!this.notYetDue(t, now)) ready.add(t);
+      final LinkedHashSet<Long> ticked = RunLoadLogic.preselect(ready, base, maxLoad);
+      final HashSet<Long> released = new HashSet<>();
+      final boolean full = ticked.size() < ready.size();
+      final List<Transaction> room = full ? RunLoadLogic.releasable(list, now) : new ArrayList<>();
+
+      int pad = this.dp(20f);
+      LinearLayout root = new LinearLayout(this);
+      root.setOrientation(LinearLayout.VERTICAL);
+      final TextView total = this.sheetText("", 16f, SejalurFlow.C_TEXT);   // di luar bagian yang digulir
+      total.setTypeface(null, android.graphics.Typeface.BOLD);
+      total.setPadding(pad, this.dp(8f), pad, this.dp(4f));
+      root.addView(total);
+      LinearLayout box = new LinearLayout(this);
+      box.setOrientation(LinearLayout.VERTICAL);
+      box.setPadding(pad, 0, pad, this.dp(4f));
+      ScrollView sv = new ScrollView(this);
+      sv.addView(box);
+      root.addView(sv);
+      final AlertDialog dlg = (new AlertDialog.Builder(this)).setCancelable(false).setIcon(17301543)
+            .setTitle(DeadlineText.runTitle(cands.size() - targets, targets)).setView(root)
+            .setPositiveButton("BAWA SEKALIAN", (d, w) -> {
+               this.keepNav(nav);
+               List<Transaction> added = RunLoadLogic.compose(new ArrayList<>(), cands, ticked, released);
+               List<Transaction> run = RunLoadLogic.compose(list, cands, ticked, released);
+               this.passEarlyGate(added, () -> this.doStartRunsChecked(run));
             })
             .setNeutralButton("Jalankan tanpa", (d, w) -> {
-               if (nav) this.navAfterStartAt = System.currentTimeMillis();
+               this.keepNav(nav);
                this.doStartRunsChecked(list);
             })
-            .setNegativeButton("Batal", (d, w) -> this.navAfterStartAt = 0L)
-            .show();
+            .setNegativeButton("Batal", (d, w) -> this.cancelStart())
+            .create();
+
+      final Map<Transaction, CheckBox> boxes = new LinkedHashMap<>();
+      final Runnable refresh = () -> {
+         int g = base;
+         for (Transaction t : cands) if (ticked.contains(t.getId())) g += RunLoadLogic.load(t);
+         for (Transaction t : room) if (released.contains(t.getId())) g -= RunLoadLogic.load(t);
+         boolean over = RunLoadLogic.over(g, maxLoad);
+         total.setText(RunLoadLogic.meter(g, maxLoad) + (over ? "\n" + RunLoadLogic.overLine(g, maxLoad) : ""));
+         total.setTextColor(over ? SejalurFlow.C_DANGER : maxLoad > 0 ? SejalurFlow.C_OK : SejalurFlow.C_TEXT);
+         for (Map.Entry<Transaction, CheckBox> e : boxes.entrySet()) {
+            Transaction t = e.getKey();
+            String line = DeadlineText.runLine(t.isDeliveryDueTarget(), safe(t.getCustomerName()) + " · " + RunLoadLogic.load(t) + " galon",
+                  DeliveryPlanner.dueMillis(t), DeliveryPlanner.deadlineRankMillis(t));
+            if (this.notYetDue(t, now)) line += " · ⏳ kirim mulai " + startsLabel(t, now);
+            else if (!ticked.contains(t.getId()) && RunLoadLogic.over(g + RunLoadLogic.load(t), maxLoad)) line += " · tidak muat";
+            e.getValue().setText(line);
+         }
+         Button pos = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+         if (pos != null) {
+            pos.setText("BAWA SEKALIAN (" + ticked.size() + ")");
+            pos.setEnabled(!ticked.isEmpty());
+         }
+      };
+      for (final Transaction t : cands) {
+         CheckBox cb = new CheckBox(this);
+         cb.setChecked(ticked.contains(t.getId()));
+         cb.setOnCheckedChangeListener((b, on) -> {
+            if (on) ticked.add(t.getId()); else ticked.remove(t.getId());
+            refresh.run();
+         });
+         boxes.put(t, cb);
+         box.addView(cb);
+      }
+      box.addView(this.sheetText(DeadlineText.runClosing(cands.size() - targets, targets, back), 14f, SejalurFlow.C_TEXT));
+      if (!room.isEmpty()) {
+         box.addView(this.pickerHeader("Lepas untuk memberi tempat"));
+         box.addView(this.pickerNote("Hapus centangnya: pesanan itu tetap di Antrian Saya untuk rit berikutnya."));
+         for (final Transaction t : room) {
+            CheckBox cb = new CheckBox(this);
+            cb.setText(safe(t.getCustomerName()) + " · " + RunLoadLogic.load(t) + " galon");
+            cb.setChecked(true);
+            cb.setOnCheckedChangeListener((b, on) -> {
+               if (on) released.remove(t.getId()); else released.add(t.getId());
+               refresh.run();
+            });
+            box.addView(cb);
+         }
+      } else if (full) {
+         box.addView(this.pickerNote("Tidak semuanya muat. Pilih yang paling penting, atau hubungi depot untuk dibawa kurir lain."));
+      }
+      dlg.setOnShowListener(d -> refresh.run());
+      refresh.run();
+      dlg.show();
       return true;
    }
+
+   /** Batas tunggu cek server saat ▶ (detik); lewat itu rit jalan tanpa cek dan {@link #runWatchdog} yang menyusul. */
+   private static final int START_CHECK_TIMEOUT_SEC = 6;
 
    /** Lanjutan {@link #doStartRuns} setelah peringatan batas antar: cek status order di server, lalu jalan. */
    private void doStartRunsChecked(List<Transaction> list) {
@@ -7503,6 +7991,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          this.doStartRunsNow(list);
          return;
       }
+      final boolean nav = this.navWanted();
       android.app.ProgressDialog wait = new android.app.ProgressDialog(this);
       wait.setMessage("Memeriksa status order…");
       wait.setCancelable(false);
@@ -7510,7 +7999,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       (new Thread(() -> {
          JSONObject orders = null;
          try {
-            orders = (new SyncApi(cfg)).checkDelivery(new JSONArray(byUuid.keySet())).optJSONObject("orders");
+            orders = (new SyncApi(cfg)).checkDelivery(new JSONArray(byUuid.keySet()), START_CHECK_TIMEOUT_SEC).optJSONObject("orders");
          } catch (Throwable ignored) {
          }
          final JSONObject fo = orders;
@@ -7560,10 +8049,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   .setTitle("⛔ Order Ini TIDAK Boleh Diantar")
                   .setMessage(bad + (ok.isEmpty() ? "" : "\nSisanya " + ok.size() + " order masih boleh dijalankan."));
             if (ok.isEmpty()) {
-               b.setPositiveButton("Mengerti", (d, w) -> this.navAfterStartAt = 0L);
+               b.setPositiveButton("Mengerti", (d, w) -> this.cancelStart());
             } else {
-               b.setPositiveButton("Jalankan " + ok.size() + " order", (d, w) -> this.doStartRunsNow(ok))
-                     .setNegativeButton("Batal", (d, w) -> this.navAfterStartAt = 0L);
+               b.setPositiveButton("Jalankan " + ok.size() + " order", (d, w) -> {
+                  this.keepNav(nav);
+                  this.doStartRunsNow(ok);
+               })
+                     .setNegativeButton("Batal", (d, w) -> this.cancelStart());
             }
             b.show();
          });
@@ -7578,15 +8070,28 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             Toast.makeText(this, "🛣️ Rencana Kirim Sejalur yang menunggu sinkron dibatalkan — order-nya tetap di Antrian Saya.", 1).show();
          }
          final boolean wasRunning = this.isRunning();
+         if (!wasRunning) this.clearRunManual();
          for(Transaction t : list) {
             if (t != null) {
                this.dao.startDelivery(t.getId());
                this.runningIds.add(t.getId());
             }
          }
-         if (!wasRunning) this.markAutoAddBaseline(this.adapter.data);
+         if (!wasRunning) {
+            this.navWarned.clear();
+            if (this.startSeen == null) this.markAutoAddBaseline(this.adapter.data);
+            else {
+               List<Transaction> notYet = new ArrayList<>();
+               long nowMs = System.currentTimeMillis();
+               for (Transaction t : this.adapter.data) if (t != null && this.notYetDue(t, nowMs)) notYet.add(t);
+               this.autoAddSeen = RunLoadLogic.autoAddBaseline(this.startSeen, notYet, this.runningIds);
+            }
+         }
+         this.startSeen = null;
 
          this.persistRunning();
+         this.bindDepotNotice();   // pesan "rit 1 belum jalan" tak berlaku lagi
+         if (this.hasUnplacedStop()) this.reapplyStrategyOrder();   // ✋ beri tempat di urutan kurir
          this.adapter.notifyDataSetChanged();
          this.renderStrategy(this.adapter.data);
          this.applyRunModeChrome(this.adapter.data);
@@ -7596,7 +8101,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          // Order mandiri: struk WA dikirim server lewat Bridge (WaAutoSend) — tak ada lagi langkah wajib kirim struk di HP.
          // ▶ Jalankan rit = langsung susun rute terpendek (terdekat dulu) dari posisi HP — sama dengan
          // menekan "Urutkan Rute Terpendek". Jeda singkat supaya stempel jalan ikut tersinkron dulu.
-         if (System.currentTimeMillis() - this.navAfterStartAt < 60000L) {
+         if (this.navWanted()) {
             // "▶ Jalankan & Navigasi" (rit berikutnya di navigasi per titik): susun rute terpendek lalu
             // navigasi titik pertama — DITUNGGU sampai layar bebas, supaya dialog wajib (mis. "Kirim
             // Struk WA" pesanan mandiri) tak tertimbun Maps.
@@ -7883,18 +8388,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       return true;
    }
 
-   /** Order menunggu yang SUDAH ada sebelum rit dimulai / fitur dinyalakan — tak dianggap baru. null = belum dicatat. */
+   /** Order menunggu yang SUDAH ada sebelum rit dimulai (lewat lembar ▶: sebelum lembarnya dibuka) / fitur dinyalakan — tak
+    *  dianggap baru. null = belum dicatat. */
    private HashSet<Long> autoAddSeen;
-
-   /** Dialog ya/tidak saat ▶ Jalankan Rit: nyalakan masuk-otomatis order baru ke rit berjalan? Jawaban disimpan. */
-   private void askAutoAddNewOrders(Runnable then) {
-      final SettingsDao sdao = new SettingsDao(DatabaseHelper.getInstance(this));
-      (new AlertDialog.Builder(this)).setTitle("Order baru masuk rit otomatis?")
-         .setMessage("Nyalakan agar order BARU yang masuk perangkat ini selama rit berjalan langsung ikut rit dan rutenya disusun ulang.\n\nBisa diubah kapan saja lewat centang di header rit.")
-         .setPositiveButton("Ya, nyalakan", (d, w) -> { sdao.setDeliveryRunAutoAdd(true); then.run(); })
-         .setNegativeButton("Tidak", (d, w) -> { sdao.setDeliveryRunAutoAdd(false); then.run(); })
-         .show();
-   }
 
    private void markAutoAddBaseline(List<Transaction> list) {
       HashSet<Long> seen = new HashSet<>();
@@ -7935,13 +8431,16 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
    /** Setelah order ditambahkan ke rit berjalan: susun ulang rute rit (jalur darat) dari posisi HP. */
    private void autoRerouteAfterAdd() {
+      // ✋ Kurir menyusun urutannya sendiri: order tambahan hanya disisipkan (syncRunManual), tak dihitung ulang.
+      if (this.hasUnplacedStop()) this.reapplyStrategyOrder();
+      if (this.runManual != null) return;
       // 🛣️ Rit Kirim Sejalur: urutan koridor server (titik terjauh TERAKHIR) dipertahankan — optimize
       // dari posisi HP tak mengenal titik akhir. Order tambahan disisipkan sebelum titik terjauh
       // (runStops); kurir tetap bisa menekan 🔄 sendiri.
       if (this.sejalurOrder != null) return;
       View b = this.findViewById(id.btnRunReroute);
       if (b != null && b.isEnabled() && this.runStops().size() > 1) {
-         this.refreshRunRoute(b, null);
+         this.refreshRunRoute(b, true, null);
       }
    }
 
@@ -8727,25 +9226,273 @@ public class DeliveryQueueActivity extends AppCompatActivity {
 
          // 🛣️ Rit Kirim Sejalur: urutan koridor server menang atas kelompok planner (⚡/⭐ dulu,
          // KEMBALI terakhir) — titik terjauh SELALU pemberhentian terakhir.
-         return this.sejalurOrdered(out);
+         // ✋ Urutan yang digeser kurir menang atas semuanya.
+         return this.runOrdered(out);
       }
    }
 
-   private void moveRunningStop(int from, int to) {
-      List<Transaction> stops = this.runStops();
-      if (from >= 0 && to >= 0 && from < stops.size() && to < stops.size() && from != to) {
-         Transaction moved = (Transaction)stops.remove(from);
-         stops.add(to, moved);
-         List<Long> reordered = new ArrayList(stops.size());
+   // ============================ ✋ Urutan rit yang digeser kurir (RunOrderLogic) ============================
 
-         for(Transaction t : stops) {
-            reordered.add(t.getId());
-         }
+   /** Panggilan jaringan yang mengatur urutan rit berjalan bergantian: geseran lama tak boleh mendarat sesudah 🔄. */
+   private static final Object RUN_ORDER_NET = new Object();
+   // Hanya dibaca/ditulis di utas UI; statis karena layar bisa dibuat ulang selagi permintaan berjalan.
+   private static boolean runManualSending;
+   private static long runManualRetryAt;
+   /** Server meminta pelan-pelan (429): geseran baru pun menunggu jedanya. */
+   private static boolean runManualBusy;
+   /** Versi urutan yang dijawab server "sebagian" dan sudah berapa kali. */
+   private static long runManualPartialAt;
+   private static int runManualPartial;
 
-         this.runningIds.clear();
-         this.runningIds.addAll(reordered);
-         this.persistRunning();
+   private long runManualAt() {
+      return this.runManual != null ? this.runManual.at : 0L;
+   }
+
+   private List<Transaction> runOrdered(List<Transaction> stops) {
+      if (this.runManual == null) return this.sejalurOrdered(stops);
+      List<Long> ids = new ArrayList<>(stops.size());
+      HashMap<Long, Transaction> byId = new HashMap<>();
+      for (Transaction t : stops) {
+         ids.add(t.getId());
+         byId.put(t.getId(), t);
       }
+      List<Transaction> out = new ArrayList<>(stops.size());
+      for (Long id : RunOrderLogic.order(ids, this.runManual)) out.add(byId.get(id));
+      return out;
+   }
+
+   private boolean canDragRun() {
+      return this.isRunning() && !this.selectionMode && !this.guidedMode && !this.mineFilterActive()
+            && (this.dragRows != null || this.runStops().size() > 1);
+   }
+
+   private void beginRunDrag() {
+      this.dragTouching = true;
+      if (this.dragRows != null) return;   // kartu kedua diambil sebelum animasi lepas yang pertama selesai
+      this.dragRows = new ArrayList<>(this.adapter.shown());
+      this.dragFrom = idsOf(this.dragRows);
+   }
+
+   /** Kartu dilepas: simpan urutannya (bila memang berubah), lalu jalankan muat ulang yang tadi ditahan. */
+   private void endRunDrag() {
+      List<Transaction> rows = this.dragRows;
+      if (rows == null) return;
+      this.dragRows = null;
+      this.dragTouching = false;
+      boolean reload = this.dragReload;
+      this.dragReload = false;
+      JSONArray warnings = this.dragWarnings;
+      this.dragWarnings = null;
+      List<Long> ids = idsOf(rows);
+      boolean changed = !ids.equals(this.dragFrom);
+      if (changed) this.commitRunOrder(RunOrderLogic.retain(ids, this.runningIds));
+      if (this.isFinishing() || this.isDestroyed()) return;
+      if (!changed) this.showRunManualWarnings(warnings);   // berubah → urutan baru membawa peringatannya sendiri
+      if (reload) this.loadData();
+      else this.reapplyStrategyOrder();
+   }
+
+   private static List<Long> idsOf(List<Transaction> rows) {
+      List<Long> ids = new ArrayList<>(rows.size());
+      for (Transaction t : rows) ids.add(t.getId());
+      return ids;
+   }
+
+   private void commitRunOrder(List<Long> ids) {
+      if (ids.size() < 2) return;
+      // runningIds ikut: panel navigasi & LocationReporter memakainya bila nomor rute belum ada.
+      LinkedHashSet<Long> running = new LinkedHashSet<>(ids);
+      running.addAll(this.runningIds);
+      this.runningIds.clear();
+      this.runningIds.addAll(running);
+      this.persistRunning();
+      RunOrderLogic.Manual prev = (new SettingsDao(DatabaseHelper.getInstance(this))).getRunManual();
+      this.runManual = new RunOrderLogic.Manual(RunOrderLogic.nextVersion(prev, System.currentTimeMillis()),
+            RunOrderLogic.PENDING, 0L, ids);
+      this.dao.saveRunManual(-1L, this.runManual, true);
+      this.runManualWarned.clear();   // geseran tangan: peringatannya selalu ditampilkan
+      if (!runManualBusy) runManualRetryAt = 0L;
+   }
+
+   private void clearRunManual() {
+      if (this.runManual == null) return;
+      this.runManual = null;
+      this.runManualWarned.clear();
+      this.dao.saveRunManual(-1L, null, false);
+   }
+
+   /** Ada order rit yang belum punya tempat di urutan kurir. */
+   private boolean hasUnplacedStop() {
+      if (this.runManual == null) return false;
+      for (Transaction t : this.runStops()) if (!this.runManual.ids.contains(t.getId())) return true;
+      return false;
+   }
+
+   /**
+    * Samakan urutan kurir dengan isi rit sekarang: yang selesai/keluar dibuang, yang baru disisipkan di tambahan jarak
+    * terkecil, nomor rutenya dijaga selama server belum menerimanya, dan yang belum terkirim dikirim.
+    */
+   private void syncRunManual(List<Transaction> list) {
+      RunOrderLogic.Manual m = (new SettingsDao(DatabaseHelper.getInstance(this))).getRunManual();
+      this.runManual = m;
+      if (m == null) return;
+      List<Long> ids = RunOrderLogic.retain(m.ids, this.runningIds);
+      if (!RunOrderLogic.stillOrdered(ids)) {
+         this.clearRunManual();
+         return;
+      }
+      HashMap<Long, Transaction> rows = new HashMap<>();
+      HashMap<Long, Integer> seq = new HashMap<>();
+      for (Transaction t : list) {
+         if (t == null || !this.runningIds.contains(t.getId())) continue;
+         rows.put(t.getId(), t);
+         seq.put(t.getId(), t.getDeliverySeq());
+      }
+      if (m.state == RunOrderLogic.SENT && RunOrderLogic.replaced(ids, seq)) {
+         // Baris di layar bisa lebih tua dari geserannya → pastikan dari database.
+         Map<Long, Integer> stored = this.dao.getDeliverySeqs(ids);
+         for (Map.Entry<Long, Integer> e : stored.entrySet()) {
+            if (rows.containsKey(e.getKey())) rows.get(e.getKey()).setDeliverySeq(e.getValue());
+         }
+         if (RunOrderLogic.replaced(ids, stored)) {
+            this.clearRunManual();
+            this.releaseSejalur();
+            Toast.makeText(this, "Urutan rit diperbarui dari depot.", 1).show();
+            return;
+         }
+      }
+
+      int added = 0, at = 0;
+      for (Transaction t : list) {
+         if (t == null || !rows.containsKey(t.getId()) || ids.contains(t.getId())) continue;
+         List<RunOrderLogic.Stop> route = new ArrayList<>(ids.size());
+         for (Long id : ids) route.add(runStop(rows.get(id)));
+         at = RunOrderLogic.insertAt(route, runStop(t), this.myLat, this.myLng);
+         ids.add(at, t.getId());
+         added++;
+      }
+      RunOrderLogic.Manual next = m;
+      if (added > 0) {
+         next = new RunOrderLogic.Manual(RunOrderLogic.nextVersion(m, System.currentTimeMillis()), RunOrderLogic.PENDING, 0L, ids);
+      } else if (ids.size() != m.ids.size()) {
+         next = m.withIds(ids);
+      }
+      boolean number = next.state != RunOrderLogic.SENT && !RunOrderLogic.numbered(ids, seq);
+      if (next != m || number) {
+         if (!this.dao.saveRunManual(m.at, next, number)) {
+            // Dilepas 🔄 tepat di sela ini; order barunya ikut rute otomatis.
+            this.runManual = (new SettingsDao(DatabaseHelper.getInstance(this))).getRunManual();
+            return;
+         }
+         this.runManual = next;
+         if (number) for (int i = 0; i < ids.size(); i++) if (rows.containsKey(ids.get(i))) rows.get(ids.get(i)).setDeliverySeq(i + 1);
+      }
+      if (added > 0) {
+         Toast.makeText(this, added == 1 ? "Pesanan baru disisipkan di nomor " + (at + 1) + "."
+               : added + " pesanan baru disisipkan di urutan Anda.", 1).show();
+      }
+      this.sendRunManual();
+   }
+
+   private static RunOrderLogic.Stop runStop(@Nullable Transaction t) {
+      return t == null ? new RunOrderLogic.Stop(0.0, 0.0, false)
+            : new RunOrderLogic.Stop(effectiveLat(t), effectiveLng(t), DeliveryPlanner.isPickupOnly(t));
+   }
+
+   /** Kirim urutan yang belum diterima server. Gagal = diam; diulang saat daftar dimuat lagi (sinkron / tiap menit). */
+   private void sendRunManual() {
+      final RunOrderLogic.Manual m = this.runManual;
+      if (m == null || m.state != RunOrderLogic.PENDING || runManualSending
+            || android.os.SystemClock.elapsedRealtime() < runManualRetryAt) return;
+      final SyncSettings cfg = this.syncCfg();
+      if (!cfg.isEnrolled()) return;
+      final List<String> uuids = new ArrayList<>();
+      for (Long id : m.ids) {
+         String u = this.dao.getSyncUuidById(id);
+         if (u != null && !u.isEmpty()) uuids.add(u);
+      }
+      if (uuids.isEmpty()) return;
+      runManualSending = true;
+      final TransactionDao tdao = this.dao;
+      final SettingsDao settings = new SettingsDao(DatabaseHelper.getInstance(this));
+      final int tries = runManualPartialAt == m.at ? runManualPartial : 0;
+      (new Thread(() -> {
+         int code = 0;
+         JSONObject r = null;
+         boolean complete = false, mine = false;
+         try {
+            synchronized (RUN_ORDER_NET) {
+               RunOrderLogic.Manual now = settings.getRunManual();
+               if (now != null && now.at == m.at) {
+                  try {
+                     r = (new SyncApi(cfg)).runOrder(new JSONArray(uuids));
+                     code = 200;
+                     JSONArray known = r.optJSONArray("order");
+                     complete = uuids.size() == m.ids.size() && (known == null || known.length() >= uuids.size());
+                  } catch (SyncApi.SyncException e) {
+                     code = e.code;
+                  }
+                  int state = RunOrderLogic.stateAfter(code, complete, tries);
+                  // Isi rit bisa berkurang selama menunggu: pakai yang tersimpan sekarang, versinya tetap sama.
+                  now = settings.getRunManual();
+                  mine = now != null && now.at == m.at;
+                  if (mine && state != RunOrderLogic.PENDING) {
+                     mine = tdao.saveRunManual(m.at, new RunOrderLogic.Manual(m.at, state,
+                           state == RunOrderLogic.SENT ? System.currentTimeMillis() : 0L, now.ids), true);
+                  }
+               }
+            }
+         } catch (Throwable ignored) {
+            // tanpa sinyal: diulang nanti
+         }
+         final int fCode = code;
+         final boolean fComplete = complete, fMine = mine;
+         final JSONObject fr = r;
+         (new Handler(Looper.getMainLooper())).post(() -> this.onRunManualSent(m, fCode, fComplete, fMine, fr));
+      })).start();
+   }
+
+   private void onRunManualSent(RunOrderLogic.Manual m, int code, boolean complete, boolean mine, @Nullable JSONObject r) {
+      runManualSending = false;
+      runManualBusy = code == 429;
+      runManualRetryAt = code == 200 && complete ? 0L : android.os.SystemClock.elapsedRealtime()
+            + (runManualBusy ? RunOrderLogic.RETRY_BUSY_MS : RunOrderLogic.RETRY_MS);
+      if (code == 200 && !complete) {
+         runManualPartial = runManualPartialAt == m.at ? runManualPartial + 1 : 1;
+         runManualPartialAt = m.at;
+      }
+      if (this.isFinishing() || this.isDestroyed()) return;
+      if (code == 200) SyncScheduler.syncNow(this.getApplicationContext());
+      if (this.dragRows != null) this.dragReload = true;
+      else {
+         this.runManual = (new SettingsDao(DatabaseHelper.getInstance(this))).getRunManual();
+         if (this.runManual != null && this.runManual.at != m.at) {
+            if (!runManualBusy) runManualRetryAt = 0L;
+            this.sendRunManual();   // digeser lagi selama menunggu → kirim yang terbaru
+         }
+      }
+      if (mine && code == 200 && r != null) this.showRunManualWarnings(r.optJSONArray("deadline_warnings"));
+   }
+
+   /** Janji ⏰ / target 🚰 yang terlewat karena urutan kurir. Urutannya tetap dipakai. */
+   private void showRunManualWarnings(@Nullable JSONArray warnings) {
+      if (this.dragRows != null) {
+         this.dragWarnings = warnings;   // dialog di tengah geseran akan melepas kartunya
+         return;
+      }
+      StringBuilder sb = new StringBuilder();
+      boolean fresh = false;
+      for (int i = 0; warnings != null && i < warnings.length(); i++) {
+         JSONObject w = warnings.optJSONObject(i);
+         String text = w != null ? w.optString("text", "").trim() : "";
+         if (text.isEmpty()) continue;
+         sb.append(text).append("\n\n");
+         if (this.runManualWarned.add(w.optString("uuid", text))) fresh = true;
+      }
+      if (!fresh) return;
+      (new AlertDialog.Builder(this)).setTitle("✋ Dengan urutan Anda")
+            .setMessage(sb + "Urutan Anda tetap dipakai. Tekan 🔄 untuk rute otomatis.")
+            .setPositiveButton("OK", (DialogInterface.OnClickListener) null).show();
    }
 
    private Transaction runningTransaction() {
@@ -8760,7 +9507,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (stops.size() == 1) {
          this.tvSummary.setText("\ud83d\ude9a Mengantar: " + safe(((Transaction)stops.get(0)).getCustomerName()) + "  ·  " + Math.max(0, n - 1) + " order menunggu");
       } else if (stops.size() > 1) {
-         this.tvSummary.setText("\ud83d\ude9a Mengantar " + stops.size() + " order (1 rit)  ·  " + Math.max(0, n - stops.size()) + " order menunggu");
+         this.tvSummary.setText("\ud83d\ude9a Mengantar " + stops.size() + " order (1 rit)  ·  " + Math.max(0, n - stops.size()) + " order menunggu"
+               + (this.runManual != null ? "\n✋ Urutan Anda sendiri. 🔄 untuk rute otomatis." : ""));
       } else {
          this.tvSummary.setText(n + " order menunggu diproses" + galonSuffix(totalGalonOf(list)));
       }
@@ -8794,7 +9542,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          // Kurir sendiri minta rute terpendek → urutan khusus Kirim Sejalur dilepas (pilihan sadar) — tapi
          // HANYA setelah server menulis urutan baru; gagal / offline → urutan koridor (titik terjauh
          // terakhir) tetap dipakai, tak jatuh ke kelompok planner.
-         btnRunReroute.setOnClickListener((v) -> this.refreshRunRoute(v, () -> this.releaseSejalur()));
+         btnRunReroute.setOnClickListener((v) -> this.refreshRunRoute(v, false, () -> this.releaseSejalur()));
       }
 
       android.widget.CheckBox cbAuto = this.findViewById(id.cbRunAutoAdd);
@@ -8812,8 +9560,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       if (btnRunAdd != null) {
          btnRunAdd.setVisibility(run != null ? 0 : 8);
          btnRunAdd.setOnClickListener((v) -> {
-            this.takeForRun = true;
-            this.showTakeWilayahDialog();
+            this.showTakeWilayahDialog(true);
          });
       }
 
@@ -9466,6 +10213,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          OtherQueueRow row = this.data.get(position);
          DeliveryQueueActivity.bindOrderNote(h.tvOrderNote, row.note);
          h.tvCustomer.setText(row.badgeName);
+         DeliveryQueueActivity.bindDeadlineBadge(h.tvDeadline, row.json != null ? deadlineView(row.json) : row.trx);
          DeliveryQueueActivity.bindElapsedBadge(h.tvElapsed, row.elapsedMs);
          h.tvMeta.setText(row.meta);
          h.tvOngkir.setVisibility(row.hasOngkir ? View.VISIBLE : View.GONE);
@@ -9503,12 +10251,13 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
 
       class VH extends RecyclerView.ViewHolder {
-         TextView tvCustomer, tvElapsed, tvMeta, tvOngkir, tvPickupOnly, tvAdminArea, tvOrderNote, tvClaimRequest;
+         TextView tvCustomer, tvElapsed, tvMeta, tvOngkir, tvPickupOnly, tvAdminArea, tvOrderNote, tvClaimRequest, tvDeadline;
          LinearLayout productChips;
          MaterialButton btnMore, btnTakeOver;
 
          VH(View v) {
             super(v);
+            this.tvDeadline = v.findViewById(id.tvDeadline);
             this.tvClaimRequest = v.findViewById(id.tvClaimRequest);
             this.tvCustomer = v.findViewById(id.tvCustomer);
             this.tvElapsed = v.findViewById(id.tvElapsed);
@@ -9667,6 +10416,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
     * @param items {Transaction, uuid, label jadwal, alasan pelanggan}
     */
    private void showEarlyDeliveryGate(List<Object[]> items, String stage, Runnable proceed) {
+      final boolean nav = this.navWanted();   // alasannya bisa lama diketik
       StringBuilder who = new StringBuilder();
       for (Object[] it : items) {
          Transaction t = (Transaction) it[0];
@@ -9695,7 +10445,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             .setTitle("⛔ BELUM WAKTUNYA DIKIRIM!")
             .setView(sv)
             .setPositiveButton("Tetap kirim (1/3)", null)
-            .setNegativeButton("Batal — jangan kirim", (d, w) -> this.navAfterStartAt = 0L)
+            .setNegativeButton("Batal — jangan kirim", (d, w) -> this.cancelStart())
             .create();
       d1.setOnShowListener(x -> d1.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
          String r = reason.getText().toString().trim();
@@ -9714,11 +10464,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                            + "Tetap kirim sekarang?")
                      .setPositiveButton("YA, KIRIM SEKARANG (3/3)", (d3, w3) -> {
                         this.sendEarlyReasons(items, r, stage);
+                        this.keepNav(nav);
                         proceed.run();
                      })
-                     .setNegativeButton("Batal", (d3, w3) -> this.navAfterStartAt = 0L)
+                     .setNegativeButton("Batal", (d3, w3) -> this.cancelStart())
                      .show())
-               .setNegativeButton("Batal", (d2, w2) -> this.navAfterStartAt = 0L)
+               .setNegativeButton("Batal", (d2, w2) -> this.cancelStart())
                .show();
       }));
       d1.show();
@@ -12129,13 +12880,15 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
       // 🛣️ Rit Kirim Sejalur: JANGAN optimize ulang dari GPS (titik terjauh bisa pindah ke tengah) —
       // navigasi mengikuti urutan koridor server yang sudah ada di runStops.
-      if (geo.size() < 2 || !cfg.isEnrolled() || uuids.size() < 2 || this.sejalurOrder != null) {
+      // ✋ Begitu juga urutan yang digeser kurir sendiri.
+      if (geo.size() < 2 || !cfg.isEnrolled() || uuids.size() < 2 || this.sejalurOrder != null || this.runManual != null) {
          this.navigateWizard(null);
          return;
       }
       this.showWizardWait("Menghitung rute terpendek dari posisi Anda…");
       this.currentFixForRit((loc) -> (new Thread(() -> {
          JSONArray order = null;
+         final List<String[]> warnings = new ArrayList<>();
          try {
             JSONObject body = new JSONObject();
             if (loc != null) {
@@ -12143,7 +12896,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                body.put("lng", loc.getLongitude());
             }
             body.put("uuids", new JSONArray(uuids));
-            order = (new SyncApi(cfg)).optimizeRoute(body).optJSONArray("order");
+            JSONObject r = (new SyncApi(cfg)).optimizeRoute(body);
+            order = r.optJSONArray("order");
+            warnings.addAll(warningRows(r.optJSONArray("deadline_warnings")));
          } catch (Throwable ignored) {
          }
          final JSONArray fo = order;
@@ -12151,17 +12906,37 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             this.dismissWizardWait();
             if (this.isFinishing() || this.isDestroyed()) return;
             List<String> serverOrder = null;
-            if (fo != null) {
+            String late = "";
+            if (fo != null && this.runManual == null) {
                serverOrder = new ArrayList<>();
                for (int i = 0; i < fo.length(); i++) {
                   this.dao.cacheDeliverySeq(fo.optString(i), i + 1);
                   serverOrder.add(fo.optString(i));
                }
                this.loadData();   // kartu & Strategi ikut urutan rute baru
+               late = DeadlineText.freshWarnings(warnings, this.navWarned);
             }
-            this.navigateWizard(serverOrder);
+            if (late.isEmpty()) {
+               this.navigateWizard(serverOrder);
+               return;
+            }
+            // Maps menutupi layar ini, jadi peringatannya dibaca dulu. Sekali per pesanan, tidak di tiap titik.
+            final List<String> go = serverOrder;
+            (new AlertDialog.Builder(this)).setCancelable(false).setTitle("⏰ Cek batas waktu")
+                  .setMessage(late).setPositiveButton("OK, navigasi", (d, w) -> this.navigateWizard(go)).show();
          });
       })).start());
+   }
+
+   /** {@code deadline_warnings} dari server jadi {uuid, teks}; tak ada = kosong. */
+   private static List<String[]> warningRows(@Nullable JSONArray warnings) {
+      List<String[]> out = new ArrayList<>();
+      for (int i = 0; warnings != null && i < warnings.length(); i++) {
+         JSONObject w = warnings.optJSONObject(i);
+         String text = w != null ? w.optString("text", "").trim() : "";
+         if (!text.isEmpty()) out.add(new String[]{w.optString("uuid", text), text});
+      }
+      return out;
    }
 
    /**
@@ -12564,7 +13339,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             })
             .setNegativeButton("Nanti", (d, w) -> {
                this.wizardActive = false;
-               this.navAfterStartAt = 0L;
+               this.cancelStart();
             })
             .show();
    }
@@ -17372,6 +18147,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          String badge = (orderPriority ? "⚡ " : "") + (custPriority ? "⭐ " : "") + (incomplete ? "❗ " : "");
          h.tvCustomer.setText(badge + this.str(q, "name"));
          DeliveryQueueActivity.this.bindPriorityLine(h.tvPriorityBig, orderPriority, this.str(q, "order_priority_reason"));
+         DeliveryQueueActivity.bindDeadlineBadge(h.tvDeadline, deadlineView(q));
          long elapsedMs = DeliveryQueueActivity.elapsedMillis(q.optString("queued_at", (String)null));
          DeliveryQueueActivity.bindElapsedBadge(h.tvElapsed, elapsedMs);
          boolean delivering = DeliveryQueueActivity.isBeingDelivered(q);
@@ -17499,9 +18275,11 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          MaterialButton btnWaChat;
          TextView tvPriorityBig;
          TextView tvClaimRequest;
+         TextView tvDeadline;
 
          VH(View v) {
             super(v);
+            this.tvDeadline = (TextView)v.findViewById(id.tvDeadline);
             this.tvClaimRequest = (TextView)v.findViewById(id.tvClaimRequest);
             this.tvPriorityBig = (TextView)v.findViewById(id.tvPriorityBig);
             this.tvCustomer = (TextView)v.findViewById(id.tvCustomer);
@@ -17570,6 +18348,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       }
 
       private List<Transaction> shown() {
+         if (!this.forceShowAll && DeliveryQueueActivity.this.dragRows != null) return DeliveryQueueActivity.this.dragRows;
          List<Transaction> base;
          String q;
          if (this.forceShowAll) {
@@ -17680,8 +18459,8 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             h.tvMeta.setVisibility(0);
             h.tvVoidTotal.setVisibility(8);
             if (t.isOrderPriority()) {
-               String why = t.getOrderPriorityReason();
-               h.tvPriorityBig.setText("⚡ PRIORITAS" + (why != null && !why.trim().isEmpty() ? ": " + why.trim() : ""));
+               String why = DeadlineText.cleanReason(t.isDeliveryDueTarget(), t.getOrderPriorityReason());
+               h.tvPriorityBig.setText("⚡ PRIORITAS" + (why.isEmpty() ? "" : ": " + why));
                h.tvPriorityBig.setVisibility(0);
                DeliveryQueueActivity.this.blinkViewForever(h.tvPriorityBig);
             } else {
@@ -17716,7 +18495,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             meta.append(DeliveryQueueActivity.orderedSuffix(t) + sourceWaSuffix(t.getSourceWa()));
             h.tvMeta.setText(meta.toString());
             DeliveryQueueActivity.this.bindProductChips(h.productChips, t);
-            DeliveryQueueActivity.this.bindDeadlineBadge(h.tvDeadline, t);   // ⏰ batas antar, baris sendiri
+            DeliveryQueueActivity.bindDeadlineBadge(h.tvDeadline, t);   // ⏰ / 🚰 batas antar, baris sendiri
             h.tvOngkir.setVisibility(t.getOngkir() > (double)0.0F ? 0 : 8);
             DeliveryQueueActivity.bindPickupOnlyBadge(h.tvPickupOnly, DeliveryQueueActivity.isPickupOnly(t), t.commissionPerGalon());
             Customer cust = t.getCustomerId() > 0L ? DeliveryQueueActivity.this.customerDao.getById(t.getCustomerId()) : null;
@@ -17809,6 +18588,10 @@ public class DeliveryQueueActivity extends AppCompatActivity {
                   return true;
                }
             } else {
+               if (!DeliveryQueueActivity.this.selectionMode && DeliveryQueueActivity.this.mineFilterActive()) {
+                  Toast.makeText(DeliveryQueueActivity.this, "Kosongkan pencarian dan saringan dulu untuk menggeser urutan.", 0).show();
+                  return true;
+               }
                return false;
             }
          });
@@ -17840,12 +18623,12 @@ public class DeliveryQueueActivity extends AppCompatActivity {
             f.notBefore = notBeforeLabel(t.getDeliveryNotBefore());
          } else if (DeliveryPlanner.deadlineActive(t, now)) {
             long by = DeliveryPlanner.deadlineRankMillis(t);
-            f.due = "Batas " + Ts.hm(t.getDeliveryDueAt()) + ", berangkat sebelum " + hmMillis(by);
-            f.dueUrgent = now >= by - 10 * 60000L;
+            f.due = DeadlineText.sentence(t.isDeliveryDueTarget(), DeliveryPlanner.dueMillis(t), by);
+            f.dueUrgent = DeadlineText.urgent(t.isDeliveryDueTarget(), by, now);
          }
          f.late = isLate(t);
          if (cust != null && cust.hasOpenIssue()) f.issue = safe(cust.getIssueNote());
-         if (t.isOrderPriority()) f.priority = safe(t.getOrderPriorityReason());
+         if (t.isOrderPriority()) f.priority = DeadlineText.cleanReason(t.isDeliveryDueTarget(), t.getOrderPriorityReason());
          f.destPhotoMissing = t.isDestPhotoMissing();
          f.proofRequired = t.requiresDeliveryProof();
          f.failedCount = t.getFailedCount();
@@ -18143,7 +18926,9 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          Transaction t = (Transaction)this.data.get(position);
          DeliveryQueueActivity.bindOrderNote(h.tvOrderNote, t.getCatatan());
          h.tvCustomer.setText((t.isOrderPriority() ? "⚡ " : "") + (t.isCustomerPriority() ? "⭐ " : "") + (t.isCustomerDataIncomplete() ? "❗ " : "") + (t.isComplained() ? "😠 " : "") + DeliveryQueueActivity.safe(t.getCustomerName()));
-         DeliveryQueueActivity.this.bindPriorityLine(h.tvPriorityBig, t.isOrderPriority(), t.getOrderPriorityReason());
+         DeliveryQueueActivity.this.bindPriorityLine(h.tvPriorityBig, t.isOrderPriority(),
+               DeadlineText.cleanReason(t.isDeliveryDueTarget(), t.getOrderPriorityReason()));
+         DeliveryQueueActivity.bindDeadlineBadge(h.tvDeadline, t);
          StringBuilder meta = new StringBuilder();
          String phone = t.getCustomerPhone();
          if (phone != null && !phone.trim().isEmpty()) {
@@ -18304,12 +19089,14 @@ public class DeliveryQueueActivity extends AppCompatActivity {
          MaterialButton btnMore;
          LinearLayout productChips;
          TextView tvPriorityBig;
+         TextView tvDeadline;
          ValueAnimator priorityBlink;
          int blinkColor;
          final int defaultStrokeColor;
 
          VH(View v) {
             super(v);
+            this.tvDeadline = (TextView)v.findViewById(id.tvDeadline);
             this.tvPriorityBig = (TextView)v.findViewById(id.tvPriorityBig);
             this.card = (MaterialCardView)v.findViewById(id.card);
             this.tvCustomer = (TextView)v.findViewById(id.tvCustomer);

@@ -141,6 +141,65 @@
             app:tint="?attr/colorPrimary" />
     </FrameLayout>
 
+    <!-- Pesan depot yang belum dibaca (bindDepotNotice): kartu, bukan popup, supaya tidak menahan alur antar. Di atas tab, jadi
+         terlihat di ketiga tab, saat rit berjalan, dan di mode terpandu. -->
+    <LinearLayout
+        android:id="@+id/depotNotice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/card_jual"
+        android:foreground="?attr/selectableItemBackground"
+        android:orientation="vertical"
+        android:paddingStart="14dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="4dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvDepotNoticeTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="3"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDepotNoticeOk"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:text="OK"
+                android:textAllCaps="false" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvDepotNoticeBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="5"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvDepotNoticeFooter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/grey_dark"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <!-- Tiga tab: Antrian Saya (default) / Perangkat Lain / Pesanan Terbuka — cermin pemisahan
          sumber data (dao.getDeliveryQueue() difilter open_dispatch vs queue-all vs open_dispatch
          saja), dikelola DeliveryQueueActivity.switchTab(). -->

@@ -14,11 +14,14 @@ import androidx.core.app.NotificationManagerCompat;
 import com.crowja.damiupos.AdminWebActivity;
 import com.crowja.damiupos.BuildConfig;
 import com.crowja.damiupos.MainActivity;
+import com.crowja.damiupos.NoticeTapActivity;
 import com.crowja.damiupos.R;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.db.UserDao;
 import com.crowja.damiupos.model.User;
+import com.crowja.damiupos.util.AllocationOfferPrompter;
+import com.crowja.damiupos.util.AllocationOfferRules;
 import com.crowja.damiupos.util.PickupDutyLogic;
 
 import org.json.JSONObject;
@@ -40,11 +43,11 @@ public final class OnlineNotifier {
      * Sampaikan pesan admin (broadcast/command "message" dari dashboard): selalu
      * pasang notifikasi, lalu tampilkan juga sebagai popup dialog in-app. Kalau ada
      * layar yang sedang tampil, dialog muncul seketika lewat {@link #ACTION_ADMIN_MESSAGE};
-     * kalau app di background, pesan disimpan sebagai "pending" dan ditampilkan begitu
-     * dashboard (MainActivity) dibuka lagi.
+     * kalau app di background, pesan disimpan dan ditampilkan begitu Beranda atau layar antrean
+     * dibuka lagi, sampai ditekan OK.
      */
     public static void deliverAdminMessage(Context ctx, String title, String body, int notifId) {
-        postNotif(ctx, title, body, notifId);
+        postNotif(ctx, title, body, notifId, new Intent(ctx, NoticeTapActivity.class));
         popup(ctx, title, body);
     }
 
@@ -58,12 +61,25 @@ public final class OnlineNotifier {
         User me = UserDao.currentUser(ctx);
         Intent open = !to.isEmpty() && me != null && me.isAdmin()
                 ? new Intent(ctx, AdminWebActivity.class).putExtra(AdminWebActivity.EXTRA_TO, to)
-                : new Intent(ctx, MainActivity.class);
+                : new Intent(ctx, NoticeTapActivity.class);
         postNotif(ctx, title, body, PickupDutyLogic.notifId(saleUuid), open);
         popup(ctx, title, body);
     }
 
-    /** Simpan sebagai pesan tertunda + kabari layar yang sedang tampil. */
+    /**
+     * Colekan tawaran pesanan (kind {@code allocation_offer}): hanya notifikasi, satu per tawaran, TIDAK disimpan sebagai
+     * pesan depot. Tawaran yang sudah dijawab / habis waktu di HP ini (perintahnya datang belakangan) dilewati.
+     */
+    public static void deliverOffer(Context ctx, String title, String body, long offerId) {
+        if (AllocationOfferPrompter.isClosed(offerId)) return;
+        int id = AllocationOfferRules.notifId(offerId);
+        postNotif(ctx, title, body, id, new Intent(ctx, NoticeTapActivity.class));
+        if (AllocationOfferPrompter.isClosed(offerId)) {   // dijawab tepat saat notifikasinya dipasang
+            NotificationManagerCompat.from(ctx).cancel(id);
+        }
+    }
+
+    /** Simpan sebagai pesan yang belum dibaca + kabari layar yang sedang tampil. */
     private static void popup(Context ctx, String title, String body) {
         String t = (title == null || title.isEmpty()) ? "Pesan dari Admin" : title;
         String b = body != null ? body : "";

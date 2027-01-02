@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 
 import com.crowja.damiupos.BuildConfig;
+import com.crowja.damiupos.util.DepotNotices;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -386,27 +387,54 @@ public class SettingsDao {
         return result;
     }
 
-    // -- Pesan admin tertunda --
-    // Pesan dari dashboard ("Kirim Pesan ke Perangkat") yang belum sempat ditampilkan
-    // sebagai popup karena app sedang di background. Disimpan lokal (bukan SHAREABLE_KEYS,
-    // jadi tidak ikut sync) lalu ditampilkan saat MainActivity berikutnya tampil.
+    // -- Pesan depot yang belum dibaca --
+    // Pesan dari dashboard ("Kirim Pesan ke Perangkat") dan pesan otomatis server, sampai ditekan OK di Beranda atau di
+    // layar antrean. Disimpan lokal (bukan SHAREABLE_KEYS, jadi tidak ikut sync); aturannya di DepotNotices.
+    private static final String K_DEPOT_NOTICES = "depot_notices_json";
+    /** Satu slot milik APK lama, dipindahkan sekali ke daftar lalu dikosongkan. */
     private static final String K_PENDING_MSG_TITLE = "pending_admin_msg_title";
     private static final String K_PENDING_MSG_BODY  = "pending_admin_msg_body";
 
+    /** Tambahkan pesan; yang belum dibaca tidak tertimpa. */
     public void setPendingAdminMessage(String title, String body) {
-        set(K_PENDING_MSG_TITLE, title != null ? title : "");
-        set(K_PENDING_MSG_BODY, body != null ? body : "");
+        editNotices(json -> DepotNotices.add(json, title, body, System.currentTimeMillis()));
     }
-    public String getPendingAdminMessageTitle() { return get(K_PENDING_MSG_TITLE, ""); }
-    public String getPendingAdminMessageBody()  { return get(K_PENDING_MSG_BODY, ""); }
-    /** Ada pesan admin yang belum ditampilkan sebagai popup? */
-    public boolean hasPendingAdminMessage() {
-        String t = getPendingAdminMessageTitle();
-        return t != null && !t.isEmpty();
+    /** Pesan yang belum dibaca, terbaru dulu. */
+    public List<DepotNotices.Notice> getPendingAdminMessages() {
+        if (!get(K_PENDING_MSG_TITLE, "").isEmpty()) editNotices(json -> json);   // pindahkan isi slot lama
+        return DepotNotices.active(get(K_DEPOT_NOTICES, ""), System.currentTimeMillis());
     }
-    public void clearPendingAdminMessage() {
-        set(K_PENDING_MSG_TITLE, "");
-        set(K_PENDING_MSG_BODY, "");
+    /** Ditekan OK: hanya yang tadi tampil yang dihapus. */
+    public void removePendingAdminMessages(List<DepotNotices.Notice> read) {
+        editNotices(json -> DepotNotices.remove(json, read, System.currentTimeMillis()));
+    }
+    /** Buang pesan yang sudah tidak berlaku ({@link DepotNotices#isIssueReminder}, {@link DepotNotices#isFirstLoad}). Sering
+     *  dipanggil, jadi tidak menulis apa pun bila tak ada. @return ada yang dibuang */
+    public boolean dropPendingAdminMessages(java.util.function.Predicate<DepotNotices.Notice> stale) {
+        boolean any = false;
+        for (DepotNotices.Notice n : getPendingAdminMessages()) any |= stale.test(n);
+        if (any) editNotices(json -> DepotNotices.removeIf(json, stale, System.currentTimeMillis()));
+        return any;
+    }
+
+    /** Baca-ubah-tulis dalam satu transaksi: pesan ditambah dari thread latar sementara layar menghapus. Transaksi, bukan
+     *  synchronized, supaya tak saling menunggu dengan sinkron yang sedang memegang database. */
+    private void editNotices(java.util.function.UnaryOperator<String> change) {
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            String json = get(K_DEPOT_NOTICES, "");
+            String oldTitle = get(K_PENDING_MSG_TITLE, "");
+            if (!oldTitle.isEmpty()) {
+                json = DepotNotices.migrate(json, oldTitle, get(K_PENDING_MSG_BODY, ""), System.currentTimeMillis());
+                set(K_PENDING_MSG_TITLE, "");
+                set(K_PENDING_MSG_BODY, "");
+            }
+            set(K_DEPOT_NOTICES, change.apply(json));
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     // -- Antrian Delivery: status tampilan layar (LOKAL saja, bukan SHAREABLE_KEYS → tak ikut sync) --
@@ -563,6 +591,14 @@ public class SettingsDao {
 
     public void setSejalurOrder(String encoded) {
         set(K_DLV_SEJALUR_ORDER, encoded == null ? "" : encoded);
+    }
+
+    /** ✋ Urutan rit yang digeser kurir (LOKAL saja) — format RunOrderLogic; ditulis lewat TransactionDao.saveRunManual. */
+    static final String K_DLV_RUN_MANUAL = "dlv_run_manual";
+
+    /** null = rit memakai rute otomatis. */
+    public com.crowja.damiupos.util.RunOrderLogic.Manual getRunManual() {
+        return com.crowja.damiupos.util.RunOrderLogic.decode(get(K_DLV_RUN_MANUAL, ""));
     }
 
     public void setDeliveryRunningTrxIds(java.util.Collection<Long> ids) {

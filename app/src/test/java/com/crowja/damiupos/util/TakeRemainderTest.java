@@ -28,4 +28,10 @@ public class TakeRemainderTest {
         assertEquals(Integer.valueOf(0), left.get("OXY"));
         assertEquals(25, TakeRemainder.sum(left));
     }
+
+    @Test public void skippedOrdersAreNamed() {
+        assertEquals("1 pesanan lain tidak muat di batas 25 galon.", TakeRemainder.notFitLine(1, 25));
+        assertEquals("server lama / semua muat", "", TakeRemainder.notFitLine(0, 25));
+        assertEquals("", TakeRemainder.notFitLine(2, 0));
+    }
 }
