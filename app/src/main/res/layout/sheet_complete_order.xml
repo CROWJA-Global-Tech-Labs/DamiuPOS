@@ -1,0 +1,459 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lembar "Selesaikan pesanan" antrean TAMPILAN BARU (CompletionSheet). Tombol hijau di kaki selalu terlihat;
+     isinya menggulir di atasnya. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/gj_surface"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp">
+
+        <TextView
+            android:id="@+id/tvDoneName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDoneClose"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:letterSpacing="0"
+            android:text="Batal"
+            android:textAllCaps="false"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/svDone"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:id="@+id/tvDoneItems"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="0dp"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="16sp" />
+        <TextView
+            android:id="@+id/tvDoneNotice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_queue_note"
+            android:paddingStart="12dp"
+            android:paddingTop="9dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="9dp"
+            android:visibility="gone"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="15sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDoneDetail"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginEnd="12dp"
+                android:letterSpacing="0"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:text="Lihat rincian"
+                android:textAllCaps="false"
+                android:textSize="15sp" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDoneEdit"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginEnd="12dp"
+                android:letterSpacing="0"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:text="Ubah pesanan"
+                android:textAllCaps="false"
+                android:textSize="15sp" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/tvDoneDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="0dp"
+            android:visibility="gone"
+            android:textColor="@color/gj_text_secondary"
+            android:textSize="15sp" />
+        <TextView
+            android:id="@+id/tvDoneGalonTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:accessibilityHeading="true"
+            android:labelFor="@+id/etDoneQty"
+            android:text="1. Galon kosong yang diterima"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDoneMinus"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="64dp"
+                android:layout_height="56dp"
+                android:contentDescription="Kurangi satu galon"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="−"
+                android:textSize="24sp"
+                app:cornerRadius="14dp" />
+            <EditText
+                android:id="@id/etDoneQty"
+                android:layout_width="104dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                android:padding="4dp"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:gravity="center"
+                android:imeOptions="actionDone"
+                android:inputType="number"
+                android:maxLength="4"
+                android:selectAllOnFocus="true"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="26sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDonePlus"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="64dp"
+                android:layout_height="56dp"
+                android:contentDescription="Tambah satu galon"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                android:text="+"
+                android:textSize="24sp"
+                app:cornerRadius="14dp" />
+        </LinearLayout>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDoneGalonOk"
+            style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="52dp"
+            android:layout_marginTop="10dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:letterSpacing="0"
+            android:text="Sesuai"
+            android:textAllCaps="false"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            app:cornerRadius="14dp" />
+        <TextView
+            android:id="@+id/tvDoneStep2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:accessibilityHeading="true"
+            android:text="2. Pembayaran"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/tvDoneBill"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="16sp" />
+        <RadioGroup
+            android:id="@+id/rgDonePay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/rbDoneExact"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Uang pas"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+            <RadioButton
+                android:id="@+id/rbDoneOther"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Nominal lain"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+            <RadioButton
+                android:id="@+id/rbDoneKasbon"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Kasbon, dibayar di pesanan berikutnya"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+        </RadioGroup>
+        <TextView
+            android:id="@+id/tvDoneAmountLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@+id/etDoneAmount"
+            android:text="Uang yang diterima (Rp)"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="15sp"
+            android:visibility="gone" />
+        <EditText
+            android:id="@id/etDoneAmount"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Contoh: 20000"
+            android:inputType="number"
+            android:minHeight="52dp"
+            android:maxLength="9"
+            android:textColor="@color/gj_text_primary"
+            android:textColorHint="@color/gj_text_secondary"
+            android:textSize="18sp"
+            android:visibility="gone" />
+        <LinearLayout
+            android:id="@+id/boxDoneReason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="36dp"
+            android:paddingEnd="0dp"
+            android:visibility="gone">
+
+        <RadioGroup
+            android:id="@+id/rgDoneReason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/rbDoneAway"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Konsumen tidak ada di tempat"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+            <RadioButton
+                android:id="@+id/rbDoneUnpaid"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Uang belum diterima"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+            <RadioButton
+                android:id="@+id/rbDoneReasonOther"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Alasan lain"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+        </RadioGroup>
+        <TextView
+            android:id="@+id/tvDoneReasonLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@+id/etDoneReason"
+            android:text="Alasan belum dibayar"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="15sp"
+            android:visibility="gone" />
+        <EditText
+            android:id="@id/etDoneReason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Tulis alasannya"
+            android:inputType="textCapSentences"
+            android:minHeight="52dp"
+            android:maxLength="200"
+            android:textColor="@color/gj_text_primary"
+            android:textColorHint="@color/gj_text_secondary"
+            android:textSize="18sp"
+            android:visibility="gone" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/tvDoneAmountNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:visibility="gone"
+            android:textColor="@color/gj_warning_text"
+            android:textSize="15sp" />
+        <RadioGroup
+            android:id="@+id/rgDoneOutcome"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone">
+
+            <RadioButton
+                android:id="@+id/rbDoneLater"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Akan pesan lagi nanti"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+            <RadioButton
+                android:id="@+id/rbDoneStop"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Berhenti berlangganan"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+            <RadioButton
+                android:id="@+id/rbDoneOrderNow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="52dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="0dp"
+                android:text="Pesan sekarang"
+                android:textColor="@color/gj_text_primary"
+                android:textSize="16sp" />
+        </RadioGroup>
+        <TextView
+            android:id="@+id/tvDoneOutcomeNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:visibility="gone"
+            android:textColor="@color/gj_warning_text"
+            android:textSize="15sp" />
+        <LinearLayout
+            android:id="@+id/boxDonePhoto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvDonePhotoTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:accessibilityHeading="true"
+            android:text="3. Foto bukti"
+            android:textColor="@color/gj_text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/tvDonePhoto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/gj_text_secondary"
+            android:textSize="15sp" />
+        <ImageView
+            android:id="@+id/ivDonePhoto"
+            android:layout_width="match_parent"
+            android:layout_height="160dp"
+            android:layout_marginTop="8dp"
+            android:contentDescription="Foto bukti"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDonePhoto"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="52dp"
+            android:layout_marginTop="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:letterSpacing="0"
+            android:text="Ambil foto"
+            android:textAllCaps="false"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            app:cornerRadius="14dp" />
+        </LinearLayout>
+    </LinearLayout>
+    </ScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/gj_divider" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDoneFinish"
+            style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:layout_marginStart="20dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="16dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:letterSpacing="0"
+            android:text="Selesai"
+            android:textAllCaps="false"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            app:cornerRadius="14dp" />
+</LinearLayout>
