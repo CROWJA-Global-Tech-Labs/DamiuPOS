@@ -134,21 +134,49 @@ public final class IssueCardLogic {
         return a.charAt(0) + a.substring(1).toLowerCase(Locale.ROOT).replace(" — ", ", ") + (cut < 0 ? "" : s.substring(cut));
     }
 
-    public static String toolsButton(boolean open, boolean active) {
-        return open ? "Tutup" : active ? "Ubah" : "Cari";
-    }
-
     /** Subjudul layar; jumlah tidak disebut selagi daftarnya belum ada, supaya "0" tidak dikira aman. */
     public static String subtitle(int open, boolean all, boolean loading, boolean failed) {
         return (loading ? "Memuat" : failed ? "Gagal dimuat" : open + " aktif") + " · " + (all ? "Semua HP" : "HP ini");
     }
 
-    /** Saringan yang sedang berlaku; "" = tidak ada. kind/day null = tidak disaring. */
-    public static String filters(String kind, String query, String day) {
+    /** Pencarian atau hari lain yang sedang dipakai; "" = tidak ada. Jenis tidak disebut: tombolnya sendiri sudah menyala. */
+    public static String filters(String query, String day) {
         StringBuilder sb = new StringBuilder();
-        if (kind != null) sb.append(kind);
-        if (query != null && !query.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append("cari \"").append(query).append('"');
+        if (query != null && !query.isEmpty()) sb.append("cari \"").append(query).append('"');
         if (day != null) sb.append(sb.length() > 0 ? " · " : "").append("pesanan ").append(day);
         return sb.length() == 0 ? "" : "Saringan: " + sb;
     }
+
+    private static final java.util.regex.Pattern KEY = java.util.regex.Pattern.compile(
+            "(?<![\\p{L}\\p{N}])(?:rp\\.?\\s?[\\d.]+\\d|\\d+\\s?(?:galon|botol|kali|hari|jam)|(?:galon |air )?kurang(?: \\d+)?|hari ini|besok|lusa|nanti sore"
+                    + "|(?:pagi|siang|sore|malam) ini|bocor|pecah|rusak|kotor|keruh|berbau|bau|berlumut|terlambat|telat|belum (?:datang|diantar|dikirim|sampai)"
+                    + "|salah (?:kirim|produk|alamat)|uang kembali(?:an)?|refund|diganti|dibatalkan|batal)(?![\\p{L}\\p{N}])", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Bagian kalimat yang perlu menonjol: jumlah, uang, waktu, dan jenis keluhan. Isi = {awal, akhir}. */
+    public static java.util.List<int[]> highlights(String text) {
+        java.util.List<int[]> out = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = KEY.matcher(text == null ? "" : text);
+        while (m.find()) out.add(new int[]{m.start(), m.end()});
+        return out;
+    }
+
+    /** Apakah "Nama (HP ...)" itu staf yang sedang login di HP ini. */
+    public static boolean isMine(String duty, String user) {
+        if (duty == null || duty.isEmpty()) return false;
+        if (duty.endsWith("(HP ini)")) return true;
+        int p = duty.indexOf(" (");
+        String name = (p < 0 ? duty : duty.substring(0, p)).trim();
+        return user != null && !user.trim().isEmpty() && name.equalsIgnoreCase(user.trim());
+    }
+
+    /** "Siti Contoh (HP Contoh)" menjadi "SC". */
+    public static String initials(String duty) {
+        int p = duty.indexOf(" (");
+        StringBuilder sb = new StringBuilder();
+        for (String w : (p < 0 ? duty : duty.substring(0, p)).trim().split("\\s+")) {
+            if (sb.length() < 2 && !w.isEmpty() && Character.isLetterOrDigit(w.charAt(0))) sb.append(Character.toUpperCase(w.charAt(0)));
+        }
+        return sb.length() == 0 ? "?" : sb.toString();
+    }
+
 }

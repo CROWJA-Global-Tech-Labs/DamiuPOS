@@ -61,19 +61,106 @@
             android:textSize="14sp"
             android:visibility="gone" />
 
+        <!-- Jenis sekaligus jumlahnya; ketuk untuk menyaring, ketuk lagi untuk semua. -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fillViewport="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnKind1"
+                    style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="5dp"
+                    android:insetBottom="5dp"
+                    android:letterSpacing="0"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="12dp"
+                    android:text="Komplain"
+                    android:textAllCaps="false"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="19dp"
+                    app:icon="@drawable/gj_ic_complaint"
+                    app:iconGravity="textStart"
+                    app:iconPadding="5dp"
+                    app:iconSize="18dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnKind2"
+                    style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="5dp"
+                    android:insetBottom="5dp"
+                    android:letterSpacing="0"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="12dp"
+                    android:text="Masalah"
+                    android:textAllCaps="false"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="19dp"
+                    app:icon="@drawable/gj_ic_warning"
+                    app:iconGravity="textStart"
+                    app:iconPadding="5dp"
+                    app:iconSize="18dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnKind3"
+                    style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="5dp"
+                    android:insetBottom="5dp"
+                    android:letterSpacing="0"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="12dp"
+                    android:text="Janji"
+                    android:textAllCaps="false"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="19dp"
+                    app:icon="@drawable/gj_ic_group"
+                    app:iconGravity="textStart"
+                    app:iconPadding="5dp"
+                    app:iconSize="18dp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
         <LinearLayout
             android:id="@+id/boxIssueTools"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingBottom="8dp"
+            android:paddingBottom="4dp"
             android:visibility="gone">
 
             <EditText
                 android:id="@+id/etIssueSearch"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
-                android:layout_marginTop="10dp"
                 android:background="@drawable/gjh_bg_search_field"
                 android:hint="Cari nama, struk, produk, telepon"
                 android:imeOptions="actionSearch"
@@ -84,58 +171,60 @@
                 android:textColorHint="@color/gj_placeholder"
                 android:textSize="15sp" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Jenis"
-                android:textColor="@color/gj_text_secondary"
-                android:textSize="14sp" />
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/rowIssueKinds"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:chipSpacingHorizontal="8dp"
-                app:chipSpacingVertical="0dp" />
-
             <LinearLayout
-                android:id="@+id/boxIssueScope"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone">
+                android:layout_marginTop="2dp"
+                android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Milik"
-                    android:textColor="@color/gj_text_secondary"
-                    android:textSize="14sp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnIssueScope"
+                    style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="5dp"
+                    android:insetBottom="5dp"
+                    android:letterSpacing="0"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="8dp"
+                    android:textAllCaps="false"
+                    android:textColor="@color/gj_text_primary"
+                    android:textSize="14sp"
+                    app:backgroundTint="@color/gj_grey_tint"
+                    app:cornerRadius="12dp"
+                    app:icon="@drawable/gj_ic_expand"
+                    app:iconGravity="end"
+                    app:iconSize="18dp"
+                    app:iconTint="@color/gj_text_secondary" />
 
-                <com.google.android.material.chip.ChipGroup
-                    android:id="@+id/rowIssueScope"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:chipSpacingHorizontal="8dp"
-                    app:chipSpacingVertical="0dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnIssueDay"
+                    style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="5dp"
+                    android:insetBottom="5dp"
+                    android:letterSpacing="0"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="8dp"
+                    android:textAllCaps="false"
+                    android:textColor="@color/gj_text_primary"
+                    android:textSize="14sp"
+                    app:backgroundTint="@color/gj_grey_tint"
+                    app:cornerRadius="12dp"
+                    app:icon="@drawable/gj_ic_expand"
+                    app:iconGravity="end"
+                    app:iconSize="18dp"
+                    app:iconTint="@color/gj_text_secondary" />
             </LinearLayout>
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Hari"
-                android:textColor="@color/gj_text_secondary"
-                android:textSize="14sp" />
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/rowIssueDays"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:chipSpacingHorizontal="8dp"
-                app:chipSpacingVertical="0dp" />
         </LinearLayout>
 
         <!-- Saringan yang berlaku, tetap terlihat saat lipatan tertutup. -->

@@ -163,11 +163,34 @@ public class IssueCardLogicTest {
 
     @Test
     public void saringanAktifSelaluDisebut() {
-        assertEquals("", IssueCardLogic.filters(null, "", null));
-        assertEquals("Saringan: Komplain · cari \"budi\" · pesanan Jumat, 1 Jan 2027",
-                IssueCardLogic.filters("Komplain", "budi", "Jumat, 1 Jan 2027"));
-        assertEquals("Cari", IssueCardLogic.toolsButton(false, false));
-        assertEquals("Ubah", IssueCardLogic.toolsButton(false, true));
-        assertEquals("Tutup", IssueCardLogic.toolsButton(true, true));
+        assertEquals("", IssueCardLogic.filters("", null));
+        assertEquals("Saringan: cari \"budi\" · pesanan Jumat, 1 Jan 2027",
+                IssueCardLogic.filters("budi", "Jumat, 1 Jan 2027"));
+    }
+
+    private static String tandai(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (int[] r : IssueCardLogic.highlights(s)) sb.append('[').append(s, r[0], r[1]).append(']');
+        return sb.toString();
+    }
+
+    @Test
+    public void kataPentingDitandai() {
+        assertEquals("[Galon kurang 2][sore ini]", tandai("Galon kurang 2, dijanjikan diantar sore ini."));
+        assertEquals("[bocor][diganti][hari ini]", tandai("Galon bocor di bagian tutup, pelanggan minta diganti hari ini."));
+        assertEquals("[berbau][uang kembali]", tandai("Air berbau, pelanggan minta uang kembali."));
+        assertEquals("[Rp 12.000]", tandai("Selisih Rp 12.000."));
+        assertEquals("", tandai("Kebaunan dan kurangnya"));   // hanya kata utuh
+        assertTrue(IssueCardLogic.highlights(null).isEmpty());
+    }
+
+    @Test
+    public void tugasSendiriDanInisial() {
+        assertTrue(IssueCardLogic.isMine("Budi (HP ini)", ""));
+        assertTrue(IssueCardLogic.isMine("budi contoh (HP Lain)", "Budi Contoh"));
+        assertFalse(IssueCardLogic.isMine("Budi Contoh (HP Lain)", "Budi"));
+        assertFalse(IssueCardLogic.isMine("", ""));
+        assertEquals("SC", IssueCardLogic.initials("Siti Contoh (HP Contoh)"));
+        assertEquals("?", IssueCardLogic.initials(""));
     }
 }
