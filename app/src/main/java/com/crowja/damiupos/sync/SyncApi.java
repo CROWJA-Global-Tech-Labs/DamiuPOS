@@ -1465,12 +1465,20 @@ public class SyncApi {
         return get(cfg.getBaseUrl() + "/api/masalah/wajib" + (fromMenu ? "?dari=menu" : ""), cfg.getToken(), staffUuid, 20);
     }
 
+    /**
+     * Masalah miliknya yang terlewat karena terakhir kerja staf ini tidak menekan Pulang, ditanyakan saat Masuk. Jawaban
+     * server yang mengenalnya memuat {@code saat: "masuk"} dan {@code last_day}.
+     */
+    public JSONObject issueDutyMissed(@Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/masalah/wajib?dari=masuk", cfg.getToken(), staffUuid, 20);
+    }
+
     /** Chat terakhir satu masalah; server membacanya langsung dari WhatsApp, jadi bisa beberapa detik. */
     public JSONObject issueDutyChat(String key, @Nullable String staffUuid) throws Exception {
         return get(cfg.getBaseUrl() + "/api/masalah/wajib/chat?key=" + android.net.Uri.encode(key), cfg.getToken(), staffUuid, 25);
     }
 
-    /** {@code {key, action: selesai|besok, note, checked_with, checked_name, resolution, amount, via}}. Aman diulang. */
+    /** {@code {key, action: selesai|besok|hari_ini, note, checked_with, checked_name, resolution, amount, via}}. Aman diulang. */
     public JSONObject issueDutyAnswer(JSONObject body, @Nullable String staffUuid) throws Exception {
         return post(cfg.getBaseUrl() + "/api/masalah/wajib/jawab", body, cfg.getToken(), staffUuid, 30);
     }

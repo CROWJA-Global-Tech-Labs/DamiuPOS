@@ -2,6 +2,8 @@ package com.crowja.damiupos.util;
 
 import androidx.annotation.Nullable;
 
+import java.util.Collection;
+
 /** Aturan & kalimat wizard "Bereskan Masalah" yang tak butuh Android (diuji di JVM). */
 public final class IssueDutyLogic {
 
@@ -9,6 +11,11 @@ public final class IssueDutyLogic {
 
     public static final String DONE = "selesai";
     public static final String LATER = "besok";
+    /** Hanya saat Masuk. */
+    public static final String TODAY = "hari_ini";
+
+    /** Belum tahu ada masalah terlewat atau tidak: server belum terjangkau. */
+    public static final int UNKNOWN = -1;
 
     public static final String WITH_CUSTOMER = "konsumen";
     public static final String WITH_STAFF = "staf";
@@ -28,6 +35,44 @@ public final class IssueDutyLogic {
     /** Gagal memuat daftarnya saat Pulang: server lama yang belum punya wizard tak boleh menahan orang pulang. */
     public static boolean passOnError(int httpCode) {
         return httpCode == 404;
+    }
+
+    /** Masalah terlewat yang harus ditanyakan saat Masuk. Server lama tak mengenal "saat: masuk" dan mengirim daftar Pulang. */
+    public static int missedCount(@Nullable String when, boolean required, int items) {
+        return "masuk".equals(when) && required ? items : 0;
+    }
+
+    /** Ada pesanan di rit berjalan yang bukan sisa dari sebelum absen Masuk. */
+    public static boolean hasNewRun(Collection<Long> running, Collection<Long> before) {
+        return !before.containsAll(running);
+    }
+
+    /** Daftar id "7,8" disaring jadi yang masih ada di rit berjalan. */
+    public static String stillRunning(String ids, @Nullable Collection<Long> running) {
+        StringBuilder out = new StringBuilder();
+        if (running != null) {
+            for (Long id : running) {
+                if (id != null && ("," + ids + ",").contains("," + id + ",")) out.append(out.length() > 0 ? "," : "").append(id);
+            }
+        }
+        return out.toString();
+    }
+
+    /** Jawaban saat Masuk gagal tersimpan: boleh kerja dulu, kecuali yang salah isi jawabannya sendiri. Kode 0 = tanpa sinyal. */
+    public static boolean mayWorkFirst(int httpCode, String action) {
+        if (httpCode == 404) return false;   // masalahnya sudah tak ada, langsung lanjut ke berikutnya
+        return TODAY.equals(action) || httpCode != 422 && httpCode != 403;
+    }
+
+    /** @param day hari kerja terakhir, "31 Des"; boleh kosong */
+    public static String missedIntro(@Nullable String day) {
+        String d = day == null || day.trim().isEmpty() ? "Di hari kerja terakhirmu" : "Di hari kerja terakhirmu (" + day.trim() + ")";
+        return d + " Pulangmu tidak tercatat dari HP, jadi masalah ini belum terjawab. Jawab dulu sebelum mulai kerja. "
+                + "Sudah beres? Pilih Sudah selesai. Belum? Pilih Kerjakan hari ini.";
+    }
+
+    public static String missedLeaveText(int left) {
+        return "Masih ada " + left + " masalah yang terlewat. Kalau belum sempat dibereskan, pilih Kerjakan hari ini.";
     }
 
     public static String progress(int answered, int total) {

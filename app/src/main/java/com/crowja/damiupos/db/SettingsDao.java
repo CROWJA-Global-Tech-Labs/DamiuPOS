@@ -601,6 +601,9 @@ public class SettingsDao {
         return com.crowja.damiupos.util.RunOrderLogic.decode(get(K_DLV_RUN_MANUAL, ""));
     }
 
+    /** Rit sisa dari sebelum absen Masuk; lihat SyncSettings.startMissedDuty. */
+    public static final String K_MISSED_DUTY_OLD_RUN = "missed_duty_old_run";
+
     public void setDeliveryRunningTrxIds(java.util.Collection<Long> ids) {
         StringBuilder sb = new StringBuilder();
         if (ids != null) {
@@ -611,6 +614,9 @@ public class SettingsDao {
             }
         }
         set(K_DLV_RUNNING_TRX, sb.toString());
+        // Yang dihentikan lalu dimulai lagi adalah rit hari ini, bukan sisa kemarin lagi.
+        String old = get(K_MISSED_DUTY_OLD_RUN, "");
+        if (!old.isEmpty()) set(K_MISSED_DUTY_OLD_RUN, com.crowja.damiupos.util.IssueDutyLogic.stillRunning(old, ids));
     }
 
     // -- Antrean "Lengkapi Data Pelanggan" tertunda --

@@ -19,6 +19,14 @@ Brand UI: _by FREZ Tech & Innovation Labs_. Paket/identifier tetap `com.crowja.d
 - **Riwayat Chat WA** di Detail Pelanggan: pesan WA pelanggan per hari, tiap sesi diberi judul (Follow Up, Pesanan, Komplain, dst.).
 - Butuh endpoint `/api/wa-inbox/*` di DAMIUPOS-Online (lihat `docs/WA_INBOX_API.md` di repo server). Reaksi & voice note tergantung dukungan FREZ WA Bridge.
 
+## Versi 1.4.455: Ditanya Saat Masuk
+
+- **Masuk**: kalau di hari kerja terakhir tombol Pulang tidak ditekan, masalah yang terlewat ditanyakan dulu sebelum mulai kerja, lengkap dengan ringkasan dan chat-nya.
+- Jawabannya **Sudah selesai** atau **Kerjakan hari ini**. Yang dipilih untuk hari ini ditanyakan lagi saat Pulang.
+- Hanya masalahmu sendiri. Yang selalu menekan Pulang tidak ditanya apa-apa saat Masuk.
+- Tidak ada sinyal? Tetap bisa mulai kerja, dan ditanyakan lagi begitu HP tersambung.
+- Butuh DAMIUPOS-Online terbaru.
+
 ## Versi 1.4.453: Konsumen Aktif dan Perubahan Sistem
 
 - **Tren** punya tab **Konsumen aktif** (khusus Admin): berapa orang yang membeli per hari, pekan, bulan, atau tahun, dengan grafik dan pembanding periode sebelumnya.

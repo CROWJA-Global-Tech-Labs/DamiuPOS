@@ -291,6 +291,7 @@ public class AdminHomeActivity extends AppCompatActivity {
         registerReceivers();
         refreshAll();
         safe("adminMsg", this::showPendingAdminMessage);
+        safe("missedDuty", () -> IssueDutyActivity.askMissed(this));
         safe("armada", () -> ArmadaPicker.askIfNeeded(this));
         safe("incomplete", this::showPendingIncompleteWarnings);
         safe("pickupDuty", () -> PickupDutyGate.maybeShow(this));

@@ -300,6 +300,7 @@ public class LoginActivity extends AppCompatActivity {
             com.crowja.damiupos.sync.SyncScheduler.syncNow(getApplicationContext());   // absensi real-time
             settingsDao.setCurrentUser(pendingUser.getId(), pendingUser.getName());
             { com.crowja.damiupos.sync.SyncSettings kbCfg = new com.crowja.damiupos.sync.SyncSettings(settingsDao); kbCfg.setArmadaPromptPending(true); kbCfg.setArmadaPartner(""); }
+            new SyncSettings(settingsDao).startMissedDuty(pendingUser.getId());   // ditanyakan IssueDutyActivity.askMissed
             // Shift terbuka → service polling tetap aktif (background) sepanjang
             // shift, termasuk saat istirahat, sampai Pulang.
             settingsDao.setShiftActive(true);
@@ -319,6 +320,12 @@ public class LoginActivity extends AppCompatActivity {
      * biasa tetap tersedia untuk ganti pengguna.
      */
     private void resumeFromBreak(User user) {
+        // Istirahat kemarin yang tak pernah dilanjutkan: shift-nya sudah ditutup otomatis, jadi ini hari kerja baru.
+        String[] last = new AttendanceDao(DatabaseHelper.getInstance(this)).lastEventAndLocalDate(user.getId());
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+        if (last != null && SessionGuard.decide(last[0], last[1], today) != SessionGuard.NONE) {
+            new SyncSettings(settingsDao).startMissedDuty(user.getId());
+        }
         long attId = new AttendanceDao(DatabaseHelper.getInstance(this))
                 .log(user.getId(), Attendance.EVENT_IN, null);   // tanpa selfie pada lanjut cepat
         LocationService.stampAttendanceLocation(this, attId);    // GPS clock-in untuk dashboard/geofence
