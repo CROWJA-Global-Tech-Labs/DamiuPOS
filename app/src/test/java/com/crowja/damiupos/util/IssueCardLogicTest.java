@@ -192,5 +192,6 @@ public class IssueCardLogicTest {
         assertFalse(IssueCardLogic.isMine("", ""));
         assertEquals("SC", IssueCardLogic.initials("Siti Contoh (HP Contoh)"));
         assertEquals("?", IssueCardLogic.initials(""));
+        assertEquals("?", IssueCardLogic.initials("kurir pemegang pesanan ini"));
     }
 }

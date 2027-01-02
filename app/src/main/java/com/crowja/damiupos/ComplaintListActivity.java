@@ -410,9 +410,10 @@ public class ComplaintListActivity extends AppCompatActivity {
         for (String d : days) {
             int act = 0;
             for (Transaction t : byDay.get(d)) if (isActive(t)) act++;
-            rows.add(new SheetRow(R.drawable.gj_ic_calendar, true, dayText(d),
+            rows.add(new SheetRow(R.drawable.gj_ic_calendar, true, d.length() < 10 ? "Tanpa tanggal" : dayText(d),
                     byDay.get(d).size() + " masalah" + (act > 0 ? ", " + act + " aktif" : ", semua selesai"), () -> {
                 currentDay = d;
+                load();   // harinya bisa sudah hilang bila data dimuat ulang selagi lembar terbuka
                 render();
             }).on(d.equals(currentDay)));
         }
@@ -449,21 +450,29 @@ public class ComplaintListActivity extends AppCompatActivity {
         ((MaterialButton) findViewById(R.id.btnIssueTools)).setIconResource(toolsOpen ? 0 : R.drawable.gj_ic_search);
         findViewById(R.id.boxIssueTools).setVisibility(toolsOpen ? View.VISIBLE : View.GONE);
         String[] names = {"", "Komplain", "Masalah", "Janji"};
+        boolean unknown = remoteMode && remoteAll.isEmpty() && (remoteLoading || remoteError != null);   // "0" jangan dikira aman
+        android.content.res.Configuration cf = getResources().getConfiguration();
+        boolean narrow = cf.screenWidthDp / cf.fontScale < 345;
         for (int i = 1; i < kindButtons.length; i++) {
             boolean on = kindFilter == i;
             int strong = color(i == 1 ? R.color.gj_danger_text : i == 2 ? R.color.gj_warning_text : R.color.gj_purple_glyph);
             int soft = color(i == 1 ? R.color.gj_danger_bg : i == 2 ? R.color.gj_warning_bg : R.color.gj_purple_tint);
-            kindButtons[i].setText(names[i] + " " + kindOpen[i]);
+            kindButtons[i].setText(unknown && i != KIND_JANJI ? names[i] : names[i] + " " + kindOpen[i]);
+            if (narrow) kindButtons[i].setIcon(null);   // jumlahnya lebih penting daripada ikonnya
             kindButtons[i].setSelected(on);
             kindButtons[i].setBackgroundTintList(tint(on ? strong : soft));
             kindButtons[i].setTextColor(on ? color(R.color.white) : strong);
             kindButtons[i].setIconTint(tint(on ? color(R.color.white) : strong));
         }
-        ((TextView) findViewById(R.id.btnIssueScope)).setText(remoteMode ? "Semua HP" : "HP ini");
+        TextView scope = findViewById(R.id.btnIssueScope);
+        scope.setText(remoteMode ? "Semua HP" : "HP ini");
+        scope.setContentDescription("Masalah milik: " + scope.getText() + ". Ketuk untuk mengganti");
         TextView pick = findViewById(R.id.btnIssueDay);
-        pick.setText(currentDay == null || !otherDay && dayText(currentDay).startsWith("Hari ini") ? "Hari ini"
-                : com.crowja.damiupos.util.DeliveryNavLogic.dayMonth(currentDay));
+        pick.setText(currentDay == null || !query.isEmpty() ? "Semua hari" : currentDay.length() < 10 ? "Tanpa tanggal"
+                : dayText(currentDay).startsWith("Hari ini") ? "Hari ini" : com.crowja.damiupos.util.DeliveryNavLogic.dayMonth(currentDay));
+        pick.setContentDescription("Hari: " + pick.getText() + ". Ketuk untuk memilih hari");
         pick.setEnabled(query.isEmpty() && !days.isEmpty());
+        pick.setAlpha(pick.isEnabled() ? 1f : 0.6f);
         otherDays.setText(IssueCardLogic.plain(otherDays.getText().toString()));
         // Hari ini dan hari yang sudah disebut di baris saringan tak perlu diulang di atas daftar.
         String day = IssueCardLogic.plain(dayLabel.getText().toString().split("\n")[0]);
@@ -574,18 +583,18 @@ public class ComplaintListActivity extends AppCompatActivity {
         }
         c.findViewById(R.id.barIssueProblem).setBackgroundTintList(tint(tone(f)[0]));
         if (duty != null) {
-            boolean unknown = duty.isEmpty();
+            boolean unknown = !IssueCardLogic.isPerson(duty);
             boolean mine = f.needsAction() && IssueCardLogic.isMine(duty, new SettingsDao(DatabaseHelper.getInstance(this)).getCurrentUserName());
             String label = f.needsAction() ? "Wajib menyelesaikan" : "Pemegang pesanan";
             android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(label).append('\n');
             sb.setSpan(new android.text.style.ForegroundColorSpan(color(R.color.gj_text_secondary)), 0, label.length(), 0);
             sb.setSpan(new android.text.style.RelativeSizeSpan(14f / 15f), 0, label.length(), 0);
             int at = sb.length();
-            sb.append(unknown ? "Belum diketahui" : duty);
+            sb.append(duty.isEmpty() ? "Belum diketahui" : Character.toUpperCase(duty.charAt(0)) + duty.substring(1));
             sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), at, sb.length(), 0);
             ((TextView) c.findViewById(R.id.tvIssueDuty)).setText(sb);
             TextView av = c.findViewById(R.id.tvIssueAvatar);
-            av.setText(unknown ? "?" : IssueCardLogic.initials(duty));
+            av.setText(IssueCardLogic.initials(duty));
             av.setTextColor(color(unknown ? R.color.gj_warning_text : mine ? R.color.white : R.color.gj_info_text));
             av.setBackgroundTintList(tint(color(unknown ? R.color.gj_warning_bg : mine ? R.color.gj_primary : R.color.gj_info_bg)));
             c.findViewById(R.id.tvIssueMine).setVisibility(mine ? View.VISIBLE : View.GONE);
@@ -804,7 +813,7 @@ public class ComplaintListActivity extends AppCompatActivity {
     }
 
     private static int textOn(int bg) {
-        return androidx.core.graphics.ColorUtils.calculateContrast(0xFFFFFFFF, bg | 0xFF000000) >= 4.5 ? 0xFFFFFFFF : 0xFF1C1C1C;
+        return androidx.core.graphics.ColorUtils.calculateContrast(0xFFFFFFFF, bg | 0xFF000000) >= 4.5 ? 0xFFFFFFFF : 0xFF000000;
     }
 
     /** Data semua perangkat bisa dimuat ulang selagi lembar "Lainnya" terbuka: pakai baris terbarunya. */
@@ -1125,7 +1134,7 @@ public class ComplaintListActivity extends AppCompatActivity {
         }
         loadEscalations();
         List<Transaction> source = remoteMode ? remoteSource() : localSource();
-        if (newUi && query.isEmpty()) {
+        if (newUi) {
             List<Transaction> all = remoteMode ? remoteAll : source;
             if (!remoteMode && kindFilter != 0) {
                 int keep = kindFilter;
@@ -2485,9 +2494,16 @@ public class ComplaintListActivity extends AppCompatActivity {
         if (f.issue) section(v, "Masalahnya", IssueCardLogic.problem(f, t.getProblemNote(), false), tone(f));
         final TextView sum = section(v, "Ringkasan Agen AI", "Memuat ringkasan…", new int[]{color(R.color.gj_info_text), color(R.color.gj_info_bg)});
         BottomSheetDialog d = sheet(v);
-        sheetButtons(v, d, "Chat", () -> chooseChat(t), "Detail Transaksi", () -> openOrderDetail(t), null, null);
+        final String key = uuidOf(t) == null ? "" : uuidOf(t);
+        sheetButtons(v, d, "Chat", () -> {
+            Transaction now = current(t, key);
+            if (now != null) chooseChat(now);
+        }, "Detail Transaksi", () -> {
+            Transaction now = current(t, key);
+            if (now != null) openOrderDetail(now);
+        }, null, null);
         d.show();
-        return text -> { if (d.isShowing()) sum.setText(styled(text.replaceFirst("^\\P{L}*Ringkasan Agen AI:\\s*", ""), color(R.color.gj_info_bg))); };
+        return text -> { if (d.isShowing()) sum.setText(styled(text.replaceFirst("^\\P{L}*Ringkasan Agen AI:\\s*", ""), color(R.color.white))); };
     }
 
     private void showPromiseSheet(org.json.JSONObject o) {
@@ -2572,6 +2588,11 @@ public class ComplaintListActivity extends AppCompatActivity {
 
     private void sheetButtons(View v, BottomSheetDialog d, String main, Runnable onMain, String second, Runnable onSecond, String finish, Runnable onFinish) {
         LinearLayout col = v.findViewById(R.id.boxDetailActions);
+        if (getResources().getConfiguration().screenHeightDp < 480) {   // layar pendek: tombol ikut bergulir, isinya tidak terjepit
+            ((android.view.ViewGroup) col.getParent()).removeView(col);
+            col.setPadding(0, 0, 0, dp(8));
+            ((LinearLayout) v.findViewById(R.id.boxDetail)).addView(col);
+        }
         String[] text = {main, second, finish};
         Runnable[] run = {onMain, onSecond, onFinish};
         int[] bg = {R.color.gj_primary, R.color.gj_primary_container, R.color.gj_green_tint};

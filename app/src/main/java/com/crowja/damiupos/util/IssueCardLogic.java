@@ -169,8 +169,14 @@ public final class IssueCardLogic {
         return user != null && !user.trim().isEmpty() && name.equalsIgnoreCase(user.trim());
     }
 
-    /** "Siti Contoh (HP Contoh)" menjadi "SC". */
+    /** false = tulisan pengganti ("kurir pemegang pesanan ini", "belum ada staf login di HP X"), bukan nama orang. */
+    public static boolean isPerson(String duty) {
+        return !duty.isEmpty() && !duty.startsWith("kurir pemegang") && !duty.startsWith("belum ada");
+    }
+
+    /** "Siti Contoh (HP Contoh)" menjadi "SC"; "?" bila orangnya belum diketahui. */
     public static String initials(String duty) {
+        if (!isPerson(duty)) return "?";
         int p = duty.indexOf(" (");
         StringBuilder sb = new StringBuilder();
         for (String w : (p < 0 ? duty : duty.substring(0, p)).trim().split("\\s+")) {
