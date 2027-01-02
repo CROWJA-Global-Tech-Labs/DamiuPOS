@@ -155,7 +155,6 @@ public class PickupDutyLogicTest {
         assertTrue(b, b.contains("Pak Budi · 3 galon"));
         assertTrue(b, b.contains("Sekarang di: Antrean kamu"));
         assertTrue(b, b.contains("dipotong 30%: dari 10 jadi 7 (hilang 3 poin)."));
-        assertTrue(b, b.contains("sampai 23.59"));
         assertTrue(PickupDutyLogic.body("Bu Ani", 5, 30, budi()).contains("dari 5 jadi 3,5 (hilang 1,5 poin)"));
     }
 
@@ -170,8 +169,8 @@ public class PickupDutyLogicTest {
             assertEquals("Alasan ini dikirim ke admin.", PickupDutyLogic.refuseBody("Bu Ani", c[0], c[1], budi()));
         }
         String b = PickupDutyLogic.body("Bu Ani", 10, 0, budi());
-        assertTrue("tetap wajib: " + b, b.contains("HP ini wajib sekalian mengambilnya. Alasan tidak mengambil dikirim ke admin."));
-        assertEquals("📥 Wajib hari ini", PickupDutyLogic.promisedChip(PickupDutyLogic.cutOf(10, 0)));
+        assertTrue("tetap wajib: " + b, b.contains("HP ini wajib mengambilnya sekarang. Alasan tidak mengambil dikirim ke admin."));
+        assertEquals("📥 Wajib diambil", PickupDutyLogic.promisedChip(PickupDutyLogic.cutOf(10, 0)));
         assertEquals("Galon kembali Pak Budi sudah tidak wajib kamu ambil.", PickupDutyLogic.noLongerDuty("Pak Budi", false));
         assertEquals("Pak Budi tidak bisa dipindah ke HP ini: Sudah diambil HP lain. Ini tidak jadi kewajiban kamu.",
                 PickupDutyLogic.claimFailed("Pak Budi", "Sudah diambil HP lain", false));
@@ -186,6 +185,49 @@ public class PickupDutyLogicTest {
         }
     }
 
+    @Test
+    public void takingItLaterIsNotOffered() {
+        List<String> all = new ArrayList<>(staffTexts(10, 30));
+        all.addAll(staffTexts(10, 0));
+        all.addAll(Arrays.asList(PickupDutyLogic.BTN_TAKE_NOW, PickupDutyLogic.BTN_IN_RIT, PickupDutyLogic.BTN_REFUSE,
+                PickupDutyLogic.savedOffline("Pak Budi"), PickupDutyLogic.alsoWaiting("Pak Budi")));
+        for (String s : all) assertFalse(s, s.toLowerCase().contains("nanti") || s.contains("23.59"));
+        assertTrue(PickupDutyLogic.body("Bu Ani", 10, 30, budi()).contains("HP ini wajib mengambilnya sekarang. Kalau tidak diambil, poin"));
+        assertTrue("Gagal hanya ada di kartu yang dijalankan", PickupDutyLogic.notHome(true, false)
+                .contains("Pilih Ambil sekarang lalu Batal, jalankan ▶ kartunya, lalu di menu ⋮"));
+        assertTrue("tombolnya lain bila sudah di rit", PickupDutyLogic.notHome(true, true).contains("Pilih Lanjut, lalu"));
+    }
+
+    @Test
+    public void takingItWithoutASignalIsSavedAndNeverMentionsPoints() {
+        String s = PickupDutyLogic.savedOffline("Pak Budi");
+        assertTrue(s, s.contains("Jawabanmu disimpan") && s.contains("Pak Budi"));
+        assertFalse(s, s.toLowerCase().contains("poin"));
+        assertTrue("sesudah tengah malam kartunya tak dipindah lagi", s.contains("hari ini juga"));
+        assertTrue(PickupDutyLogic.savedOffline("").contains("Pelanggan"));
+    }
+
+    @Test
+    public void aPickupAlreadyInTheRitIsTakenInThatRitNotRightNow() {
+        PickupDutyStore.Pickup p = budi();
+        p.inRit = true;
+        String b = PickupDutyLogic.body("Bu Ani", 10, 30, p);
+        assertTrue(b, b.contains("HP ini wajib mengambilnya di rit ini. Kalau tidak diambil, poin"));
+        assertFalse(b, b.contains("sekarang."));
+    }
+
+    @Test
+    public void aLateAnswerOnlyPromisesSafePointsWhenTheyAreSafe() {
+        for (PickupDutyStore.Why w : PickupDutyStore.Why.values()) {
+            String s = PickupDutyLogic.droppedText(w, "Pak Budi", "Sudah diambil HP lain", true);
+            boolean safe = w == PickupDutyStore.Why.REFUSED || w == PickupDutyStore.Why.GONE;
+            assertEquals(s, safe, s.toLowerCase().contains("poin aman"));
+            assertEquals(safe, PickupDutyLogic.droppedTitle(w).contains("tidak jadi wajib"));
+            assertFalse(s, PickupDutyLogic.droppedText(w, "Pak Budi", "", false).toLowerCase().matches("(?s).*(poin|potong|aman).*"));
+        }
+        assertTrue(PickupDutyLogic.droppedText(PickupDutyStore.Why.LATE, "Pak Budi", "", true).contains("bisa dipotong"));
+    }
+
     /** Semua teks pop-up, konfirmasi, chip, dan kabar yang bergantung pada potongan, seperti dipakai layarnya. */
     private static List<String> staffTexts(int galon, int percent) {
         boolean cuts = PickupDutyLogic.cutOf(galon, percent) > 0;
@@ -193,7 +235,8 @@ public class PickupDutyLogicTest {
         return Arrays.asList(
                 PickupDutyLogic.title(1, 2),
                 PickupDutyLogic.body("Bu Ani", galon, percent, budi()),
-                PickupDutyLogic.notHome(cuts),
+                PickupDutyLogic.notHome(cuts, false),
+                PickupDutyLogic.notHome(cuts, true),
                 PickupDutyLogic.refuseTitle(budi()),
                 PickupDutyLogic.refuseBody("Bu Ani", galon, percent, budi()),
                 PickupDutyLogic.refuseButton(galon, percent),
@@ -241,11 +284,11 @@ public class PickupDutyLogicTest {
     @Test
     public void chipsAndConfirmLine() {
         assertEquals("📥 Wajib ambil: Pak Budi · 80 m", PickupDutyLogic.saleChip("Pak Budi", 80));
-        assertEquals("📥 Wajib hari ini · 1,5 poin", PickupDutyLogic.promisedChip(1.5));
+        assertEquals("📥 Wajib diambil · 1,5 poin", PickupDutyLogic.promisedChip(1.5));
         assertEquals("", PickupDutyLogic.confirmLine(Collections.<Hit>emptyList(), 10, 30));
         List<Hit> hits = PickupDutyLogic.within(Arrays.asList(at("A", 20), at("B", 80)), LAT, LNG, 100, 5);
         assertEquals("Sesudah ini wajib ambil galon kembali: A, 20 m; B, 80 m. "
-                + "Kalau tidak diambil hari ini, poin pesanan ini dipotong 30%.", PickupDutyLogic.confirmLine(hits, 10, 30));
+                + "Kalau tidak diambil, poin pesanan ini dipotong 30%.", PickupDutyLogic.confirmLine(hits, 10, 30));
         assertEquals("Sesudah ini wajib ambil galon kembali: A, 20 m; B, 80 m.", PickupDutyLogic.confirmLine(hits, 10, 0));
     }
 

@@ -3017,7 +3017,7 @@ public class DeliveryQueueActivity extends AppCompatActivity {
       this.ensureContactsForMine(mine);
    }
 
-   /** 📥 Bahan chip "Wajib ambil" (kartu pesanan) dan "Wajib hari ini" (kartu pickup yang sudah dijanjikan). */
+   /** 📥 Bahan chip "Wajib ambil" (kartu pesanan) dan "Wajib diambil" (kartu pickup yang dipilih "Ambil sekarang"). */
    private void loadPickupDutyChips(List<Transaction> base) {
       this.dutyCandidates = new ArrayList<>();
       this.dutyPromised.clear();

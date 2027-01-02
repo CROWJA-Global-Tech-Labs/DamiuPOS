@@ -487,10 +487,9 @@ public final class PickupDutyGate {
                 addButton(box, PickupDutyLogic.BTN_IN_RIT, ThemeColors.primary(a), v -> take(p, false));
             } else {
                 addButton(box, PickupDutyLogic.BTN_TAKE_NOW, ThemeColors.primary(a), v -> take(p, true));
-                addButton(box, PickupDutyLogic.BTN_TAKE_LATER, 0xFF2E7D32, v -> take(p, false));
             }
             addButton(box, PickupDutyLogic.BTN_REFUSE, 0xFFB71C1C, v -> showRefusal(p));
-            box.addView(text(PickupDutyLogic.notHome(cut(p) > 0), 12f, 0xFF455A64));
+            box.addView(text(PickupDutyLogic.notHome(cut(p) > 0, p.inRit), 12f, 0xFF455A64));
 
             final AlertDialog d = new AlertDialog.Builder(a)
                     .setTitle(PickupDutyLogic.title(asked + 1, asked + asks.size()))
@@ -580,8 +579,8 @@ public final class PickupDutyGate {
             } else if (!unsent) {
                 store.unpromise(p.uuid);
                 store.markAnswered(op.saleUuid, p.uuid, day);
-            } else if (!now) {
-                // "Nanti" tak butuh barisnya sekarang: laporannya menyusul, pemindahannya ikut saat terkirim.
+            } else {
+                // Jawabannya tetap sah: laporannya menyusul, pemindahannya ikut saat terkirim.
                 store.answer(op, day);
             }
             SyncScheduler.syncNow(app);
@@ -589,16 +588,19 @@ public final class PickupDutyGate {
             if (a == null || nextActivity != null) {
                 AppCompatActivity na = nextActivity;
                 Host nh = nextHost;
-                if (got == PickupDutyLogic.Take.OURS && now && takeNow == null) takeNow = p;
+                // Layarnya sudah pergi: kabarnya tetap harus sampai.
+                if (got == PickupDutyLogic.Take.OURS) openNext(p, now);
+                else toast(unsent ? PickupDutyLogic.savedOffline(p.name)
+                        : got == PickupDutyLogic.Take.LOST ? PickupDutyLogic.claimFailed(p.name, r.message, op.cut > 0)
+                        : PickupDutyLogic.noLongerDuty(p.name, op.cut > 0));
                 Pickup t = takeNow;
                 release();
                 if (na == null || na.isFinishing() || na.isDestroyed()) return;
                 maybeShow(na, nh);
                 if (session == null) nh.onPickupDutyDone(true, t);
                 else session.takeNow = t;
-            } else if (unsent && now) {
-                for (Button b : buttons) b.setEnabled(true);
-                say(PickupDutyLogic.MSG_NO_SIGNAL);
+            } else if (unsent) {
+                showNotice(p, PickupDutyLogic.savedOffline(p.name));
             } else if (got == PickupDutyLogic.Take.LOST) {
                 showNotice(p, PickupDutyLogic.claimFailed(p.name, r.message, op.cut > 0));
             } else if (got == PickupDutyLogic.Take.FREE) {
@@ -610,9 +612,15 @@ public final class PickupDutyGate {
         }
 
         private void taken(Pickup p, boolean now) {
-            // Alurnya baru dibuka sesudah semua pop-up terjawab; "sekarang" yang berikutnya menunggu di antrean.
-            if (now && takeNow == null) takeNow = p;
+            openNext(p, now);
             next(p);
+        }
+
+        /** Alurnya baru dibuka sesudah semua pop-up terjawab; "sekarang" yang berikutnya menunggu di antrean. */
+        private void openNext(Pickup p, boolean now) {
+            if (!now) return;
+            if (takeNow == null) takeNow = p;
+            else toast(PickupDutyLogic.alsoWaiting(p.name));
         }
 
         private void showNotice(final Pickup p, String msg) {

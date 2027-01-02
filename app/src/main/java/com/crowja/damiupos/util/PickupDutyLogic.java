@@ -200,7 +200,7 @@ public final class PickupDutyLogic {
 
     /** Hasil "ambil" yang dikirim langsung (pickup-nya belum di HP ini). */
     public enum Take {
-        /** Sudah dipindah ke HP ini dan jadi janji hari ini. */
+        /** Sudah dipindah ke HP ini; kurirnya sedang mengambil. */
         OURS,
         /** Server menolak memindahkannya → bukan kewajiban lagi, pesannya ditunjukkan. */
         LOST,
@@ -342,23 +342,32 @@ public final class PickupDutyLogic {
     // Tanpa potongan (0%, atau pesanannya 0 galon) tak satu pun teks di sini boleh menyebut poin atau potongan.
 
     public static final String BTN_TAKE_NOW = "📥 Ambil sekarang";
-    public static final String BTN_TAKE_LATER = "🕒 Ambil nanti hari ini";
-    /** Pengganti dua tombol di atas bila pickup-nya sudah ada di rit yang sedang berjalan. */
+    /** Pengganti tombol di atas bila pickup-nya sudah ada di rit yang sedang berjalan. */
     public static final String BTN_IN_RIT = "Lanjut, sudah ada di rit ini";
     public static final String BTN_REFUSE = "✖ Tidak bisa ambil";
     public static final String BTN_BACK = "Kembali";
     public static final String BTN_REFUSE_CONFIRM = "Ketuk lagi untuk setuju";
 
     public static final String MSG_CHECKING = "Memeriksa galon kembali di sekitar…";
-    /** "Ambil nanti" tetap bisa tanpa sinyal (laporannya menyusul), jadi kurir tak terpaksa menolak. */
-    public static final String MSG_NO_SIGNAL = "Belum tersambung ke server. Coba lagi, atau pilih Ambil nanti hari ini.";
     public static final String MSG_CLAIMING = "Memindahkan ke HP ini…";
     public static final String MSG_EXPIRED = "Pertanyaan galon kembali ini sudah tidak berlaku.";
 
-    /** Jalan keluar bila pelanggannya tidak ada di tempat. */
-    public static String notHome(boolean cuts) {
-        return "Pelanggannya tidak ada? Pilih Ambil nanti, jalankan ▶ kartunya, lalu di menu ⋮ "
-                + "pilih Gagal & Jadwalkan Ulang dengan foto. " + (cuts ? "Poin tidak dipotong." : "Itu tidak dihitung menolak.");
+    /** "Ambil sekarang" tanpa sinyal: jawabannya disimpan dan kartunya menyusul, jadi kurir tak terpaksa menolak. */
+    public static String savedOffline(String pickupName) {
+        return "Belum tersambung ke server. Jawabanmu disimpan, dan kartu galon kembali " + name(pickupName)
+                + " masuk ke antrean HP ini begitu ada sinyal. Pastikan tersambung hari ini juga.";
+    }
+
+    /** "Ambil sekarang" kedua dan seterusnya dari satu pesanan: yang terbuka hanya yang pertama. */
+    public static String alsoWaiting(String pickupName) {
+        return "Galon kembali " + name(pickupName) + " juga wajib diambil. Kartunya ada di antrean.";
+    }
+
+    /** Jalan keluar bila pelanggannya tidak ada di tempat. Menu ⋮ memuat "Gagal" hanya di kartu yang sedang dijalankan. */
+    public static String notHome(boolean cuts, boolean inRit) {
+        return "Pelanggannya tidak ada? Pilih "
+                + (inRit ? "Lanjut, lalu di menu ⋮ kartunya" : "Ambil sekarang lalu Batal, jalankan ▶ kartunya, lalu di menu ⋮")
+                + " pilih Gagal & Jadwalkan Ulang dengan foto. " + (cuts ? "Poin tidak dipotong." : "Itu tidak dihitung menolak.");
     }
 
     /** Tombol kirim di pop-up alasan; tanpa potongan (0%) tak menyebut poin. */
@@ -380,16 +389,16 @@ public final class PickupDutyLogic {
                 .append(" m dari sana:\n\n")
                 .append(name(p.name)).append(" · ").append(p.galon).append(" galon\n")
                 .append("Sekarang di: ").append(sourceLine(p)).append("\n\n")
-                .append("HP ini wajib sekalian mengambilnya. ");
+                .append(p.inRit ? "HP ini wajib mengambilnya di rit ini. " : "HP ini wajib mengambilnya sekarang. ");
         double cut = cutOf(saleGalon, percent);
         if (cut > 0) {
-            b.append("Kalau hari ini tidak diambil, poin pesanan ").append(name(saleName)).append(" dipotong ")
+            b.append("Kalau tidak diambil, poin pesanan ").append(name(saleName)).append(" dipotong ")
                     .append(clampPercent(percent)).append("%: dari ").append(saleGalon).append(" jadi ")
                     .append(fmt(leftOf(saleGalon, percent))).append(" (hilang ").append(fmt(cut)).append(" poin).");
         } else {
             b.append("Alasan tidak mengambil dikirim ke admin.");
         }
-        return b.append("\nBatasnya hari ini sampai 23.59.").toString();
+        return b.toString();
     }
 
     /** "Antrean kamu" | "Pesanan Terbuka, akan dipindah ke HP ini" | "Antrean HP ZAKY, akan dipindah ke HP ini". */
@@ -436,6 +445,27 @@ public final class PickupDutyLogic {
         return "Galon kembali " + name(pickupName) + " sudah tidak wajib kamu ambil." + (cuts ? " Poin aman." : "");
     }
 
+    public static String droppedTitle(PickupDutyStore.Why why) {
+        return why == PickupDutyStore.Why.LATE || why == PickupDutyStore.Why.UNRECORDED
+                ? "Jawaban galon kembali tidak terkirim tepat waktu" : "Galon kembali tidak jadi wajib";
+    }
+
+    /** Kabar untuk jawaban "ambil" yang dikirim belakangan dan tidak jadi berlaku. */
+    public static String droppedText(PickupDutyStore.Why why, String pickupName, String serverMessage, boolean cuts) {
+        switch (why) {
+            case REFUSED:
+                return claimFailed(pickupName, serverMessage, cuts);
+            case GONE:
+                return noLongerDuty(pickupName, cuts);
+            case LATE:
+                return "Jawabanmu untuk galon kembali " + name(pickupName) + " baru sampai sesudah harinya lewat, jadi "
+                        + "kartunya tidak masuk ke HP ini. " + (cuts ? "Poin pesanannya bisa dipotong. " : "")
+                        + "Kabari admin kalau kemarin tidak ada sinyal.";
+            default:
+                return "Jawabanmu untuk galon kembali " + name(pickupName) + " tidak tercatat di server. Kabari admin.";
+        }
+    }
+
     /** Chip kartu pesanan dari semua pickup dalam radius: yang terdekat, sisanya "+N"; "" bila tak ada. */
     public static String saleChip(List<PickupNearbyLogic.Hit> hits) {
         if (hits == null || hits.isEmpty()) return "";
@@ -448,9 +478,9 @@ public final class PickupDutyLogic {
         return "📥 Wajib ambil: " + name(pickupName) + " · " + distanceM + " m";
     }
 
-    /** Chip di kartu pickup yang sudah dijanjikan: "📥 Wajib hari ini · 3 poin". */
+    /** Chip di kartu pickup yang dipilih "Ambil sekarang" tapi belum selesai: "📥 Wajib diambil · 3 poin". */
     public static String promisedChip(double cut) {
-        return "📥 Wajib hari ini" + (cut > 0 ? " · " + fmt(cut) + " poin" : "");
+        return "📥 Wajib diambil" + (cut > 0 ? " · " + fmt(cut) + " poin" : "");
     }
 
     /** Baris tambahan di konfirmasi Selesai; "" bila tak ada pickup dalam radius. */
@@ -463,7 +493,7 @@ public final class PickupDutyLogic {
         }
         b.append('.');
         if (cutOf(saleGalon, percent) > 0) {
-            b.append(" Kalau tidak diambil hari ini, poin pesanan ini dipotong ").append(clampPercent(percent)).append("%.");
+            b.append(" Kalau tidak diambil, poin pesanan ini dipotong ").append(clampPercent(percent)).append("%.");
         }
         return b.toString();
     }
