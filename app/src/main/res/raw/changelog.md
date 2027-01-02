@@ -8,7 +8,7 @@ Brand: by FREZ Tech & Innovation Labs.
 - **Analisa & Prediksi pindah ke web dashboard**: metrik penjualan 30 hari, prediksi order air baku/segel/tutup, serta biaya & laba per galon kini dihitung & ditampilkan di dashboard online (menu **Analisa & Prediksi**), bukan lagi di HP. Liter/galon diatur dari **Konfigurasi** dashboard.
 - **Provisioning saat setup awal**: HP baru bisa langsung terhubung ke cabang dengan **Scan QR** dari dashboard di layar setup awal.
 
-## Versi 1.4.451: Tidak Ada Masalah yang Terlewat
+## Versi 1.4.452: Tidak Ada Masalah yang Terlewat
 
 - **Pulang**: masalah yang belum ada penanggung jawabnya, atau yang penanggung jawabnya tidak masuk atau sudah pulang, sekarang ikut ditanyakan ke siapa pun yang pulang sampai ada yang menjawab.
 - Tiap masalah diawali **Ini soal apa?**: penjelasan jenisnya (janji tim, komplain, pembayaran, koreksi galon, dan lainnya) dan kapan boleh dibilang selesai.
