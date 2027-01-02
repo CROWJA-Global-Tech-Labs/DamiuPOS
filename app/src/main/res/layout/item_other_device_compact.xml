@@ -77,11 +77,12 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-                <!-- Khusus Tab 1 "Antrian Saya": kapsul ⏰ Batas Antar aktif hari ini, "⏰ 10:00 · brkt ≤09:31"
-                     (jam berangkat paling lambat dari cabang) — lihat bindDeadlineBadge. BARIS SENDIRI, bukan
+                <!-- Kapsul Batas Antar aktif hari ini: "⏰ 10:00 · brkt ≤09:31" (jam berangkat paling lambat dari
+                     cabang) atau target "🚰 Air habis · target 10:10 · brkt ≤09:31". Diisi bindDeadlineBadge di SEMUA
+                     daftar yang memakai kartu ini, juga untuk "⏳ JANGAN DIANTAR". BARIS SENDIRI, bukan
                      kapsul di baris produk: baris itu satu baris tanpa gulir (berbagi dgn 🛵 Ongkir + kapsul
                      produk + trip), jadi kapsul paling belakangnya terpotong "…" tepat di jam berangkatnya.
-                     Warna (merah / kuning tua) di-set dari kode. GONE default, Tab 2/3 tak pernah mengisinya. -->
+                     Warna (merah / kuning tua / biru) di-set dari kode. GONE default. -->
                 <TextView
                     android:id="@+id/tvDeadline"
                     android:layout_width="wrap_content"

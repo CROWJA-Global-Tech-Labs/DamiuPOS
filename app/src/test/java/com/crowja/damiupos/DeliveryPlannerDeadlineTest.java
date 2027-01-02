@@ -257,6 +257,22 @@ public class DeliveryPlannerDeadlineTest {
         assertEquals(5, trips.get(0).galon);
     }
 
+    /** 🚰 Target air habis diurutkan dan dinilai persis seperti ⏰ janji: penandanya hanya mengganti tulisan. */
+    @Test public void targetFlagDoesNotChangePlanning() {
+        Transaction janji = due(order("Janji", 1, 0, "2026-10-29 08:00:00", 2.0, 1), "2026-10-29 10:30:00", "2026-10-29 10:00:00");
+        Transaction target = due(order("Target", 1, 0, "2026-10-29 08:00:00", 4.0, 1), "2026-10-29 10:10:00", "2026-10-29 09:31:00");
+        List<Transaction> q = Arrays.asList(order("Biasa", 5, 0, "2026-10-29 06:00:00", 0.5, 1), janji, target);
+        List<String> before = flat(q, 2);
+        long rank = DeliveryPlanner.deadlineRankMillis(target);
+
+        target.setDeliveryDueTarget(true);
+
+        assertTrue(DeliveryPlanner.deadlineActive(target, now));
+        assertEquals(rank, DeliveryPlanner.deadlineRankMillis(target));
+        assertEquals(Arrays.asList("Target", "Janji", "Biasa"), before);
+        assertEquals(before, flat(q, 2));
+    }
+
     @Test public void localAndIsoUtcDueStringsBothParse() {
         Transaction local = due(order("Lokal", 1, 0, "2026-10-29 07:00:00", 1.0, 1), "2026-10-29 10:00:00", "2026-10-29 09:31:00");
         Transaction iso = due(order("ISO", 1, 0, "2026-10-29 07:00:00", 1.0, 1), "2026-10-29T03:00:00.000000Z", "2026-10-29T02:31:00Z");

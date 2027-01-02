@@ -330,7 +330,7 @@ public class SyncApi {
     /**
      * Tawaran alokasi otomatis yang menunggu jawaban perangkat ini ("Tanya dulu sebelum dialokasikan"):
      * {@code {ok, offers:[{id, transaction_uuid, customer_name, address, items:[{name,qty}], galon, total,
-     * expires_at, window_minutes}], server_time}}. Dipoll {@link com.crowja.damiupos.util.AllocationOfferPrompter}.
+     * expires_at, due_at, window_minutes}], server_time}}. {@code due_at} null / tak ada = tawaran biasa, terisi = ⏰. Dipoll {@link com.crowja.damiupos.util.AllocationOfferPrompter}.
      */
     public JSONObject allocationOffers() throws Exception {
         return get(cfg.getBaseUrl() + "/api/delivery/allocation-offers", cfg.getToken());
@@ -408,7 +408,8 @@ public class SyncApi {
      * sedang dijalankan, atau sudah terbuka. Balas {@code {"ok":true,"message":"…"}} atau 422.
      * Branch-scoped by the token.
      */
-    /** "Ambil Alih Sesuai Wilayah": {@code {wilayah:[{index,label,device_uuid,device_name,mine,other,open,galon}]}}. */
+    /** "Ambil Alih Sesuai Wilayah": {@code {wilayah:[{index,label,device_uuid,device_name,mine,other,open,galon}],
+     *  deadline:{other:{promise,target,galon},mine:{…}}}} ({@code deadline} = ⏰/🚰 hari ini; tak ada di server lama). */
     /** "📥 Ambil Antrean": {@code {mode: mine|custom, zones, max_km, lat, lng, max_galon, include_sales, include_pickup}}. */
     public JSONObject takeQueue(JSONObject body) throws Exception {
         return post(cfg.getBaseUrl() + "/api/delivery/take", body, cfg.getToken());
@@ -457,6 +458,11 @@ public class SyncApi {
         return post(cfg.getBaseUrl() + "/api/delivery/check", new JSONObject().put("uuids", uuids), cfg.getToken());
     }
 
+    /** Sama, tapi menyerah sesudah {@code timeoutSec} detik (sambungan + jawaban): ▶ Jalankan tak boleh tertahan sinyal lemah. */
+    public JSONObject checkDelivery(JSONArray uuids, int timeoutSec) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/delivery/check", new JSONObject().put("uuids", uuids), cfg.getToken(), null, timeoutSec);
+    }
+
     /**
      * "Refresh RIT": server menyusun ulang SELURUH antrean perangkat ini jadi urutan antar terpendek
      * (jarak tempuh OSRM, bukan garis lurus) mulai dari {@code {lat,lng}} posisi HP sekarang, lalu
@@ -465,6 +471,15 @@ public class SyncApi {
      */
     public JSONObject optimizeRoute(JSONObject body) throws Exception {
         return post(cfg.getBaseUrl() + "/api/delivery/optimize", body, cfg.getToken());
+    }
+
+    /**
+     * ✋ Urutan rit berjalan yang digeser kurir sendiri, dipakai apa adanya dan ditahan server dari penyusunan otomatis
+     * sampai {@link #optimizeRoute} dipanggil, rit selesai, atau depot mengatur urutannya di web. Balas {@code {ok,message,
+     * order[] yang dikenal server,deadline_warnings[{uuid,text}]}}; 422 tak satu pun masih di antrean, 404 server lama.
+     */
+    public JSONObject runOrder(JSONArray uuids) throws Exception {
+        return post(cfg.getBaseUrl() + "/api/delivery/run-order", new JSONObject().put("uuids", uuids), cfg.getToken());
     }
 
     /**
@@ -828,14 +843,21 @@ public class SyncApi {
         return get(cfg.getBaseUrl() + "/api/armadas", cfg.getToken());
     }
 
-    /** Pilih armada HP ini: {ok,armada,max_load}. */
-    public JSONObject selectArmada(long armadaId, @Nullable String staffUuid) throws Exception {
-        return selectArmada(armadaId, staffUuid, null);
+    /** Sama, untuk layar pilih armada: + {@code advice} = null atau {armada_id, reason}, saran untuk staf ini (server lama: tak ada). */
+    public JSONObject armadasWithAdvice(@Nullable String staffUuid) throws Exception {
+        return get(cfg.getBaseUrl() + "/api/armadas?advice=1", cfg.getToken(), staffUuid);
     }
 
-    /** Armada "kirim bersama": {@code partnerUuid} = operator pasangan yang berbagi poin galon (null = sendiri). */
-    public JSONObject selectArmada(long armadaId, @Nullable String staffUuid, @Nullable String partnerUuid) throws Exception {
+    /**
+     * Pilih armada HP ini: {ok,armada,max_load}.
+     *
+     * @param partnerUuid armada "kirim bersama": operator pasangan yang berbagi poin galon (null = sendiri)
+     * @param adviceArmadaId armada yang tampil sebagai saran saat ia memilih (0 = tak ada), supaya pesan paginya tak mengulang
+     */
+    public JSONObject selectArmada(long armadaId, @Nullable String staffUuid, @Nullable String partnerUuid,
+                                   long adviceArmadaId) throws Exception {
         JSONObject body = new JSONObject().put("armada_id", armadaId);
+        if (adviceArmadaId > 0) body.put("advice_armada_id", adviceArmadaId);
         if (partnerUuid != null && !partnerUuid.isEmpty()) body.put("partner_staff_uuid", partnerUuid);
         return post(cfg.getBaseUrl() + "/api/device/armada", body, cfg.getToken(), staffUuid);
     }

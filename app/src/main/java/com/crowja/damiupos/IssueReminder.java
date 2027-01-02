@@ -11,6 +11,8 @@ import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.db.TransactionDao;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.sync.ComplaintAlert;
+import com.crowja.damiupos.sync.OnlineNotifier;
+import com.crowja.damiupos.util.DepotNotices;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -278,6 +280,9 @@ public final class IssueReminder {
             schedule(app);
             if (unseen.isEmpty() && unseenEsc.isEmpty()) {
                 androidx.core.app.NotificationManagerCompat.from(app).cancel(NOTIF_ID);
+                if (s.dropPendingAdminMessages(DepotNotices::isIssueReminder)) {   // kartu antrean & popup Beranda ikut menutup
+                    app.sendBroadcast(new Intent(OnlineNotifier.ACTION_ADMIN_MESSAGE).setPackage(app.getPackageName()));
+                }
                 return;
             }
             Set<String> alerted = load(s, K_ALERTED);
@@ -313,7 +318,7 @@ public final class IssueReminder {
             androidx.core.app.NotificationManagerCompat.from(app).cancel(NOTIF_ID);   // bunyi ulang sirene
             ComplaintAlert.deliverTo(app, new Intent(app, ComplaintListActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                    "🚨 " + total + " Masalah belum dibaca", body.toString().trim(), NOTIF_ID);
+                    "🚨 " + total + DepotNotices.ISSUE_REMINDER_TITLE, body.toString().trim(), NOTIF_ID);
         } catch (Throwable ignored) {
         }
     }

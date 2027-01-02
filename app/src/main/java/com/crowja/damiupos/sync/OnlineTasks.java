@@ -5,6 +5,7 @@ import android.content.Context;
 import com.crowja.damiupos.LocationService;
 import com.crowja.damiupos.db.DatabaseHelper;
 import com.crowja.damiupos.db.SettingsDao;
+import com.crowja.damiupos.util.AllocationOfferPrompter;
 import com.crowja.damiupos.util.PickupDutyLogic;
 import com.crowja.damiupos.util.PickupDutyStore;
 
@@ -92,7 +93,18 @@ public final class OnlineTasks {
             cfg.setVersionCheckAt(now);
         }
         fetchBroadcasts(ctx, cfg, api);
+        clearOfferNotifs(ctx, api);
         fetchCommands(ctx, cfg, api);
+    }
+
+    /** Notifikasi tawaran pesanan yang masih menempel dicocokkan dengan server: aplikasinya bisa sedang di latar, jadi poll
+     *  popup-nya tak jalan. Tanpa notifikasi = tanpa permintaan. */
+    private static void clearOfferNotifs(Context ctx, SyncApi api) {
+        try {
+            if (AllocationOfferPrompter.hasNotif(ctx)) {
+                AllocationOfferPrompter.clearNotifs(ctx, api.allocationOffers().optJSONArray("offers"));
+            }
+        } catch (Throwable ignored) {}   // tanpa sinyal / server lama: coba lagi putaran berikutnya
     }
 
     /** /api/me → apply live config (location reporting interval) + status Kontrol Versi + gerbang
@@ -342,6 +354,12 @@ public final class OnlineTasks {
                     // 📥 Galon kembali tidak diambil: notifikasi sendiri per pesanan, ketuk → halaman webnya (admin).
                     OnlineNotifier.deliverPickupDuty(ctx, title, body, payload.optString("path", ""),
                             payload.optString("sale_uuid", ""));
+                    break;
+                }
+                if (payload != null && "allocation_offer".equals(payload.optString("kind", ""))) {
+                    // 🙋/⏰ Tawaran pesanan: notifikasi saja. Dialognya dari AllocationOfferPrompter; disimpan sebagai pesan
+                    // depot, ia masih muncul sesudah tawarannya dijawab.
+                    OnlineNotifier.deliverOffer(ctx, title, body, payload.optLong("offer_id", 0L));
                     break;
                 }
                 OnlineNotifier.deliverAdminMessage(ctx, title, body, 7871);   // notif + popup in-app

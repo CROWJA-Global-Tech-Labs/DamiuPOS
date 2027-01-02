@@ -185,6 +185,26 @@ public final class DeliveryPlanner {
         return min;
     }
 
+    /**
+     * Perkiraan jarak jalan satu rit dalam KM: cabang→p1→…→pn→cabang, garis lurus × faktor jalan, rantai yang sama
+     * dengan {@link #tripMinutes}. Pemberhentian tanpa koordinat dilewati. Cabang tak diketahui (0,0) atau tak satu
+     * pun berkoordinat = -1 (jangan tampilkan angka karangan).
+     */
+    public static double tripKm(List<Transaction> stops, double depotLat, double depotLng) {
+        if (stops == null || (depotLat == 0 && depotLng == 0)) return -1;
+        double sum = 0;
+        double curLat = depotLat, curLng = depotLng;
+        boolean moved = false;
+        for (Transaction s : stops) {
+            if (s == null || !hasGeo(s)) continue;
+            sum += km(curLat, curLng, lat(s), lng(s));
+            curLat = lat(s);
+            curLng = lng(s);
+            moved = true;
+        }
+        return moved ? (sum + km(curLat, curLng, depotLat, depotLng)) * DL_ROAD_FACTOR : -1;
+    }
+
     /** Menit satu kaki garis lurus × faktor jalan ÷ kecepatan (tanpa batas bawah) — DeliveryPlan::legMin. */
     private static double legMin(double lat1, double lng1, double lat2, double lng2) {
         return km(lat1, lng1, lat2, lng2) * DL_ROAD_FACTOR / DL_SPEED_KMH * 60;

@@ -5,7 +5,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Typeface;
 import android.os.Build;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
 
 import androidx.appcompat.app.AlertDialog;
 
@@ -15,6 +19,8 @@ import com.crowja.damiupos.db.SettingsDao;
 import com.crowja.damiupos.sync.OnlineNotifier;
 import com.crowja.damiupos.sync.SyncScheduler;
 import com.crowja.damiupos.sync.VersionUpdater;
+
+import java.util.List;
 
 /**
  * Kewajiban "layar induk yang hidup lama" yang dipakai bersama {@code MainActivity} dan layar
@@ -73,23 +79,57 @@ public final class ForegroundDuties {
     }
 
     /**
-     * Tampilkan pesan admin tertunda ("Kirim Pesan ke Perangkat") sebagai popup lalu bersihkan
-     * (tampil sekali). Sumber kebenaran = pending message di settings, jadi aman dipanggil dari
-     * broadcast maupun onResume. @param shown popup yang sedang tampil (ditutup dulu, anti-tumpuk).
-     * @return dialog yang baru ditampilkan, atau {@code shown} bila tak ada pesan tertunda.
+     * Tampilkan pesan depot yang belum dibaca sebagai popup: satu pesan seperti biasa, beberapa jadi satu dialog dengan jamnya.
+     * Pesannya baru dihapus saat OK ditekan, jadi dialog yang tertutup karena hal lain muncul lagi, dan yang sudah ditekan OK
+     * di layar lain ikut menutup popup di sini. Aman dipanggil dari broadcast maupun onResume.
+     *
+     * @param shown popup yang sedang tampil (ditutup dulu, anti-tumpuk)
+     * @return dialog yang tampil sekarang, atau null bila tak ada pesan
      */
     public static AlertDialog showPendingAdminMessage(Activity a, SettingsDao settings, AlertDialog shown) {
+        return showPendingAdminMessage(a, settings, shown, null);
+    }
+
+    /** @param onRead jalan sesudah OK (pesannya sudah dihapus); boleh null */
+    public static AlertDialog showPendingAdminMessage(Activity a, SettingsDao settings, AlertDialog shown, Runnable onRead) {
         if (a.isFinishing() || a.isDestroyed() || settings == null) return shown;
-        if (!settings.hasPendingAdminMessage()) return shown;
-        String title = settings.getPendingAdminMessageTitle();
-        String body = settings.getPendingAdminMessageBody();
-        settings.clearPendingAdminMessage();
-        if (shown != null && shown.isShowing()) shown.dismiss();
-        return new AlertDialog.Builder(a)
+        final List<DepotNotices.Notice> list = settings.getPendingAdminMessages();
+        final boolean open = shown != null && shown.isShowing();
+        if (list.isEmpty()) {
+            if (open) shown.dismiss();
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        String title = list.size() > 1 ? list.size() + " pesan belum dibaca" : list.get(0).title;
+        if (title.isEmpty()) title = "Pesan dari Admin";
+        CharSequence message = list.size() > 1 ? noticeLines(list, now) : list.get(0).body;
+        // Kembali ke layar ini dengan pesan yang sama: biarkan, jangan berkedip dan kehilangan posisi gulirnya.
+        String key = title + "\n" + message;
+        if (open && shown.getWindow() != null && key.equals(shown.getWindow().getDecorView().getTag())) return shown;
+        if (open) shown.dismiss();
+        AlertDialog d = new AlertDialog.Builder(a)
                 .setIcon(android.R.drawable.ic_dialog_email)
-                .setTitle(title == null || title.isEmpty() ? "Pesan dari Admin" : title)
-                .setMessage(body)
-                .setPositiveButton("OK", null)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("OK", (dialog, which) -> {
+                    settings.removePendingAdminMessages(list);
+                    if (onRead != null) onRead.run();
+                })
                 .show();
+        if (d.getWindow() != null) d.getWindow().getDecorView().setTag(key);
+        return d;
+    }
+
+    /** "08:12 · Judul" tebal, lalu isinya, per pesan. */
+    private static CharSequence noticeLines(List<DepotNotices.Notice> list, long nowMs) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        for (DepotNotices.Notice n : list) {
+            if (sb.length() > 0) sb.append("\n\n");
+            int from = sb.length();
+            sb.append(DepotNotices.when(n.at, nowMs)).append(n.title.isEmpty() ? "" : " · " + n.title);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), from, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (!n.body.isEmpty()) sb.append('\n').append(n.body);
+        }
+        return sb;
     }
 }

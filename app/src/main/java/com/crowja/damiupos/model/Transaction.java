@@ -219,6 +219,10 @@ public class Transaction {
     public void setDeliveryDueAt(String v) { this.deliveryDueAt = v; }
     public String getDeliveryDepartBy() { return deliveryDepartBy; }
     public void setDeliveryDepartBy(String v) { this.deliveryDepartBy = v; }
+    /** 🚰 deliveryDueAt = TARGET depot (air pelanggan habis), bukan jam yang diminta pelanggan. */
+    private boolean deliveryDueTarget;
+    public boolean isDeliveryDueTarget() { return deliveryDueTarget; }
+    public void setDeliveryDueTarget(boolean v) { this.deliveryDueTarget = v; }
 
     public String getOrderPriorityAt() { return orderPriorityAt; }
     public void setOrderPriorityAt(String v) { this.orderPriorityAt = v; }

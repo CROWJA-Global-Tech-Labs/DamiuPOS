@@ -9,6 +9,7 @@ import com.crowja.damiupos.model.Attendance;
 import com.crowja.damiupos.model.Transaction;
 import com.crowja.damiupos.util.PickupDutyStore;
 import com.crowja.damiupos.util.ReceiptNo;
+import com.crowja.damiupos.util.RunOrderLogic;
 import com.crowja.damiupos.util.Ts;
 import com.crowja.damiupos.model.TransactionItem;
 import com.crowja.damiupos.model.User;
@@ -538,6 +539,72 @@ public class TransactionDao {
                 DatabaseHelper.COL_SYNC_UUID + "=?", new String[]{syncUuid});
     }
 
+    /**
+     * Simpan (null = lepas) urutan rit yang digeser kurir, beserta nomor rutenya 1..k di HP. Satu transaksi dengan
+     * tarikan sinkron ({@code SyncEngine.applyRows} membacanya di dalam transaksinya), jadi nomor lama yang sedang
+     * ditarik tak bisa menimpa urutan baru. Nomornya milik server: baris tidak ditandai kotor.
+     *
+     * @param expectedAt versi yang harus masih tersimpan (0 = belum ada), supaya jawaban server untuk geseran lama
+     *                   tidak menimpa yang baru; negatif = tanpa syarat
+     * @param number     tulis ulang nomor 1..k
+     * @return false = sudah berganti, tak ada yang ditulis
+     */
+    public boolean saveRunManual(long expectedAt, RunOrderLogic.Manual next, boolean number) {
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        SettingsDao settings = new SettingsDao(dbHelper);
+        db.beginTransaction();
+        try {
+            if (expectedAt >= 0L && runManualAt(settings) != expectedAt) return false;
+            settings.set(SettingsDao.K_DLV_RUN_MANUAL, RunOrderLogic.encode(next));
+            if (number && next != null) {
+                ContentValues v = new ContentValues();
+                for (int i = 0; i < next.ids.size(); i++) {
+                    v.put(DatabaseHelper.COL_DELIVERY_SEQ, i + 1);
+                    db.update(DatabaseHelper.TABLE_TRANSACTIONS, v, DatabaseHelper.COL_TRX_ID + "=?",
+                            new String[]{String.valueOf(next.ids.get(i))});
+                }
+            }
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    /**
+     * 🔄 berhasil: kembali ke rute otomatis. Urutan dari jawabannya langsung ditulis di HP, karena tarikan yang lebih
+     * dulu tiba tadi melewati nomor-nomor itu. @return false = kurir sudah menggeser lagi sesudah 🔄 ditekan
+     */
+    public boolean releaseRunManual(long at, List<String> serverOrder) {
+        SQLiteDatabase db = dbHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (!saveRunManual(at, null, false)) return false;
+            for (int i = 0; i < serverOrder.size(); i++) cacheDeliverySeq(serverOrder.get(i), i + 1);
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private static long runManualAt(SettingsDao settings) {
+        RunOrderLogic.Manual m = settings.getRunManual();
+        return m == null ? 0L : m.at;
+    }
+
+    /** Nomor rute yang tersimpan sekarang: id lokal → delivery_seq (0 = tanpa nomor). */
+    public java.util.Map<Long, Integer> getDeliverySeqs(java.util.Collection<Long> ids) {
+        java.util.Map<Long, Integer> out = new java.util.HashMap<>();
+        if (ids == null || ids.isEmpty()) return out;
+        try (Cursor c = dbHelper.getReadableDatabase().query(DatabaseHelper.TABLE_TRANSACTIONS,
+                new String[]{DatabaseHelper.COL_TRX_ID, DatabaseHelper.COL_DELIVERY_SEQ},
+                DatabaseHelper.COL_TRX_ID + " IN (" + android.text.TextUtils.join(",", ids) + ")", null, null, null, null)) {
+            while (c.moveToNext()) out.put(c.getLong(0), c.isNull(1) ? 0 : c.getInt(1));
+        }
+        return out;
+    }
+
     public int countDeliveryQueue() {
         SQLiteDatabase db = dbHelper.getReadableDatabase();
         try (Cursor c = db.rawQuery(
@@ -912,6 +979,7 @@ public class TransactionDao {
                 // ⏰ Batas Antar + jam berangkat paling lambat (server-authoritative, apa adanya).
                 t.setDeliveryDueAt(getStr(c, DatabaseHelper.COL_DELIVERY_DUE_AT));
                 t.setDeliveryDepartBy(getStr(c, DatabaseHelper.COL_DELIVERY_DEPART_BY));
+                t.setDeliveryDueTarget(getLong(c, DatabaseHelper.COL_DELIVERY_DUE_IS_TARGET) != 0);   // 🚰 target, bukan janji
                 // Data pelanggan tujuan belum lengkap (foto ATAU koordinat) → kartu antrian ditandai ❗
                 // + berkedip. Umum / tanpa customer_id dikecualikan (memang tak berkoordinat/foto).
                 String custPhoto = getStr(c, "cust_photo");

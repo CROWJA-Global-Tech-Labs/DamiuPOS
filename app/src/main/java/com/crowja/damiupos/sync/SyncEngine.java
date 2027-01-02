@@ -1308,6 +1308,7 @@ public class SyncEngine {
 
     /** Catatan Order mulai ikut sinkron: pelanggan ditarik ulang sekali supaya catatan web sampai ke HP. */
     private static final String K_REPULL_ORDER_NOTE_V117 = "sync_repull_order_note_v117";
+    private static final String K_REPULL_DUE_TARGET_V118 = "sync_repull_due_target_v118";
     /** "1" selama tarik-ulang itu belum tuntas — bertahan lintas sinkron yang terputus di tengah. */
     private static final String K_ORDER_NOTE_SEEDING = "sync_order_note_seeding";
     /** Tarik-ulang Catatan Order sedang berjalan: catatan lokal & server dipadukan, bukan ditimpa. */
@@ -1450,6 +1451,14 @@ public class SyncEngine {
             settingsDao.set(K_REPULL_DEADLINE_V106, "1");
         }
 
+        // DB v118 (🚰 batas antar yang sebenarnya target air habis), SEKALI: APK lama membuang penandanya dari pull, jadi
+        // antrean yang sudah di HP masih tampil ⏰. Mundurkan kursor transaksi 7 hari (pola v106).
+        if (!"1".equals(settingsDao.get(K_REPULL_DUE_TARGET_V118, "0"))) {
+            String back = SyncSettings.trxLookbackCursor(cfg.getCursor("transactions"), 7 * 24);
+            if (back != null) cfg.setCursor("transactions", back);
+            settingsDao.set(K_REPULL_DUE_TARGET_V118, "1");
+        }
+
         // Catatan Order (customers.order_note) baru ikut sinkron, SEKALI: tarik ulang pelanggan dari
         // epoch supaya catatan yang ditulis di web sampai ke HP ini. Selama tarik-ulang itu berjalan
         // catatan lokal tak boleh tertimpa catatan server yang kosong — catatan HP belum pernah
@@ -1493,6 +1502,7 @@ public class SyncEngine {
             putOperator(body);
             if (!heldAsked && asked.contains("transactions")) putHeldDeliveries(db, body);
 
+            pullAskedAt = System.currentTimeMillis();
             JSONObject resp = api.pull(body);
             JSONObject entities = resp.optJSONObject("entities");
             JSONObject newCursors = resp.optJSONObject("cursors");
@@ -1812,8 +1822,18 @@ public class SyncEngine {
         return false;
     }
 
+    /** Jam HP saat halaman tarikan yang sedang diterapkan DIMINTA. */
+    private long pullAskedAt;
+
     private int applyRowsInner(SQLiteDatabase db, Spec s, JSONArray arr) {
         int applied = 0;
+        // ✋ Urutan rit yang digeser kurir: dibaca di DALAM transaksi ini, lihat TransactionDao.saveRunManual.
+        com.crowja.damiupos.util.RunOrderLogic.Manual runManual =
+                "transactions".equals(s.entity) ? settingsDao.getRunManual() : null;
+        if (runManual != null) {
+            runManual = runManual.withIds(com.crowja.damiupos.util.RunOrderLogic.retain(
+                    runManual.ids, settingsDao.getDeliveryRunningTrxIds()));
+        }
         for (int i = 0; i < arr.length(); i++) {
             JSONObject obj = arr.optJSONObject(i);
             if (obj == null) continue;
@@ -1923,6 +1943,15 @@ public class SyncEngine {
             if ("transactions".equals(s.entity) && obj.has(DatabaseHelper.COL_GALON_COMMISSION_SOURCE)) {
                 v.put(DatabaseHelper.COL_GALON_COMMISSION_SOURCE, obj.isNull(DatabaseHelper.COL_GALON_COMMISSION_SOURCE)
                         ? null : obj.optString(DatabaseHelper.COL_GALON_COMMISSION_SOURCE, null));
+            }
+            // 🚰 Batas antarnya target depot, bukan janji: pull-only juga. Selalu ditulis bersama delivery_due_at di baris yang
+            // sama; kunci tak ada (server lama) = 0, tampil ⏰ seperti biasa.
+            if ("transactions".equals(s.entity)) {
+                v.put(DatabaseHelper.COL_DELIVERY_DUE_IS_TARGET, obj.optBoolean(DatabaseHelper.COL_DELIVERY_DUE_IS_TARGET, false) ? 1 : 0);
+            }
+            // ✋ Nomor rute dari server belum memuat geseran kurir ini → nomor di HP yang berlaku.
+            if (runManual != null && localId != -1 && runManual.keepsSeq(localId, pullAskedAt)) {
+                v.remove(DatabaseHelper.COL_DELIVERY_SEQ);
             }
             // A staff (users) row created on the web carries no PIN — it's never synced. The local
             // pin column is NOT NULL, so without this the INSERT fails silently and the karyawan
@@ -2161,8 +2190,8 @@ public class SyncEngine {
      * Kirim notifikasi konversi promo yang terkumpul selama pull, lalu kosongkan daftarnya.
      * Sengaja TIDAK digate role: target utamanya justru perangkat marketing pengakuisisi
      * (deliverAdminMessage = kanal "Pesan & Pembaruan" yang memang diterima marketing). Lebih
-     * dari satu sekaligus → SATU notifikasi agregat: deliverAdminMessage menyimpan popup in-app
-     * di SATU slot pending, jadi beberapa pesan individual saling menimpa. ID notifikasi per
+     * dari satu sekaligus → SATU notifikasi agregat, supaya daftar pesan yang belum dibaca tak penuh
+     * oleh kabar yang sama. ID notifikasi per
      * pelanggan diturunkan dari hash nama — konversi pelanggan BERBEDA di sync berbeda tidak
      * saling menimpa notifikasi yang belum dibaca.
      */

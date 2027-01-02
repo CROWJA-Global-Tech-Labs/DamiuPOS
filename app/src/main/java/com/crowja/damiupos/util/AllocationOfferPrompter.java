@@ -2,8 +2,11 @@ package com.crowja.damiupos.util;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.service.notification.StatusBarNotification;
 import android.widget.Button;
 import android.widget.Toast;
 
@@ -16,11 +19,14 @@ import com.crowja.damiupos.sync.SyncApi;
 import com.crowja.damiupos.sync.SyncScheduler;
 import com.crowja.damiupos.sync.SyncSettings;
 
+import androidx.core.app.NotificationManagerCompat;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -41,8 +47,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li><b>Tahap 2</b> — hanya bila Bersedia: konfirmasi bahwa pesanan dialokasikan kepada pemegang HP dan ia
  *       bertanggung jawab mengantarnya. ✅ Ya (klik ke-2) → {@code accept=true, confirmed=true}. Batal = Tidak.</li>
  * </ol>
+ * Baris ber-{@code due_at} = tawaran ⏰ (pesanan kurir lain yang jamnya sudah dekat): alurnya sama, teksnya sendiri.
  * Teks & hitungan waktu ada di {@link AllocationOfferRules} (diuji JVM). Semua state di sini hanya disentuh di thread
- * UTAMA (jaringan di thread latar). Pola dialognya sama dengan {@link ClaimApprovalPrompter}.
+ * UTAMA (jaringan di thread latar), kecuali {@link #closed}. Pola dialognya sama dengan {@link ClaimApprovalPrompter}.
  */
 public final class AllocationOfferPrompter {
 
@@ -68,11 +75,23 @@ public final class AllocationOfferPrompter {
     private static final Map<Long, Long> shownAt = new HashMap<>();
     /** Sedang/sudah dijawab atau kedaluwarsa di HP ini — jangan dimunculkan lagi walau poll masih memuatnya. */
     private static final Set<Long> decided = new HashSet<>();
+    /** Jawaban yang masih di jalan ke server: hasilnya sendiri yang menutup dialognya, bukan poll. */
+    private static final Set<Long> answering = new HashSet<>();
+    /** "Ya" pernah dikirim tapi balasannya tak sampai (sinyal putus): pesanannya mungkin sudah masuk. */
+    private static final Set<Long> yesSent = new HashSet<>();
+    /** Selesai di HP ini (dijawab / habis waktu): notifikasinya jangan dipasang lagi. Dibaca juga dari thread latar. */
+    private static final Set<Long> closed = Collections.synchronizedSet(new HashSet<>());
 
     private static final class Shown {
         final AlertDialog dialog;
         final WeakReference<Activity> activity;
-        Shown(AlertDialog d, Activity a) { this.dialog = d; this.activity = new WeakReference<>(a); }
+        /** Salinan baris tawarannya: saat ditutup server, barisnya sudah hilang dari {@link #pending}. */
+        final JSONObject row;
+        Shown(AlertDialog d, Activity a, JSONObject row) {
+            this.dialog = d;
+            this.activity = new WeakReference<>(a);
+            this.row = row;
+        }
     }
 
     private static final Runnable TICK = new Runnable() {
@@ -128,7 +147,9 @@ public final class AllocationOfferPrompter {
                 if (!cfg.isEnrolled()) return;
                 JSONObject r = new SyncApi(cfg).allocationOffers();
                 final JSONArray offers = r.optJSONArray("offers");
-                H.post(() -> applyOffers(offers));
+                final long serverNow = ClaimRequestRules.parseServerTime(str(r, "server_time"), 0L);
+                H.post(() -> applyOffers(offers, serverNow));
+                clearNotifs(app, offers);
             } catch (SyncApi.SyncException se) {
                 if (se.code == 404 || se.code == 405) {
                     H.post(() -> backoffUntil = System.currentTimeMillis() + BACKOFF_MS);
@@ -141,7 +162,7 @@ public final class AllocationOfferPrompter {
         }, "alloc-offers-poll").start();
     }
 
-    private static void applyOffers(JSONArray offers) {
+    private static void applyOffers(JSONArray offers, long serverNow) {
         pending.clear();
         if (offers != null) {
             for (int i = 0; i < offers.length(); i++) {
@@ -155,16 +176,33 @@ public final class AllocationOfferPrompter {
         Iterator<Map.Entry<Long, Shown>> it = showing.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<Long, Shown> e = it.next();
-            if (!pending.containsKey(e.getKey()) && !decided.contains(e.getKey())) {
+            if (!pending.containsKey(e.getKey()) && !decided.contains(e.getKey()) && !answering.contains(e.getKey())) {
                 safeDismiss(e.getValue().dialog);
                 it.remove();
                 stage.remove(e.getKey());
+                toastClosed(e.getKey(), e.getValue().row, serverNow);
             }
         }
         decided.retainAll(pending.keySet());
+        yesSent.retainAll(pending.keySet());
         stage.keySet().retainAll(pending.keySet());
         shownAt.keySet().retainAll(pending.keySet());
         attachAll();
+    }
+
+    /** Dialog ⏰ yang masih tampil ditutup server → kurir diberi tahu kenapa. Tawaran biasa tetap ditutup diam-diam. */
+    private static void toastClosed(long id, JSONObject q, long serverNow) {
+        boolean yes = yesSent.remove(id);
+        if (dueHm(q).isEmpty()) return;
+        // Pesanan yang sama baru saja ditanyakan lewat tawaran biasa → dialognya langsung menyusul, tak ada yang hilang.
+        String trx = str(q, "transaction_uuid");
+        for (JSONObject o : pending.values()) if (!trx.isEmpty() && trx.equals(str(o, "transaction_uuid"))) return;
+        DamiuApplication app = DamiuApplication.get();
+        if (app == null) return;
+        long exp = expiresMs(q);
+        boolean expired = exp > 0 && (serverNow > 0 ? serverNow : System.currentTimeMillis()) >= exp;
+        Toast.makeText(app, AllocationOfferRules.closedToast(expired, yes), Toast.LENGTH_LONG).show();
+        if (yes) SyncScheduler.syncNow(app);
     }
 
     /** Pastikan tiap tawaran menunggu punya dialog di activity yang SEDANG tampil. */
@@ -204,10 +242,63 @@ public final class AllocationOfferPrompter {
         return true;
     }
 
+    // ------------------------------------------------------------ notifikasi
+
+    /** Dipanggil OnlineTasks (thread latar): tawaran ini sudah selesai di HP ini, notifikasinya tak perlu lagi? */
+    public static boolean isClosed(long id) {
+        return closed.contains(id);
+    }
+
+    /** Ada notifikasi tawaran yang masih menempel? */
+    public static boolean hasNotif(Context ctx) {
+        for (StatusBarNotification n : active(ctx)) if (AllocationOfferRules.isOfferNotif(n.getId())) return true;
+        return false;
+    }
+
+    /** Hapus notifikasi tawaran yang tak lagi menunggu menurut jawaban server {@code offers}. Aman dari thread mana pun. */
+    public static void clearNotifs(Context ctx, JSONArray offers) {
+        if (offers == null) return;   // jawaban tak dikenal → jangan menebak
+        Set<Integer> keep = new HashSet<>();
+        for (int i = 0; i < offers.length(); i++) {
+            JSONObject o = offers.optJSONObject(i);
+            long id = o != null ? o.optLong("id", 0L) : 0L;
+            if (id > 0 && !closed.contains(id)) keep.add(AllocationOfferRules.notifId(id));
+        }
+        for (StatusBarNotification n : active(ctx)) {
+            if (AllocationOfferRules.isOfferNotif(n.getId()) && !keep.contains(n.getId())) cancel(ctx, n.getId());
+        }
+    }
+
+    private static StatusBarNotification[] active(Context ctx) {
+        try {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            StatusBarNotification[] l = nm != null ? nm.getActiveNotifications() : null;
+            return l != null ? l : new StatusBarNotification[0];
+        } catch (Throwable t) {
+            return new StatusBarNotification[0];
+        }
+    }
+
+    private static void cancel(Context ctx, int notifId) {
+        try { NotificationManagerCompat.from(ctx).cancel(notifId); } catch (Throwable ignored) {}
+    }
+
+    private static void close(long id) {
+        closed.add(id);
+        DamiuApplication app = DamiuApplication.get();
+        if (app != null) cancel(app, AllocationOfferRules.notifId(id));
+    }
+
     // ------------------------------------------------------------ waktu
 
     private static long expiresMs(JSONObject q) {
         return ClaimRequestRules.parseServerTime(str(q, "expires_at"), 0L);
+    }
+
+    /** "13:00" untuk tawaran ⏰; "" untuk tawaran biasa (due_at null / server lama). */
+    private static String dueHm(JSONObject q) {
+        long due = q != null ? ClaimRequestRules.parseServerTime(str(q, "due_at"), 0L) : 0L;
+        return due > 0 ? ClaimRequestRules.hm(due) : "";
     }
 
     private static long leftMs(long id, JSONObject q, long now) {
@@ -218,11 +309,12 @@ public final class AllocationOfferPrompter {
     /** Tawaran habis waktu di HP ini: tutup dialog (tahap mana pun) tanpa menjawab ke server — server ikut mengedaluwarsakannya. */
     private static void expire(long id) {
         decided.add(id);
+        close(id);
         Shown s = showing.remove(id);
         stage.remove(id);
         if (s == null) return;   // tak pernah sempat tampil di HP ini → tak perlu memberi tahu
         safeDismiss(s.dialog);
-        Toast.makeText(DamiuApplication.get(), "⌛ Tawaran pesanan habis waktu — ditawarkan ke perangkat lain.",
+        Toast.makeText(DamiuApplication.get(), AllocationOfferRules.expiredToast(!dueHm(s.row).isEmpty()),
                 Toast.LENGTH_LONG).show();
     }
 
@@ -245,11 +337,16 @@ public final class AllocationOfferPrompter {
         final long now = System.currentTimeMillis();
         final long exp = expiresMs(q);
         final long left = leftMs(id, q, now);
+        final String due = dueHm(q);
+        final String until = ClaimRequestRules.hm(exp > 0 ? exp : now + left);
         final AlertDialog dialog = new AlertDialog.Builder(a)
-                .setTitle("🙋 Tawaran pesanan")
-                .setMessage(AllocationOfferRules.offerMessage(str(q, "customer_name"), str(q, "address"),
-                        itemLines(q), q.optInt("galon", 0), q.optDouble("total", 0.0),
-                        ClaimRequestRules.hm(exp > 0 ? exp : now + left), AllocationOfferRules.leftLabel(left)))
+                .setTitle(AllocationOfferRules.offerTitle(due))
+                .setMessage(due.isEmpty()
+                        ? AllocationOfferRules.offerMessage(str(q, "customer_name"), str(q, "address"),
+                                itemLines(q), q.optInt("galon", 0), q.optDouble("total", 0.0),
+                                until, AllocationOfferRules.leftLabel(left))
+                        : AllocationOfferRules.deadlineMessage(str(q, "customer_name"), str(q, "address"),
+                                itemLines(q), q.optInt("galon", 0), q.optDouble("total", 0.0), until))
                 .setCancelable(false)
                 .setPositiveButton("✅ Bersedia", null)
                 .setNegativeButton("❌ Tidak", null)
@@ -274,13 +371,15 @@ public final class AllocationOfferPrompter {
             neg.setOnClickListener(v -> respond(dialog, pos, neg, id, false));
         });
         dialog.show();
-        return new Shown(dialog, a);
+        return new Shown(dialog, a, q);
     }
 
     private static Shown showConfirm(Activity a, long id, JSONObject q) {
+        final long exp = expiresMs(q);
         final AlertDialog dialog = new AlertDialog.Builder(a)
                 .setTitle("⚠ Konfirmasi tanggung jawab")
-                .setMessage(AllocationOfferRules.confirmMessage(str(q, "customer_name")))
+                .setMessage(dueHm(q).isEmpty() ? AllocationOfferRules.confirmMessage(str(q, "customer_name"))
+                        : AllocationOfferRules.deadlineConfirmMessage(str(q, "customer_name"), exp > 0 ? ClaimRequestRules.hm(exp) : ""))
                 .setCancelable(false)
                 .setPositiveButton("✅ Ya, saya antar", null)
                 .setNegativeButton("↩ Batal", null)
@@ -293,7 +392,7 @@ public final class AllocationOfferPrompter {
             neg.setOnClickListener(v -> respond(dialog, pos, neg, id, false));   // batal di tahap 2 = tidak bersedia
         });
         dialog.show();
-        return new Shown(dialog, a);
+        return new Shown(dialog, a, q);
     }
 
     private static List<String> itemLines(JSONObject q) {
@@ -314,6 +413,7 @@ public final class AllocationOfferPrompter {
         final DamiuApplication app = DamiuApplication.get();
         if (app == null) return;
         decided.add(id);
+        answering.add(id);
         pos.setEnabled(false);
         neg.setEnabled(false);
         (accept ? pos : neg).setText("Memproses…");
@@ -340,8 +440,11 @@ public final class AllocationOfferPrompter {
             final boolean doneF = done;
             final boolean syncF = ok && accept;
             H.post(() -> {
+                answering.remove(id);
                 Toast.makeText(app, msgF, Toast.LENGTH_LONG).show();
                 if (doneF) {
+                    close(id);
+                    yesSent.remove(id);
                     pending.remove(id);
                     stage.remove(id);
                     Shown s = showing.remove(id);
@@ -351,6 +454,7 @@ public final class AllocationOfferPrompter {
                     if (syncF) SyncScheduler.syncNow(app);
                 } else {
                     decided.remove(id);   // boleh dicoba lagi
+                    if (accept) yesSent.add(id);
                     try {
                         pos.setEnabled(true);
                         neg.setEnabled(true);

@@ -833,6 +833,7 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
             h.tvCustomer.setText((sortMode == 0 ? "#" + (all.indexOf(q) + 1) + "  " : "") + (orderPriority ? "⚡ " : "") + (q.optBoolean("is_priority", false) ? "⭐ " : "")
                     + (incomplete ? "❗ " : "") + str(q, "name"));
             bindPriority(h.tvPriorityBig, orderPriority, str(q, "order_priority_reason"));
+            DeliveryQueueActivity.bindDeadlineBadge(h.tvDeadline, DeliveryQueueActivity.deadlineView(q));
             DeliveryQueueActivity.bindElapsedBadge(h.tvElapsed, elapsedMillis(q.optString("queued_at", null)));
 
             boolean delivering = q.optBoolean("in_progress", false);
@@ -931,7 +932,7 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
         public int getItemCount() { return data.size(); }
 
         class VH extends RecyclerView.ViewHolder {
-            final TextView tvCustomer, tvElapsed, tvMeta, tvOngkir, tvPickupOnly, tvAdminArea, tvOrderNote, tvPriorityBig, tvClaimRequest;
+            final TextView tvCustomer, tvElapsed, tvMeta, tvOngkir, tvPickupOnly, tvAdminArea, tvOrderNote, tvPriorityBig, tvClaimRequest, tvDeadline;
             final android.widget.LinearLayout productChips;
             final MaterialButton btnMore, btnTakeOver, btnWaChat;
 
@@ -945,6 +946,7 @@ public class OtherDeviceQueueActivity extends AppCompatActivity {
                 tvAdminArea = v.findViewById(R.id.tvAdminArea);
                 tvOrderNote = v.findViewById(R.id.tvOrderNote);
                 tvPriorityBig = v.findViewById(R.id.tvPriorityBig);
+                tvDeadline = v.findViewById(R.id.tvDeadline);
                 tvClaimRequest = v.findViewById(R.id.tvClaimRequest);
                 productChips = v.findViewById(R.id.productChips);
                 btnMore = v.findViewById(R.id.btnMore);
